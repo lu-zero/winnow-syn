@@ -1040,6 +1040,41 @@ fn input_fields(input: &DeriveInput) -> Vec<(&Field, DeserAttrs)> {
 /// `Deserialize`) instead of the serialization trait; plain fields keep the
 /// trait bound.  Field-level `bound(...)` predicates and adapter predicates
 /// are added as well.
+/// Why a field participates in bound inference.  Plain fields keep the trait
+/// bound; all other roles need a marker (`Sync`/`Send`) or an explicit bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldRole {
+    Plain,
+    Adapted,
+    Skipped,
+    Custom,
+}
+
+fn field_role(
+    field_attrs: &DeserAttrs,
+    variant_attrs: &DeserAttrs,
+    direction: Direction,
+) -> FieldRole {
+    let attr_direction = crate::deser_attrs::Direction::from(direction);
+    if is_skipped(field_attrs, direction) || is_skipped(variant_attrs, direction) {
+        FieldRole::Skipped
+    } else if field_attrs
+        .bounds_for(attr_direction)
+        .is_some_and(|b| !b.is_empty())
+        || variant_attrs
+            .bounds_for(attr_direction)
+            .is_some_and(|b| !b.is_empty())
+    {
+        FieldRole::Custom
+    } else if field_adapter(field_attrs, direction).is_some()
+        || field_adapter(variant_attrs, direction).is_some()
+    {
+        FieldRole::Adapted
+    } else {
+        FieldRole::Plain
+    }
+}
+
 pub(crate) fn generics_tokens_for(
     input: &DeriveInput,
     direction: Direction,
@@ -1134,17 +1169,17 @@ pub(crate) fn generics_tokens_for(
             _ if !variant_attrs.bound.is_empty() => Some(&variant_attrs.bound),
             _ => None,
         };
-        let skipped = is_skipped(&field_attrs, direction) || is_skipped(&variant_attrs, direction);
+        let role = field_role(&field_attrs, &variant_attrs, direction);
         let mut mentioned = HashSet::new();
         idents_in_tokens(&type_tokens(&field.ty), &mut mentioned);
         if let Some(adapter) = &adapter {
             idents_in_tokens(&type_tokens(adapter), &mut mentioned);
         }
-        if adapter.is_some() || custom.is_some() || skipped {
+        if role == FieldRole::Plain {
+            plain.extend(mentioned);
+        } else {
             has_special = true;
             adapted.extend(mentioned);
-        } else {
-            plain.extend(mentioned);
         }
         if let Some(custom) = custom {
             field_preds.extend(
@@ -1155,7 +1190,10 @@ pub(crate) fn generics_tokens_for(
         }
         let from_variant = field_adapter(&field_attrs, direction).is_none()
             && field_adapter(&variant_attrs, direction).is_some();
-        if let Some(adapter) = adapter.filter(|_| custom.is_none() && !skipped && !from_variant) {
+        if role == FieldRole::Adapted && !from_variant {
+            let Some(adapter) = adapter else {
+                continue;
+            };
             let a = type_tokens(&adapter);
             let ty = type_tokens(&field.ty);
             if mentions_type_param(&input.generics, &quote! { #a #ty }) {

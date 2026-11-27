@@ -726,25 +726,23 @@ impl AttrParser {
             "rename" if level == Level::Variant => {
                 let values = parse_directional(&item, parse_variant_name)?;
                 let ser = values.ser.clone();
-                let de = values.de.clone();
-                attrs.variant_rename_ser = ser.clone();
-                attrs.variant_rename_de = de.or_else(|| ser.clone());
-                attrs.rename_ser = variant_to_name(ser.as_ref())?;
-                attrs.rename_de = variant_to_name(attrs.variant_rename_de.as_ref())?;
+                attrs.variant_rename_ser = values.ser.clone();
+                attrs.variant_rename_de = values.de.clone();
+                attrs.rename_ser = variant_to_name(values.ser.as_ref())?;
+                attrs.rename_de = variant_to_name(values.de.as_ref())?;
             }
             "rename" => {
                 let values = parse_directional(&item, parse_name_item)?;
-                attrs.rename_de = values.de.clone().or_else(|| values.ser.clone());
+                attrs.rename_de = values.de;
                 attrs.rename_ser = values.ser;
             }
             "rename_all" | "rename_all_fields" => {
                 let values = parse_directional(&item, parse_style_item)?;
                 if name == "rename_all" {
-                    attrs.rename_all_de = values.de.clone().or_else(|| values.ser.clone());
+                    attrs.rename_all_de = values.de;
                     attrs.rename_all_ser = values.ser;
                 } else {
-                    attrs.rename_all_fields_de =
-                        values.de.clone().or_else(|| values.ser.clone());
+                    attrs.rename_all_fields_de = values.de;
                     attrs.rename_all_fields_ser = values.ser;
                 }
             }
