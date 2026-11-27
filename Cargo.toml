@@ -1,0 +1,34 @@
+[package]
+name = "winnow-syn"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["full"]
+# A la carte.  Each layer only depends on the layers below it.
+attrs = ["winnow/parser"]
+meta = ["attrs"]
+expr = ["winnow/parser", "types"]
+types = ["winnow/parser"]
+paths = ["winnow/parser"]
+generics = ["types", "paths"]
+# The typed deser attribute set needs every value form deser accepts.
+deser-attrs = ["attrs", "expr", "types", "generics"]
+derive = ["generics", "attrs"]
+pat = ["expr", "paths"]
+item = ["pat", "meta", "derive"]
+diagnostics = ["winnow/parser"]
+codegen = ["derive", "deser-attrs", "diagnostics"]
+full = ["deser-attrs", "derive", "meta", "paths", "pat", "item", "diagnostics", "codegen"]
+
+[dependencies]
+winnow = { version = "=1.0.5", default-features = false, features = ["std"] }
+proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
+quote = "1.0.35"
+
+[dev-dependencies]
+syn = { version = "=3.0.6", features = ["full"] }
+
+[workspace]
+members = ["size-demo/demo-attrs", "size-demo/demo-full"]
