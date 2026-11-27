@@ -366,10 +366,9 @@ impl Diagnostics {
 /// existing public fields stay unchanged for consumers of the grammar layer.
 #[derive(Debug, Clone, Default)]
 pub struct DeserAttrs {
-    // names and naming styles
-    pub rename: Option<Name>,
-    pub rename_all: Option<String>,
-    pub rename_all_fields: Option<String>,
+    // Names and naming styles are stored per direction.  A plain `rename`
+    // populates both slots, so there is no shared slot that can leak a
+    // serialize-only value into deserialization.
     pub aliases: Vec<Name>,
     pub alias_all: Vec<String>,
     pub tag: Option<Name>,
@@ -393,7 +392,6 @@ pub struct DeserAttrs {
     pub skip_serializing: bool,
     pub skip_deserializing: bool,
     // adapters and bounds
-    pub adapter: Option<Type>,
     pub serialize_as: Option<Type>,
     pub deserialize_as: Option<Type>,
     pub bound: Vec<WherePredicate>,
@@ -413,7 +411,6 @@ pub struct DeserAttrs {
     /// `<[u8]>::is_empty` which the `PathType` view cannot represent.
     pub skip_serializing_if_raw: Option<TokenStream>,
     /// Variant names can be integers or booleans as well as strings.
-    pub variant_rename: Option<VariantName>,
     pub variant_rename_ser: Option<VariantName>,
     pub variant_rename_de: Option<VariantName>,
     pub variant_aliases: Vec<VariantName>,
@@ -426,12 +423,10 @@ pub struct DeserAttrs {
     pub rename_all_fields_de: Option<String>,
     /// The adapter tokens after `_` has been replaced, per direction.  These
     /// keep the original spans for `quote_spanned!` in code generation.
-    pub adapter_tokens: Option<TokenStream>,
     pub serialize_as_tokens: Option<TokenStream>,
     pub deserialize_as_tokens: Option<TokenStream>,
     /// The adapter tokens before rewriting, used to finalise container
     /// adapters once the name of the type is known.
-    pub adapter_raw: Option<TokenStream>,
     pub serialize_as_raw: Option<TokenStream>,
     pub deserialize_as_raw: Option<TokenStream>,
     /// `default = "text"` rewritten to `Into::into("text")`.
@@ -482,7 +477,6 @@ impl DeserAttrs {
     /// adapter wraps the derived implementation.
     pub fn finalize_container(&mut self, ident: &Ident, diagnostics: &mut Diagnostics) {
         for (raw, slot) in [
-            (self.adapter_raw.clone(), &mut self.adapter_tokens),
             (self.serialize_as_raw.clone(), &mut self.serialize_as_tokens),
             (
                 self.deserialize_as_raw.clone(),
@@ -498,10 +492,8 @@ impl DeserAttrs {
         }
     }
 
-    /// The name for a direction.  The direction-specific slots are filled for
-    /// both plain and directional `rename`; the shared `rename` slot mirrors
-    /// the serialize half and must not be used as a fallback, otherwise a
-    /// `rename(serialize = ...)` would leak into deserialization.
+    /// The name for a direction.  Plain `rename` fills both slots; directional
+    /// `rename(serialize = ..., deserialize = ...)` fills only the named one.
     pub fn rename_for(&self, direction: Direction) -> Option<&Name> {
         match direction {
             Direction::Serialize => self.rename_ser.as_ref(),
@@ -510,8 +502,7 @@ impl DeserAttrs {
     }
 
     /// The variant name for a direction, including integer/boolean names.
-    /// Both direction slots are populated for plain renames; the shared slot
-    /// only mirrors serialize and must not be a deserialize fallback.
+    /// Both direction slots are populated for plain renames.
     pub fn variant_name_for(&self, direction: Direction) -> Option<&VariantName> {
         match direction {
             Direction::Serialize => self.variant_rename_ser.as_ref(),
@@ -519,9 +510,8 @@ impl DeserAttrs {
         }
     }
 
-    /// The field name style for a direction.  The shared `rename_all` slot
-    /// mirrors serialize, so it must not be used as a fallback for a style
-    /// that was only given for deserialization (and vice versa).
+    /// The field name style for a direction.  Plain `rename_all` fills both
+    /// slots; a directional style fills only the named one.
     pub fn rename_all_for(&self, direction: Direction) -> Option<RenameAll> {
         let value = match direction {
             Direction::Serialize => self.rename_all_ser.as_ref(),
@@ -539,11 +529,11 @@ impl DeserAttrs {
         value.and_then(|s| RenameAll::from_str(s))
     }
 
-    /// The adapter for a direction: the directional one takes precedence.
+    /// The adapter for a direction.  Plain `as` fills both directional slots.
     pub fn adapter_for(&self, direction: Direction) -> Option<&Type> {
         match direction {
-            Direction::Serialize => self.serialize_as.as_ref().or(self.adapter.as_ref()),
-            Direction::Deserialize => self.deserialize_as.as_ref().or(self.adapter.as_ref()),
+            Direction::Serialize => self.serialize_as.as_ref(),
+            Direction::Deserialize => self.deserialize_as.as_ref(),
         }
     }
 
@@ -552,14 +542,8 @@ impl DeserAttrs {
     pub fn adapter_tokens_for(&self, direction: impl Into<Direction>) -> Option<&TokenStream> {
         let direction = direction.into();
         match direction {
-            Direction::Serialize => self
-                .serialize_as_tokens
-                .as_ref()
-                .or(self.adapter_tokens.as_ref()),
-            Direction::Deserialize => self
-                .deserialize_as_tokens
-                .as_ref()
-                .or(self.adapter_tokens.as_ref()),
+            Direction::Serialize => self.serialize_as_tokens.as_ref(),
+            Direction::Deserialize => self.deserialize_as_tokens.as_ref(),
         }
     }
 
@@ -599,7 +583,7 @@ impl DeserAttrs {
     }
 
     pub fn any_adapter(&self) -> bool {
-        self.adapter.is_some() || self.serialize_as.is_some() || self.deserialize_as.is_some()
+        self.serialize_as.is_some() || self.deserialize_as.is_some()
     }
 
     /// True if the item is not produced in this direction.
@@ -741,29 +725,27 @@ impl AttrParser {
         match name.as_str() {
             "rename" if level == Level::Variant => {
                 let values = parse_directional(&item, parse_variant_name)?;
-                attrs.rename = variant_to_name(values.ser.as_ref())?;
-                attrs.rename_ser = attrs.rename.clone();
-                attrs.rename_de = variant_to_name(values.de.as_ref())?;
-                attrs.variant_rename = values.ser.clone();
-                attrs.variant_rename_ser = values.ser;
-                attrs.variant_rename_de = values.de;
+                let ser = values.ser.clone();
+                let de = values.de.clone();
+                attrs.variant_rename_ser = ser.clone();
+                attrs.variant_rename_de = de.or_else(|| ser.clone());
+                attrs.rename_ser = variant_to_name(ser.as_ref())?;
+                attrs.rename_de = variant_to_name(attrs.variant_rename_de.as_ref())?;
             }
             "rename" => {
                 let values = parse_directional(&item, parse_name_item)?;
-                attrs.rename = values.ser.clone();
+                attrs.rename_de = values.de.clone().or_else(|| values.ser.clone());
                 attrs.rename_ser = values.ser;
-                attrs.rename_de = values.de;
             }
             "rename_all" | "rename_all_fields" => {
                 let values = parse_directional(&item, parse_style_item)?;
                 if name == "rename_all" {
-                    attrs.rename_all = values.ser.clone();
+                    attrs.rename_all_de = values.de.clone().or_else(|| values.ser.clone());
                     attrs.rename_all_ser = values.ser;
-                    attrs.rename_all_de = values.de;
                 } else {
-                    attrs.rename_all_fields = values.ser.clone();
+                    attrs.rename_all_fields_de =
+                        values.de.clone().or_else(|| values.ser.clone());
                     attrs.rename_all_fields_ser = values.ser;
-                    attrs.rename_all_fields_de = values.de;
                 }
             }
             "alias" if level == Level::Variant => {
@@ -811,9 +793,12 @@ impl AttrParser {
                 let ty = parse_type_tokens(&tokens)?;
                 match name.as_str() {
                     "as" => {
-                        attrs.adapter = Some(ty);
-                        attrs.adapter_tokens = Some(tokens);
-                        attrs.adapter_raw = Some(raw);
+                        attrs.serialize_as = Some(ty.clone());
+                        attrs.deserialize_as = Some(ty);
+                        attrs.serialize_as_tokens = Some(tokens.clone());
+                        attrs.deserialize_as_tokens = Some(tokens);
+                        attrs.serialize_as_raw = Some(raw.clone());
+                        attrs.deserialize_as_raw = Some(raw);
                     }
                     "serialize_as" => {
                         attrs.serialize_as = Some(ty);
@@ -1534,8 +1519,11 @@ mod tests {
             Level::Container,
         )
         .unwrap();
-        assert_eq!(attrs.rename.unwrap().as_lit(), Some("x"));
-        assert_eq!(attrs.rename_all.as_deref(), Some("camelCase"));
+        assert_eq!(
+            attrs.rename_for(Direction::Serialize).unwrap().as_lit(),
+            Some("x")
+        );
+        assert_eq!(attrs.rename_all_ser.as_deref(), Some("camelCase"));
         assert!(matches!(attrs.tag, Some(Name::Expr(Expr::Path(_)))));
         assert!(attrs.untagged && attrs.transparent && attrs.deny_unknown_fields && attrs.repr);
         assert_eq!(attrs.alias_all.len(), 2);
@@ -1543,7 +1531,8 @@ mod tests {
         assert_eq!(attrs.bound.len(), 2);
         assert_eq!(attrs.deserialize_bound.len(), 1);
         let names: Vec<String> = attrs
-            .adapter
+            .serialize_as
+            .as_ref()
             .unwrap()
             .idents()
             .into_iter()
@@ -1566,7 +1555,10 @@ mod tests {
             Level::NamedField,
         )
         .unwrap();
-        assert!(matches!(attrs.rename, Some(Name::Expr(Expr::Macro { .. }))));
+        assert!(matches!(
+            attrs.rename_for(Direction::Serialize),
+            Some(Name::Expr(Expr::Macro { .. }))
+        ));
         assert_eq!(attrs.aliases.len(), 1);
         assert!(matches!(
             attrs.default,
@@ -1678,7 +1670,7 @@ mod tests {
             Level::NamedField,
         )
         .unwrap();
-        let tokens = field.adapter_tokens.as_ref().unwrap().to_string();
+        let tokens = field.adapter_tokens_for(Direction::Serialize).unwrap().to_string();
         assert_eq!(
             tokens,
             "adapters :: Wrap < __deser :: adapters :: Same , Vec < __deser :: adapters :: Same >>"
@@ -1692,7 +1684,10 @@ mod tests {
         let mut diagnostics = Diagnostics::new();
         container.finalize_container(&ident, &mut diagnostics);
         assert!(diagnostics.is_empty());
-        let tokens = container.adapter_tokens.as_ref().unwrap().to_string();
+        let tokens = container
+            .adapter_tokens_for(Direction::Serialize)
+            .unwrap()
+            .to_string();
         assert_eq!(
             tokens,
             "adapters :: Wrap < __deser :: adapters :: Derived , T >"
@@ -1707,7 +1702,7 @@ mod tests {
         .unwrap();
         parenthesised.finalize_container(&ident, &mut Diagnostics::new());
         assert!(parenthesised
-            .adapter_tokens
+            .serialize_as_tokens
             .as_ref()
             .unwrap()
             .to_string()
@@ -1831,7 +1826,10 @@ mod tests {
         .unwrap();
         let (parsed, diagnostics) = DeserAttrs::parse_attrs(&attrs, Level::NamedField);
         assert!(diagnostics.is_empty());
-        assert_eq!(parsed.rename.unwrap().as_lit(), Some("x"));
+        assert_eq!(
+            parsed.rename_for(Direction::Serialize).unwrap().as_lit(),
+            Some("x")
+        );
     }
 
     #[test]

@@ -514,7 +514,7 @@ fn validate_field(field: &FieldAttrs<'_>, diagnostics: &mut Diagnostics) {
             );
         }
         if attrs.tag_flag
-            && (attrs.rename.is_some()
+            && (attrs.rename_ser.is_some() || attrs.rename_de.is_some()
                 || !attrs.aliases.is_empty()
                 || attrs.default.is_some()
                 || attrs.flatten
