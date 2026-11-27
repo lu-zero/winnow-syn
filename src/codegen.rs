@@ -1528,6 +1528,26 @@ pub(crate) fn uses_derived(adapter: &Type) -> bool {
     contains_ident(&type_tokens(adapter), "Derived")
 }
 
+/// The three ways a container adapter affects code generation.  Computed once
+/// so the Serialize and Deserialize emitters cannot drift apart.
+pub(crate) enum AdapterMode {
+    /// No adapter: emit only the derived impl.
+    DerivedOnly,
+    /// An adapter that replaces the public impl: emit only the forwarding impl.
+    ForwardOnly(Type),
+    /// An adapter wrapping `_`: emit both the forwarding impl and the
+    /// `Derived*` impl it delegates to.
+    WrapDerived(Type),
+}
+
+pub(crate) fn adapter_mode(attrs: &DeserAttrs, direction: Direction) -> AdapterMode {
+    match container_adapter(attrs, direction) {
+        None => AdapterMode::DerivedOnly,
+        Some(adapter) if uses_derived(&adapter) => AdapterMode::WrapDerived(adapter),
+        Some(adapter) => AdapterMode::ForwardOnly(adapter),
+    }
+}
+
 /// Does a token stream contain an identifier with this name?
 pub(crate) fn contains_ident(tokens: &TokenStream, name: &str) -> bool {
     tokens.clone().into_iter().any(|tt| match tt {

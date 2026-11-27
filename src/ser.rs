@@ -10,19 +10,15 @@ use quote::{quote, quote_spanned};
 /// Derive `Serialize`, including a forwarding impl for container adapters.
 pub fn derive_serialize(input: &DeriveInput, attrs: &mut DeserAttrs) -> CodegenResult<TokenStream> {
     finalize_container(input, attrs)?;
-    let forward = match container_adapter(attrs, Direction::Serialize) {
-        Some(adapter) => Some(forward_impl(input, attrs, &adapter)),
-        None => None,
-    };
-    let wraps_derived = match container_adapter(attrs, Direction::Serialize) {
-        Some(adapter) => uses_derived(&adapter),
-        None => false,
-    };
-    if forward.is_some() && !wraps_derived {
-        return Ok(forward.unwrap());
+    match adapter_mode(attrs, Direction::Serialize) {
+        AdapterMode::DerivedOnly => derive_serialize_impl(input, attrs),
+        AdapterMode::ForwardOnly(adapter) => Ok(forward_impl(input, attrs, &adapter)),
+        AdapterMode::WrapDerived(adapter) => {
+            let forward = forward_impl(input, attrs, &adapter);
+            let derived = derive_serialize_impl(input, attrs)?;
+            Ok(quote! { #forward #derived })
+        }
     }
-    let derived = derive_serialize_impl(input, attrs)?;
-    Ok(quote! { #forward #derived })
 }
 
 /// The `Serialize` impl that forwards all methods to a container adapter.

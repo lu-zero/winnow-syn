@@ -205,19 +205,15 @@ pub fn derive_deserialize(
             "cannot derive Deserialize for types with a lifetime named 'de",
         ));
     }
-    let forward = match container_adapter(attrs, Direction::Deserialize) {
-        Some(adapter) => Some(forward_impl(input, attrs, &adapter)),
-        None => None,
-    };
-    let wraps_derived = match container_adapter(attrs, Direction::Deserialize) {
-        Some(adapter) => uses_derived(&adapter),
-        None => false,
-    };
-    if forward.is_some() && !wraps_derived {
-        return Ok(forward.unwrap());
+    match adapter_mode(attrs, Direction::Deserialize) {
+        AdapterMode::DerivedOnly => derive_deserialize_impl(input, attrs),
+        AdapterMode::ForwardOnly(adapter) => Ok(forward_impl(input, attrs, &adapter)),
+        AdapterMode::WrapDerived(adapter) => {
+            let forward = forward_impl(input, attrs, &adapter);
+            let derived = derive_deserialize_impl(input, attrs)?;
+            Ok(quote! { #forward #derived })
+        }
     }
-    let derived = derive_deserialize_impl(input, attrs)?;
-    Ok(quote! { #forward #derived })
 }
 
 /// The `Deserialize` impl that forwards all methods to a container adapter.
