@@ -1,0 +1,12 @@
+[package]
+name = "demo-full"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+winnow-syn = { path = "../..", features = ["full"] }
+proc-macro2 = "1.0.91"
