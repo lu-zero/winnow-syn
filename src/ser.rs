@@ -434,19 +434,19 @@ fn flattened_struct(
         state_handler.push(quote! {
             #index => {
                 #skip
-                if self.nested_emitter_exhausted {
+                if matches!(self.flatten_phase, __FlattenPhase::NeedEmitter) {
                     self.nested_emitter = __deser::__derive::Some(
                         __deser::__derive::FlattenedStruct::new(
                             __deser::ser::SerializeRef::new(&self.data.#name),
                             __state,
                         )?
                     );
-                    self.nested_emitter_exhausted = false;
+                    self.flatten_phase = __FlattenPhase::Emitting;
                 }
                 match self.nested_emitter.as_mut().unwrap().next(__state)? {
                     __deser::__derive::None => {
                         self.index += 1;
-                        self.nested_emitter_exhausted = true;
+                        self.flatten_phase = __FlattenPhase::NeedEmitter;
                         < #ty as __deser::Serialize>::finish(&self.data.#name, __state)?;
                         continue;
                     }
@@ -495,16 +495,23 @@ fn flattened_struct(
                     data: __value,
                     index: 0,
                     nested_emitter: __deser::__derive::None,
-                    nested_emitter_exhausted: true,
+                    flatten_phase: __FlattenPhase::NeedEmitter,
                 }, __state))
             }
+        }
+
+        /// Explicit phase of a flattened field: create its emitter once, then
+        /// yield its fields until it reports `None`.
+        enum __FlattenPhase {
+            NeedEmitter,
+            Emitting,
         }
 
         struct __StructEmitter #helper_decl #helper_where {
             data: &'__a #ident #ty_args,
             index: usize,
             nested_emitter: __deser::__derive::Option<__deser::__derive::FlattenedStruct<'__a>>,
-            nested_emitter_exhausted: bool,
+            flatten_phase: __FlattenPhase,
         }
 
         #[automatically_derived]
