@@ -445,7 +445,10 @@ fn collect_variants<'a>(
             default: has_default,
         });
     }
-    Ok(EnumPlan { repr, variants: out })
+    Ok(EnumPlan {
+        repr,
+        variants: out,
+    })
 }
 
 fn is_unit_type(ty: &Type) -> bool {

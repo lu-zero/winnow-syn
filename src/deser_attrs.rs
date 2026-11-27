@@ -1668,7 +1668,10 @@ mod tests {
             Level::NamedField,
         )
         .unwrap();
-        let tokens = field.adapter_tokens_for(Direction::Serialize).unwrap().to_string();
+        let tokens = field
+            .adapter_tokens_for(Direction::Serialize)
+            .unwrap()
+            .to_string();
         assert_eq!(
             tokens,
             "adapters :: Wrap < __deser :: adapters :: Same , Vec < __deser :: adapters :: Same >>"
