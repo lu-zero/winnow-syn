@@ -1012,6 +1012,33 @@ fn flattened_struct(
 
     let collects = collects_fn(&collects_arms);
     let flatten_index = (0..flatten_fields.len()).collect::<Vec<_>>();
+
+    // Flatten routing invariants, emitted once instead of being scattered
+    // through the sink body:
+    // - `flatten_current == usize::MAX` means the last key belonged to an own
+    //   field; otherwise it names the nested sink that took the value.
+    // - `used_N` records that nested sink N received at least one key.
+    // - errors are routed only to the nested sink selected by `flatten_current`.
+    let flatten_recovery_dispatch = quote! {
+        #(
+            if self.flatten_current == #flatten_index {
+                return self.#flatten_fields.get_mut().recover(__err, __state);
+            }
+        )*
+    };
+    let flatten_finish_dispatch = quote! {
+        #(
+            let #flatten_initial = if self.#flatten_used {
+                __deser::__derive::None
+            } else {
+                <#flatten_ty as __deser::Deserialize<'de>>::initial_value()
+            };
+            if #flatten_initial.is_none() {
+                self.#flatten_fields.get_mut().finish(__state)?;
+            }
+        )*
+    };
+
     let fill_empty = if empty_fields.is_empty() {
         TokenStream::new()
     } else {
@@ -1395,11 +1422,7 @@ fn flattened_struct(
                     -> __deser::__derive::Result<()>
                 {
                     // the values that flattened fields took are theirs
-                    #(
-                        if self.flatten_current == #flatten_index {
-                            return self.#flatten_fields.get_mut().recover(__err, __state);
-                        }
-                    )*
+                    #flatten_recovery_dispatch
                     self.errors.collect(__err, __state)
                 }
 
@@ -1412,16 +1435,7 @@ fn flattened_struct(
                     // A flattened value that took no key is missing: use the
                     // value for missing values of its type, or finish its sink
                     // (maps are empty, structs report missing fields).
-                    #(
-                        let #flatten_initial = if self.#flatten_used {
-                            __deser::__derive::None
-                        } else {
-                            <#flatten_ty as __deser::Deserialize<'de>>::initial_value()
-                        };
-                        if #flatten_initial.is_none() {
-                            self.#flatten_fields.get_mut().finish(__state)?;
-                        }
-                    )*
+                    #flatten_finish_dispatch
                     __deser::__derive::unclaimed_keys(self.standalone, #deny, __state)?;
                     #(
                         let mut #bindings = self.#bindings.#field_stage1_default;
