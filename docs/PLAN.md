@@ -107,7 +107,7 @@ Additional rules:
   test before it is promoted out of `Opaque`.
 - No agent changes a parser owned by another layer; ask the main agent for an
   API extension instead.
-- All work stays in `/home/lu_zero/Sources/deserde-test/winnow-syn/`; the
+- All work stays in `/home/lu_zero/Sources/winnow-syn/`; the
   `deser` and `winnow-args` checkouts are never touched.
 
 ## 5. Integration protocol

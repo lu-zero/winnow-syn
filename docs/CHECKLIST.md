@@ -12,7 +12,7 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 ## Wave 3 status (authoritative)
 
 The parallel build finished. Final tallies: **176 library tests + 7 integration
-tests pass**, `../derive-check` runs **397/397** of deser's own tests with
+tests pass**, `/home/lu_zero/Sources/deserde-test/derive-check` runs **397/397** of deser's own tests with
 winnow-syn-generated derives, formatting is clean, and the whole `deser`
 checkout parses (1356 attributes and 1681 derive-shaped items, 0 failures;
 template cases excluded). The baseline inventory below was written before the

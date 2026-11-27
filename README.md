@@ -40,7 +40,7 @@ winnow-syn = { path = "../winnow-syn", default-features = false, features = ["at
 ## Verification
 
 ```sh
-cd /home/lu_zero/Sources/deserde-test/winnow-syn
+cd /home/lu_zero/Sources/winnow-syn
 cargo test --offline           # 9 tests: attrs, types, generics, structs, enums
 cargo run --offline --example show
 cargo run --release --offline --example bench -- 20000

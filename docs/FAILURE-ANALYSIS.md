@@ -1,12 +1,12 @@
 # Failure analysis: winnow-syn derive vs deser's integration suite
 
-`../derive-check/` compiles all 40 copied test modules with derives generated
+`/home/lu_zero/Sources/deserde-test/derive-check/` compiles all 40 copied test modules with derives generated
 by winnow-syn. The suite runs **397 tests: 331 pass, 66 fail**. Every failure
 is a runtime assertion (event stream, parsed value or error message), not a
 syntax or type error. This document groups the 66 by root cause and states
 what has to change to clear them.
 
-Reproduce: `cd ../derive-check && cargo test --offline --test integration`.
+Reproduce: `cd /home/lu_zero/Sources/deserde-test/derive-check && cargo test --offline --test integration`.
 Raw output used for this analysis: `/tmp/opencode/harness-full.txt`.
 
 **Progress after two systematic passes:** 331 → **353 passing**, 66 → **44

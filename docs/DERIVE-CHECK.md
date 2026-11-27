@@ -1,7 +1,7 @@
 # Derive conformance check (in progress)
 
 The question "is what we have enough to pass deser-derive's tests?" is being
-answered by a real harness at `../derive-check/`: a proc macro built from
+answered by a real harness at `/home/lu_zero/Sources/deserde-test/derive-check/`: a proc macro built from
 winnow-syn's parser + codegen, a facade aliased as `deser`, and a verbatim copy
 of deser's 40-file integration suite. The `deser` checkout is read-only.
 
@@ -54,7 +54,7 @@ of deser's 40-file integration suite. The `deser` checkout is read-only.
 
 ## Gate for completion
 
-`cd ../derive-check && cargo test --offline` must compile and pass all 40
+`cd /home/lu_zero/Sources/deserde-test/derive-check && cargo test --offline` must compile and pass all 40
 copied test modules. The harness error count has fallen from 825 to **7** as codegen parity fixes
 land: typed `Variant`/`UnitName` emission, `SerializeHandle` wrapping for
 aggregate content, `&` on literal tag handles, `Text::borrowed` for variant

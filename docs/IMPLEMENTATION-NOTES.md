@@ -10,7 +10,7 @@ the story we would tell our creators when they ask where the plan came from.
    in production code; `deser-derive` itself is 8,669 lines in 10 files. The
    derive's syn usage split cleanly into parsing (attributes, `DeriveInput`),
    AST manipulation (generics, bounds, spans) and code generation (`quote!`).
-2. **Two benchmark spikes.** In `../deserde-test/` we had two subagents build
+2. **Two benchmark spikes.** In `/home/lu_zero/Sources/deserde-test/` we had two subagents build
    a JSON highlighter and a large portage-style TOML validator, each in
    serde_json/toml and deser versions. Results: serde_json ~1.17× faster on a
    5 MiB JSON document, deser-toml ~1.45× faster on a 2.17 MiB config, stripped
@@ -123,7 +123,7 @@ The full plan, work-package table and agent counts are in [PLAN.md](./PLAN.md).
 - Full grammar inventory and attribute dependency map: **in the checklist**.
 - Wave 3 integration: **done** — 176 library + 7 integration tests pass;
   formatting clean; the deser checkout fully parses.
-- Final coordinated pass: **done** — `../derive-check` runs deser's own 40-file
+- Final coordinated pass: **done** — `/home/lu_zero/Sources/deserde-test/derive-check` runs deser's own 40-file
   integration suite with winnow-syn-generated derives: 397/397 pass. The derive
   is no longer a spike: it is behaviourally compatible with deser-derive's
   test suite. See `DERIVE-CHECK.md` and `FAILURE-ANALYSIS.md`.
