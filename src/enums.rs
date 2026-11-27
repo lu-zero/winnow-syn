@@ -297,13 +297,20 @@ fn tag_arms(names: &[VariantName], result: &TokenStream) -> TokenStream {
     quote! { #(#arms)* }
 }
 
+/// The representation and per-variant content plan for one direction.
+/// Computed once so the Serialize and Deserialize emitters cannot disagree.
+struct EnumPlan<'a> {
+    repr: Repr,
+    variants: Vec<VariantInfo<'a>>,
+}
+
 /// Collect the variants of an enum for one direction.
 fn collect_variants<'a>(
     input: &DeriveInput,
     attrs: &DeserAttrs,
     variants: &'a [Variant],
     direction: Direction,
-) -> CodegenResult<Vec<VariantInfo<'a>>> {
+) -> CodegenResult<EnumPlan<'a>> {
     let discriminants = if attrs.repr {
         let pairs = variants
             .iter()
@@ -438,7 +445,7 @@ fn collect_variants<'a>(
             default: has_default,
         });
     }
-    Ok(out)
+    Ok(EnumPlan { repr, variants: out })
 }
 
 fn is_unit_type(ty: &Type) -> bool {
@@ -647,7 +654,9 @@ pub fn derive_serialize(
     attrs: &DeserAttrs,
     variants: &[Variant],
 ) -> CodegenResult<TokenStream> {
-    let infos = collect_variants(input, attrs, variants, Direction::Serialize)?;
+    let plan = collect_variants(input, attrs, variants, Direction::Serialize)?;
+    let repr = plan.repr;
+    let infos = plan.variants;
     if is_unit_enum(&infos) {
         return unit_enum_serialize(input, attrs, &infos);
     }
@@ -657,7 +666,6 @@ pub fn derive_serialize(
         (&generics.decl, &generics.ty_args, generics.where_clause());
     let ser_trait = ser_trait(attrs);
     let type_name = container_name(input, attrs);
-    let repr = repr_of(attrs);
     let mut arms = Vec::new();
     let mut describe_arms = Vec::new();
 
@@ -1090,7 +1098,9 @@ pub fn derive_deserialize(
     attrs: &DeserAttrs,
     variants: &[Variant],
 ) -> CodegenResult<TokenStream> {
-    let mut infos = collect_variants(input, attrs, variants, Direction::Deserialize)?;
+    let plan = collect_variants(input, attrs, variants, Direction::Deserialize)?;
+    let repr = plan.repr;
+    let mut infos = plan.variants;
     if let Some(info) = infos.iter().find(|i| i.attrs.other) {
         if infos.iter().filter(|i| i.attrs.other).count() > 1 {
             return Err(SpanError::new(
@@ -1193,7 +1203,6 @@ pub fn derive_deserialize(
     };
     let de_trait = de_trait(attrs);
     let type_name = container_name(input, attrs);
-    let repr = repr_of(attrs);
     let mut lookup_arms = Vec::new();
     let mut names = Vec::new();
     let mut builders = Vec::new();
