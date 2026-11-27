@@ -1,0 +1,873 @@
+//! Feature `expr`: Rust expressions, from attribute literals to full syntax.
+//!
+//! The public surface used by the attribute layers (`Expr`, `Lit`, `unquote`,
+//! `expr`, `parse_expr`, `Expr::as_str`, `is_path_or_macro`, `span`) is kept
+//! intact; every richer form is a new variant.  Parsing is split into two
+//! sibling modules: `expr_ops` owns postfix/operator/aggregate forms and
+//! `expr_control` owns blocks, closures and control flow.
+
+use crate::ty::{path_type, PathType};
+use crate::*;
+
+#[path = "expr_control.rs"]
+mod expr_control;
+#[path = "expr_ops.rs"]
+mod expr_ops;
+
+#[derive(Debug, Clone)]
+pub enum Lit {
+    Str(String),
+    Int(String),
+    Float(String),
+    Char(String),
+    Bool(bool),
+    /// Anything not worth interpreting (byte strings, raw tokens).
+    Other(TokenStream),
+}
+
+/// The binary operators of Rust, in one table.  Their binding powers live in
+/// `expr_ops::binding_power`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    AndAnd,
+    OrOr,
+    Assign,
+    AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
+    RemAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign,
+}
+
+impl BinOp {
+    /// The operator as written in the source.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::AndAnd => "&&",
+            BinOp::OrOr => "||",
+            BinOp::Assign => "=",
+            BinOp::AddAssign => "+=",
+            BinOp::SubAssign => "-=",
+            BinOp::MulAssign => "*=",
+            BinOp::DivAssign => "/=",
+            BinOp::RemAssign => "%=",
+            BinOp::BitAndAssign => "&=",
+            BinOp::BitOrAssign => "|=",
+            BinOp::BitXorAssign => "^=",
+            BinOp::ShlAssign => "<<=",
+            BinOp::ShrAssign => ">>=",
+        }
+    }
+
+    /// Whether this operator is an assignment operator.
+    pub fn is_assign(&self) -> bool {
+        matches!(
+            self,
+            BinOp::Assign
+                | BinOp::AddAssign
+                | BinOp::SubAssign
+                | BinOp::MulAssign
+                | BinOp::DivAssign
+                | BinOp::RemAssign
+                | BinOp::BitAndAssign
+                | BinOp::BitOrAssign
+                | BinOp::BitXorAssign
+                | BinOp::ShlAssign
+                | BinOp::ShrAssign
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeOp {
+    /// `..`
+    HalfOpen,
+    /// `..=`
+    Inclusive,
+}
+
+impl RangeOp {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RangeOp::HalfOpen => "..",
+            RangeOp::Inclusive => "..=",
+        }
+    }
+}
+
+/// A field name: `foo.0` keeps the literal and its span.
+#[derive(Debug, Clone)]
+pub enum Member {
+    Named(Ident),
+    Unnamed { index: Literal, span: Span },
+}
+
+impl Member {
+    pub fn as_ident(&self) -> Option<&Ident> {
+        match self {
+            Member::Named(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        match self {
+            Member::Named(i) => i.span(),
+            Member::Unnamed { span, .. } => *span,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Label {
+    pub name: Ident,
+    pub colon: Span,
+}
+
+/// The condition of `if`, `while` and `while let`.
+#[derive(Debug, Clone)]
+pub enum Cond {
+    Expr(Box<Expr>),
+    Let {
+        /// Raw pattern tokens; `pat.rs` can refine these later.
+        pat: TokenStream,
+        expr: Box<Expr>,
+        let_span: Span,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum StmtKind {
+    Expr(Expr),
+    Let {
+        /// Raw pattern tokens; `pat.rs` can refine these later.
+        pat: TokenStream,
+        expr: Option<Expr>,
+    },
+    /// An item inside a block, kept verbatim (items are parsed by `item.rs`).
+    Item(TokenStream),
+}
+
+#[derive(Debug, Clone)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    /// Whether this statement ended in `;`.
+    pub semi: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub span: Span,
+    pub stmts: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructField {
+    pub member: Member,
+    /// `None` for the shorthand `Foo { x }`.
+    pub colon: Option<Span>,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    /// Raw pattern tokens; `pat.rs` can refine these later.
+    pub pat: TokenStream,
+    pub guard: Option<Expr>,
+    pub guard_span: Option<Span>,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Expr {
+    // ---- the original subset (do not change: WP1/WP7 match these) ----
+    Lit(Lit),
+    Path(PathType),
+    Macro {
+        path: PathType,
+        bang: Span,
+        args: TokenStream,
+    },
+    Unary {
+        op: char,
+        span: Span,
+        expr: Box<Expr>,
+    },
+    Opaque(TokenStream),
+
+    // ---- operators and postfix ----
+    Binary {
+        op: BinOp,
+        span: Span,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    /// The `=` / `op=` family is kept separate from `Binary`.
+    Assign {
+        op: BinOp,
+        span: Span,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Cast {
+        span: Span,
+        expr: Box<Expr>,
+        ty: TokenStream,
+    },
+    Range {
+        start: Option<Box<Expr>>,
+        op: RangeOp,
+        span: Span,
+        end: Option<Box<Expr>>,
+    },
+    Call {
+        func: Box<Expr>,
+        paren: Span,
+        args: Vec<Expr>,
+    },
+    MethodCall {
+        recv: Box<Expr>,
+        dot: Span,
+        method: Ident,
+        args: Vec<Expr>,
+    },
+    Field {
+        base: Box<Expr>,
+        dot: Span,
+        member: Member,
+    },
+    Index {
+        base: Box<Expr>,
+        bracket: Span,
+        index: Box<Expr>,
+    },
+    Try {
+        expr: Box<Expr>,
+        span: Span,
+    },
+    Await {
+        expr: Box<Expr>,
+        span: Span,
+    },
+    Borrow {
+        span: Span,
+        mutable: bool,
+        expr: Box<Expr>,
+    },
+    /// `<T as Trait>::Assoc`; the qualified self type is kept verbatim.
+    QPath {
+        span: Span,
+        qself: TokenStream,
+        path: PathType,
+    },
+    Infer {
+        span: Span,
+    },
+
+    // ---- aggregates ----
+    Paren {
+        span: Span,
+        expr: Box<Expr>,
+    },
+    Tuple {
+        span: Span,
+        elems: Vec<Expr>,
+    },
+    Array {
+        span: Span,
+        elems: Vec<Expr>,
+    },
+    /// `[expr; count]`
+    Repeat {
+        span: Span,
+        elem: Box<Expr>,
+        len: Box<Expr>,
+    },
+    Struct {
+        path: PathType,
+        brace: Span,
+        fields: Vec<StructField>,
+        rest: Option<Box<Expr>>,
+    },
+    Block(Block),
+
+    // ---- control flow and blocks ----
+    Closure {
+        span: Span,
+        async_span: Option<Span>,
+        move_span: Option<Span>,
+        params: Vec<TokenStream>,
+        body: Box<Expr>,
+    },
+    If {
+        span: Span,
+        cond: Cond,
+        then: Block,
+        else_: Option<Box<Expr>>,
+    },
+    Match {
+        span: Span,
+        expr: Box<Expr>,
+        arms: Vec<MatchArm>,
+    },
+    Loop {
+        span: Span,
+        label: Option<Label>,
+        body: Block,
+    },
+    While {
+        span: Span,
+        label: Option<Label>,
+        cond: Cond,
+        body: Block,
+    },
+    For {
+        span: Span,
+        label: Option<Label>,
+        pat: TokenStream,
+        expr: Box<Expr>,
+        body: Block,
+    },
+    Return {
+        span: Span,
+        expr: Option<Box<Expr>>,
+    },
+    Break {
+        span: Span,
+        label: Option<Ident>,
+        expr: Option<Box<Expr>>,
+    },
+    Continue {
+        span: Span,
+        label: Option<Ident>,
+    },
+    Labeled {
+        label: Label,
+        expr: Box<Expr>,
+    },
+    Async {
+        span: Span,
+        expr: Box<Expr>,
+    },
+    TryBlock {
+        span: Span,
+        expr: Box<Expr>,
+    },
+    Unsafe {
+        span: Span,
+        expr: Box<Expr>,
+    },
+}
+
+/// Unquote a string literal, handling raw strings and common escapes.
+pub fn unquote(tokens: &TokenStream) -> Option<String> {
+    let raw = tokens.to_string();
+    // raw string: r"...", r#"..."#, r##"..."##
+    if let Some(rest) = raw.strip_prefix('r') {
+        let hashes = rest.chars().take_while(|c| *c == '#').count();
+        let inner = &rest[hashes + 1..];
+        let suffix = format!("\"{}", "#".repeat(hashes));
+        if let Some(value) = inner.strip_suffix(&suffix) {
+            return Some(value.to_string());
+        }
+    }
+    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
+        let body = &raw[1..raw.len() - 1];
+        let mut out = String::new();
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some('0') => out.push('\0'),
+                    Some('\\') => out.push('\\'),
+                    Some('"') => out.push('"'),
+                    Some('\'') => out.push('\''),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return Some(out);
+    }
+    None
+}
+
+pub(crate) fn lit_to_stream(lit: &Literal) -> TokenStream {
+    let mut out = TokenStream::new();
+    out.extend(std::iter::once(TokenTree::Literal(lit.clone())));
+    out
+}
+
+pub(crate) fn literal_expr(input: &mut Input<'_>) -> PResult<Expr> {
+    let lit = crate::literal(input)?;
+    let text = lit.to_string();
+    let value = if text.starts_with('"') || text.starts_with('r') {
+        unquote(&lit_to_stream(&lit)).unwrap_or_else(|| text.clone())
+    } else {
+        text.clone()
+    };
+    let kind = if text.starts_with('"') || text.starts_with("r\"") || text.starts_with("r#") {
+        Lit::Str(value)
+    } else if text.starts_with('\'') {
+        Lit::Char(text)
+    } else if text.contains('.') || text.contains('e') || text.contains('E') {
+        Lit::Float(text)
+    } else {
+        Lit::Int(text)
+    };
+    Ok(Expr::Lit(kind))
+}
+
+pub(crate) fn is_punct(tt: &TokenTree, c: char) -> bool {
+    matches!(tt, TokenTree::Punct(p) if p.as_char() == c)
+}
+
+pub(crate) fn is_ident(tt: &TokenTree, name: &str) -> bool {
+    matches!(tt, TokenTree::Ident(i) if i == name)
+}
+
+/// Consume one punctuation token, returning its span.
+pub(crate) fn eat_punct(input: &mut Input<'_>, c: char) -> Option<Span> {
+    if input.first().is_some_and(|tt| is_punct(tt, c)) {
+        let span = input[0].span();
+        *input = &input[1..];
+        Some(span)
+    } else {
+        None
+    }
+}
+
+/// Consume a compound punctuation sequence such as `::`, `..=` or `&&`.
+/// Every token but the last must have `Joint` spacing, which distinguishes
+/// `&&` (binary) from `& &x` (two borrows).
+pub(crate) fn eat_puncts(input: &mut Input<'_>, chars: &[char]) -> Option<Span> {
+    if chars.is_empty() || input.len() < chars.len() {
+        return None;
+    }
+    for (n, c) in chars.iter().enumerate() {
+        let TokenTree::Punct(p) = &input[n] else {
+            return None;
+        };
+        if p.as_char() != *c {
+            return None;
+        }
+        if n + 1 < chars.len() && p.spacing() != proc_macro2::Spacing::Joint {
+            return None;
+        }
+    }
+    let span = input[0].span();
+    *input = &input[chars.len()..];
+    Some(span)
+}
+
+/// Consume a keyword identifier, returning its span.
+pub(crate) fn eat_keyword(input: &mut Input<'_>, kw: &str) -> Option<Span> {
+    if input.first().is_some_and(|tt| is_ident(tt, kw)) {
+        let span = input[0].span();
+        *input = &input[1..];
+        Some(span)
+    } else {
+        None
+    }
+}
+
+/// Consume a delimited group, returning the opening span and its contents.
+pub(crate) fn eat_group(
+    input: &mut Input<'_>,
+    delim: Delimiter,
+) -> PResult<(Span, Vec<TokenTree>)> {
+    let group: Group = any
+        .verify_map(|tt: TokenTree| match tt {
+            TokenTree::Group(g) if g.delimiter() == delim => Some(g),
+            _ => None,
+        })
+        .parse_next(input)?;
+    let span = group.span();
+    Ok((span, group.stream().into_iter().collect()))
+}
+
+/// Split expression-list tokens on top-level commas (groups stay intact).
+/// Unlike the frozen `split_commas`, `<` is *not* tracked here: in expression
+/// position it is the comparison operator, not a generic argument list.
+pub(crate) fn split_expr_commas(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
+    let mut parts = Vec::new();
+    let mut current = Vec::new();
+    let mut depth = 0usize;
+    for tt in tokens {
+        if let TokenTree::Group(g) = tt {
+            if g.delimiter() != Delimiter::None {
+                depth += 1;
+            }
+        }
+        if depth == 0 && is_punct(tt, ',') {
+            parts.push(std::mem::take(&mut current));
+            continue;
+        }
+        current.push(tt.clone());
+        if let TokenTree::Group(g) = tt {
+            if g.delimiter() != Delimiter::None {
+                depth -= 1;
+            }
+        }
+    }
+    if !current.is_empty() || !parts.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+/// Parse an entire token slice as one expression (with full consumption).
+pub(crate) fn parse_part(tokens: &[TokenTree]) -> PResult<Expr> {
+    let mut input: Input<'_> = tokens;
+    let out = expr(&mut input)?;
+    if !input.is_empty() {
+        return Err(ErrMode::Backtrack(SpanError::at(
+            &input,
+            "end of expression",
+        )));
+    }
+    Ok(out)
+}
+
+pub(crate) fn parse_args(input: &mut Input<'_>, delim: Delimiter) -> PResult<(Span, Vec<Expr>)> {
+    let (span, inner) = eat_group(input, delim)?;
+    let mut args = Vec::new();
+    for part in split_expr_commas(&inner) {
+        if part.is_empty() {
+            continue;
+        }
+        args.push(parse_part(&part)?);
+    }
+    Ok((span, args))
+}
+
+/// Path parsing for expressions.  `ty::path_type` treats any `<` after an
+/// identifier as the start of generic arguments, which is wrong in expression
+/// position: `x < y` is a comparison and `a << b` is a shift.  Only consume a
+/// balanced `<...>` sequence when what follows can only belong to a path.
+pub(crate) fn expr_path_type(input: &mut Input<'_>) -> PResult<PathType> {
+    let mut pos = 0usize;
+    let mut rewritten = Vec::new();
+    if input.len() >= 2 && is_punct(&input[0], ':') && is_punct(&input[1], ':') {
+        rewritten.extend_from_slice(&input[..2]);
+        pos = 2;
+    }
+    let mut segments = 0usize;
+    loop {
+        let Some(TokenTree::Ident(_)) = input.get(pos) else {
+            break;
+        };
+        rewritten.push(input[pos].clone());
+        pos += 1;
+        segments += 1;
+
+        // `Foo<T>` and the turbofish `Foo::<T>` both become `Foo<T>` for the
+        // type parser; drop the `::` we just appended before a generic list.
+        let turbofish = pos + 1 < input.len()
+            && is_punct(&input[pos], ':')
+            && is_punct(&input[pos + 1], ':')
+            && input.get(pos + 2).is_some_and(|tt| is_punct(tt, '<'));
+        let generic_at = if input.get(pos).is_some_and(|tt| is_punct(tt, '<')) {
+            Some(pos)
+        } else if turbofish {
+            Some(pos + 2)
+        } else {
+            None
+        };
+        if let Some(at) = generic_at {
+            if let Some(end) = angle_end(input, at) {
+                if follows_path(&input[end..]) {
+                    rewritten.extend_from_slice(&input[at..end]);
+                    pos = end;
+                }
+            }
+        }
+        if pos + 1 < input.len() && is_punct(&input[pos], ':') && is_punct(&input[pos + 1], ':') {
+            rewritten.extend_from_slice(&input[pos..pos + 2]);
+            pos += 2;
+            continue;
+        }
+        break;
+    }
+    if segments == 0 {
+        return Err(ErrMode::Backtrack(SpanError::at(&*input, "path")));
+    }
+    let mut head: Input<'_> = &rewritten;
+    let path = path_type(&mut head)?;
+    *input = &input[pos..];
+    Ok(path)
+}
+
+/// Index just past the `>` closing the `<` at `at`, if there is one.
+fn angle_end(input: &Input<'_>, at: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (n, tt) in input.iter().enumerate().skip(at) {
+        match tt {
+            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+            TokenTree::Punct(p) if p.as_char() == '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(n + 1);
+                }
+            }
+            TokenTree::Group(_) => {}
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the token after a generic argument list could still be part of a
+/// path (as opposed to a binary operator).
+fn follows_path(rest: &[TokenTree]) -> bool {
+    match rest.first() {
+        None => true,
+        Some(TokenTree::Ident(_)) | Some(TokenTree::Literal(_)) => false,
+        Some(TokenTree::Group(_)) => true,
+        Some(TokenTree::Punct(p)) => matches!(
+            p.as_char(),
+            ':' | '!' | '(' | '[' | '{' | '?' | '.' | ',' | ';' | ')' | ']' | '}'
+        ),
+    }
+}
+
+/// Parse one expression from the token slice, with Rust precedence.
+pub fn expr(input: &mut Input<'_>) -> PResult<Expr> {
+    expr_ops::expr_prec(input, 0)
+}
+
+/// Parse a standalone expression token stream.
+pub fn parse_expr(tokens: TokenStream) -> PResult<Expr> {
+    parse_stream(tokens, expr)
+}
+
+/// Whether an expression is a plain string literal (deser's `Name::Lit`).
+impl Expr {
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Expr::Lit(Lit::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn is_path_or_macro(&self) -> bool {
+        matches!(self, Expr::Path(_) | Expr::Macro { .. })
+    }
+
+    pub fn span(&self) -> Span {
+        match self {
+            // These three keep their historical spans for the attribute layer.
+            Expr::Lit(_) => Span::call_site(),
+            Expr::Path(p) => p
+                .segments
+                .first()
+                .map(|s| s.ident.span())
+                .unwrap_or_else(Span::call_site),
+            Expr::Macro { bang, .. } => *bang,
+            Expr::Unary { span, .. }
+            | Expr::Binary { span, .. }
+            | Expr::Assign { span, .. }
+            | Expr::Cast { span, .. }
+            | Expr::Range { span, .. }
+            | Expr::Try { span, .. }
+            | Expr::Await { span, .. }
+            | Expr::Borrow { span, .. }
+            | Expr::QPath { span, .. }
+            | Expr::Infer { span }
+            | Expr::Paren { span, .. }
+            | Expr::Tuple { span, .. }
+            | Expr::Array { span, .. }
+            | Expr::Repeat { span, .. }
+            | Expr::Closure { span, .. }
+            | Expr::If { span, .. }
+            | Expr::Match { span, .. }
+            | Expr::Loop { span, .. }
+            | Expr::While { span, .. }
+            | Expr::For { span, .. }
+            | Expr::Return { span, .. }
+            | Expr::Break { span, .. }
+            | Expr::Continue { span, .. }
+            | Expr::Async { span, .. }
+            | Expr::TryBlock { span, .. }
+            | Expr::Unsafe { span, .. } => *span,
+            Expr::Call { paren, .. } => *paren,
+            Expr::MethodCall { dot, .. } | Expr::Field { dot, .. } => *dot,
+            Expr::Index { bracket, .. } => *bracket,
+            Expr::Struct { brace, .. } => *brace,
+            Expr::Block(b) => b.span,
+            Expr::Labeled { label, .. } => label.name.span(),
+            Expr::Opaque(ts) => ts
+                .clone()
+                .into_iter()
+                .next()
+                .map(|tt| tt.span())
+                .unwrap_or_else(Span::call_site),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literals_and_paths() {
+        assert_eq!(
+            parse_expr("\"camelCase\"".parse().unwrap())
+                .unwrap()
+                .as_str(),
+            Some("camelCase")
+        );
+        assert!(matches!(
+            parse_expr("MY_CONST".parse().unwrap()).unwrap(),
+            Expr::Path(_)
+        ));
+        assert!(matches!(
+            parse_expr("a::b::CONST".parse().unwrap()).unwrap(),
+            Expr::Path(_)
+        ));
+        assert!(matches!(
+            parse_expr("-1".parse().unwrap()).unwrap(),
+            Expr::Unary { op: '-', .. }
+        ));
+    }
+
+    #[test]
+    fn macros_and_escapes() {
+        let e = parse_expr("concat!(\"a\", \"b\")".parse().unwrap()).unwrap();
+        assert!(matches!(e, Expr::Macro { .. }));
+        assert!(e.is_path_or_macro());
+        assert_eq!(
+            parse_expr(r#""a\nb""#.parse().unwrap()).unwrap().as_str(),
+            Some("a\nb")
+        );
+        assert_eq!(
+            parse_expr("r#\"raw\"#".parse().unwrap()).unwrap().as_str(),
+            Some("raw")
+        );
+    }
+
+    #[test]
+    fn every_expression_form_is_promoted() {
+        let sources = [
+            "1",
+            "1.5",
+            "'c'",
+            "true",
+            "\"s\"",
+            "x",
+            "a::b",
+            "m!(x)",
+            "-x",
+            "!x",
+            "&mut x",
+            "*p",
+            "a + b",
+            "a <<= b",
+            "a as u8",
+            "a..=b",
+            "..a",
+            "a..",
+            "f(x)",
+            "x.m(y)",
+            "x.0",
+            "x[k]",
+            "x?",
+            "x.await",
+            "(x)",
+            "(x,)",
+            "[x, y]",
+            "[0; 3]",
+            "S { a: 1 }",
+            "{ let x = 1; x }",
+            "|x| x",
+            "move |x| x",
+            "async { 1 }",
+            "async move |x| x",
+            "try { x? }",
+            "unsafe { x }",
+            "if x { 1 } else { 2 }",
+            "if let Some(x) = y { 1 }",
+            "match x { _ => 1 }",
+            "loop {}",
+            "while x {}",
+            "while let Some(x) = y {}",
+            "for x in y {}",
+            "return x",
+            "break",
+            "continue",
+            "'a: loop {}",
+            "'a: { 1 }",
+            "<T as Trait>::C",
+            "_",
+        ];
+        for src in sources {
+            match parse_expr(src.parse().unwrap()) {
+                Ok(Expr::Opaque(_)) => panic!("{src} fell back to Opaque"),
+                Ok(_) => {}
+                Err(e) => panic!("{src}: {e:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn spans_on_operators_and_nodes() {
+        let tokens: Vec<TokenTree> = "a + b"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .collect();
+        let e = parse_expr(tokens.iter().cloned().collect()).unwrap();
+        assert!(matches!(e, Expr::Binary { op: BinOp::Add, .. }));
+        // A node's span is the operator's span for binary expressions.
+        assert_eq!(format!("{:?}", e.span()), format!("{:?}", tokens[1].span()));
+    }
+}
