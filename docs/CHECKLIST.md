@@ -173,46 +173,39 @@ Remaining partial items:
 ## winnow-args-derive port gaps
 
 Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
-`docs/ARGS-PORT.md`.
+`docs/ARGS-PORT.md`. All four derives are ported and **437/437 copied tests
+pass**, including trybuild UI diagnostics.
 
-- [x] `ValueEnum` behavior: 437/437 copied integration tests pass with the
-      real winnow-args runtime and only this derive replaced
 - [x] `Args` derive port (~4,700 lines); all behavior tests pass
 - [x] `Subcommand` derive port (~770 lines); all behavior tests pass
-- [x] `Occurrence` derive port (~930 lines); all Occurrence behavior and UI diagnostics pass
+- [x] `Occurrence` derive port (~930 lines); all behavior and UI diagnostics pass
+- [x] `ValueEnum` derive port; all behavior and UI diagnostics pass
 - [x] First-class byte-string / byte-char literals in `expr::Lit`
-      (`Lit::ByteStr`, `Lit::Byte`, `Lit::CStr` with accessors, emission and
-      span collection). The derive port still constructs literals directly but
-      can now use these variants; raw byte-string spelling is normalized on
-      emission and `Expr::span()` still returns `call_site()` for literals.
-- [ ] Dynamic error messages in `SpanError` (one static `expected` string
-      cannot reproduce winnow-args' pinned trybuild stderr)
-- [ ] A `parse_quote!`-like AST constructor; worked around with `quote!`
+      (`Lit::ByteStr`, `Lit::Byte`, `Lit::CStr`) with accessors, emission and
+      span collection
+- [x] Dynamic error messages: `SpanError::new_owned` / `message()` and
+      `compile_error_tokens`; deser's `Diagnostics` preserves owned messages
+- [x] Ranged `compile_error!` emission (`error::compile_error_ranged`) matches
+      syn's start/end token layout, so whole `key = value` items are underlined
+- [x] `unescape` in `attrs` decodes `\xNN` and `\u{…}`; char literals get
+      `as_char()`, lists get `value_str_list()` / `as_str_list()`
+- [x] Whole meta-item spans: `MetaItem.span` / `full_span`,
+      `NestedMeta.full_span`, `MetaValue.full_span`
+- [x] Typed incremental meta cursor (`MetaValueCursor`, `MetaAtom`) with
+      closure-aware comma splitting
+- [x] `Variant::full_span`, `Field::full_span`, `Field::tuple_span` and
+      `Field::delim_span` for syn-style field and variant spans
+- [x] `quote::ToTokens` for `Type`, `Expr`, `PathType` and `WherePredicate`
+- [x] `emit::generics_for_impl` restores lifetime bounds from bare identifiers
+- [x] Synthetic `DeriveInput` from variant fields: feed `quote!` tokens through
+      `derive_input`, demonstrated by a test (no interpolation macro added)
+
+Still open:
+
+- [ ] A literal `parse_quote!` interpolation macro; worked around with `quote!`
+      plus `derive_input`
 - [ ] `spec` source-file/module identity for `WINNOW_ARGS_SPEC`; unused in the
       copied tests, so the port emits the type name as `SPEC`
-- [x] Ranged `compile_error!` emission: `error::compile_error_ranged` puts the
-      start span on the macro path and the end span on the message literal;
-      all 7 copied UI cases now match syn's diagnostics exactly
-- [ ] `attrs::unquote` / `MetaItem::unquoted` do not decode `\xNN` / `\u{…}`
-      escapes (`default_missing = "\u{0}"` needs a local workaround)
-- [ ] No character-literal accessor on `MetaItem` / `MetaValue`
-      (`short = 'o'` needs manual `TokenTree::Literal` decoding)
-- [ ] No span for a whole `key = value` / `key(...)` meta item, needed for
-      syn-style `meta.error()` diagnostics
-- [ ] No typed incremental meta cursor (`LitStr`/`LitChar`/`LitInt`/`LitBool`/
-      `Path`/`Expr` with `parse_terminated`); the derive port uses a private shim
-- [ ] `Field.span` is the ident only; no syn-style field span covering
-      attributes or the parenthesized span of an unnamed field
-- [x] `quote::ToTokens` for `Type`, `Expr`, `PathType` and `WherePredicate`
-- [ ] No `parse_quote!`-style `DeriveInput` constructor for synthetic structs
-- [x] `emit::generics_for_impl` restores lifetime bounds from bare identifiers;
-      the args-derive port now uses it instead of a local workaround
-- [ ] Nested meta values like `alias("a", "b")` expose raw tokens only; no
-      structured comma-separated literal-list accessor
-- [ ] `derive::Variant.span` covers only the identifier; syn's variant span
-      starts at the first attribute's `#` (trybuild pins that span)
-- [x] `SpanError::new_owned` / `message()` and dynamic `compile_error_tokens`;
-      deser's `Diagnostics::push_span_error` now preserves owned messages
 - [ ] `ty::PathSegment.args: Vec<Type>` cannot distinguish lifetime/const
       args from type args; `Spanned<'a, T>` lookup is ambiguous without context
 
