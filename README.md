@@ -103,6 +103,7 @@ This is a feasibility spike, not a drop-in syn replacement.
 - [docs/EXPLICITIZE.md](docs/EXPLICITIZE.md) — implicit state machines found
   and the typed/named-state refactors
 - [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
+- [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
 
 After the parallel build: 176 library + 7 integration tests pass, the full
 `deser` checkout parses (1356 attributes, 1681 derive-shaped items), and
