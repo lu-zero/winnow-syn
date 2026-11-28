@@ -1,8 +1,10 @@
 # Winnow style review
 
-Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`),
-`../../portage-cli` (`portage-atom/src/dep_entry.rs`, `cpn.rs`, `dep.rs`) and
-`../../brush` (`brush-parser/src/parser/winnow_str/{helpers,and_or,redirections,types}.rs`).
+Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`; the
+`_topic` docs `performance`, `error`, `stream`, `why`, `lexing`, `language`,
+`partial` and `mod`), `../../portage-cli` (`portage-atom/src/dep_entry.rs`,
+`cpn.rs`, `dep.rs`) and `../../brush`
+(`brush-parser/src/parser/winnow_str/{helpers,and_or,redirections,types}.rs`).
 
 ## What the reference projects do
 
@@ -17,6 +19,16 @@ Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`),
 - The `c_expression` example uses winnow's `expression()` combinator for Pratt
   parsing instead of a hand-rolled precedence loop.
 - `Stream` is `&str` or `&[u8]`; `parse_peek` is used in unit tests.
+- The special topics say: prefer `dispatch` when enough `alt` cases have
+  unique prefixes; parse a simplified subset first and fall back to the full
+  grammar; watch large return types (especially tuples of parsers); wrap long
+  combinator chains in a closure to keep `impl Trait` build times low.
+- `stream` names `&[MyItem]` / `TokenSlice<MyItem>` as the first level of
+  custom-token parsing, and `error` allows a custom `ParserError` (with
+  optional `AddContext` / `FromExternalError`) when `ContextError` is not enough.
+- `lexing` offers parse-direct-to-AST versus `TokenSlice` plus a separate
+  parser; `why` describes winnow as an introspectable toolbox of helpers,
+  which explicitly includes hand-written parsers where that fits.
 - Brush uses `LocatingSlice<&str>` with `checkpoint`/`reset`/`next_slice` to
   recover raw source slices, `impl ModalParser<...>` as the return type of
   combinator factories, and an explicit `ParseContext` argument passed to
@@ -54,7 +66,7 @@ Hand-written slice restores are cheap and explicit for token streams.
 | Use `winnow::ModalResult` for `PResult` | idiomatic, no behavior change | none | **applied** |
 | `impl ModalParser<...>` return types for `punct`/`keyword` | idiomatic combinator factories | none | **applied** |
 | `dispatch!` for token routing in `ty`/`expr`/`pat`/`meta` | less match boilerplate | medium: arms must be parser-shaped, no functional gain; `dispatch!` shines with many alternatives, but our token matches are already a zero-lookahead dispatch | defer until a new token grammar is added |
-| `StrContext` labels in errors | richer diagnostics | medium: `SpanError` would need a label stack | defer; static `expected` covers derive diagnostics |
+| `StrContext` labels / `AddContext` on `SpanError` | richer diagnostics, enables `.context()` | medium: error type would need a label stack | defer; static `expected` covers derive diagnostics |
 | `cut_err` after committed keywords | better errors on malformed input | medium: changes backtracking, needs the 397-test gate | defer unless a concrete bad error appears |
 | `expression()` instead of the hand-rolled Pratt loop | removes ~200 lines | high: changes AST construction and precedence | defer; current loop is tested and stable |
 | `Stream::checkpoint/reset` for the three manual backtracks | uniform API | low benefit; slice restore is cheaper; brush uses it heavily only because shell parsing rewinds constantly | no |
@@ -63,8 +75,13 @@ Hand-written slice restores are cheap and explicit for token streams.
 ## Verdict
 
 Our usage is not outdated so much as *different input*: a token-tree AST with
-verbatim token preservation. The one idiom worth adopting —
-`winnow::ModalResult` — is now in place. Everything else trades a measurable
-risk for style points, which is not a good trade behind a 397-test behavioral
-gate. Brush confirms that `dispatch!` is a win for larger branching grammars, not a universal replacement for `alt()`. Revisit
+verbatim token preservation. The low-risk idioms — `winnow::ModalResult` and
+`impl ModalParser` for combinator factories — are now in place. The special
+topics confirm our shape: `&[TokenTree]` is the documented first level of
+custom-token parsing, parsing direct to an owned AST is a supported mode,
+simplified-subset-with-fallback is a recommended trick, and closure-wrapped
+combinators keep `impl Trait` types small. Everything else
+trades a measurable risk for style points, which is not a good trade behind a
+397-test behavioral gate. Brush confirms that `dispatch!` is a win for larger
+branching grammars, not a universal replacement for `alt()`. Revisit
 `dispatch!` and `expression()` only if the grammar grows again.
