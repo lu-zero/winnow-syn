@@ -190,8 +190,10 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
 - [ ] A `parse_quote!`-like AST constructor; worked around with `quote!`
 - [ ] `spec` source-file/module identity for `WINNOW_ARGS_SPEC`; unused in the
       copied tests, so the port emits the type name as `SPEC`
-- [ ] Trybuild stderr fidelity: 5 of 7 winnow-args UI cases fail on message
-      differences while 436 behavior tests pass
+- [ ] Ranged `compile_error!` emission: syn puts the start span on the macro
+      path and the end span on the message literal, underlining a whole
+      `key = value` item; winnow-syn emits one span and underlines only the key
+      (2 of 7 UI cases still differ; 437 behavior tests pass)
 - [ ] `attrs::unquote` / `MetaItem::unquoted` do not decode `\xNN` / `\u{…}`
       escapes (`default_missing = "\u{0}"` needs a local workaround)
 - [ ] No character-literal accessor on `MetaItem` / `MetaValue`
