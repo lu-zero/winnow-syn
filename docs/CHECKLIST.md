@@ -217,6 +217,21 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
 - [ ] `ty::PathSegment.args: Vec<Type>` cannot distinguish lifetime/const
       args from type args; `Spanned<'a, T>` lookup is ambiguous without context
 
+### Follow-up details from the gap work
+
+- [ ] `expr::unquote` still leaves `\xNN` / `\u{…}` raw in `Expr::as_str()`
+      (the meta layer decodes them, the expression layer does not)
+- [ ] `error::Spanned for MetaItem` still reports the key span; use the
+      inherent `MetaItem::span()` / `full_span()` for whole-item diagnostics
+- [ ] `MetaItem::value_str()` is a legacy non-decoding accessor; prefer
+      `unquoted()`
+- [ ] Raw byte-string spelling (`br#"…"#`) is normalized to escaped `b"…"`
+      on emission; bytes are preserved
+- [ ] `Expr::span()` returns `call_site()` for literals; spans are available
+      through `Lit::span()` and `TokenSpans`
+- [ ] C-string emission drops literals containing an interior NUL (not a
+      valid Rust literal anyway)
+
 ## Not gaps
 
 - **Text/byte parsing combinators** are intentionally unused; token trees are
