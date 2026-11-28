@@ -202,16 +202,16 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
       `Path`/`Expr` with `parse_terminated`); the derive port uses a private shim
 - [ ] `Field.span` is the ident only; no syn-style field span covering
       attributes or the parenthesized span of an unnamed field
-- [ ] No `quote::ToTokens` impl for `Type`; derives must wrap it locally
+- [x] `quote::ToTokens` for `Type`, `Expr`, `PathType` and `WherePredicate`
 - [ ] No `parse_quote!`-style `DeriveInput` constructor for synthetic structs
-- [ ] Lifetime bounds in `Generics` need `bound_tokens`/`where_predicate_tokens_with`;
-      plain `type_tokens` emits bare `static`
+- [x] `emit::generics_for_impl` restores lifetime bounds from bare identifiers;
+      the args-derive port now uses it instead of a local workaround
 - [ ] Nested meta values like `alias("a", "b")` expose raw tokens only; no
       structured comma-separated literal-list accessor
 - [ ] `derive::Variant.span` covers only the identifier; syn's variant span
       starts at the first attribute's `#` (trybuild pins that span)
-- [ ] `SpanError::expected` is `&'static str`; dynamic messages need the
-      derive port's own `common::Error` with `SharedStr`
+- [x] `SpanError::new_owned` / `message()` and dynamic `compile_error_tokens`;
+      deser's `Diagnostics::push_span_error` now preserves owned messages
 - [ ] `ty::PathSegment.args: Vec<Type>` cannot distinguish lifetime/const
       args from type args; `Spanned<'a, T>` lookup is ambiguous without context
 
