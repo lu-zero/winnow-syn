@@ -98,10 +98,13 @@ This is a feasibility spike, not a drop-in syn replacement.
   here and the backstory of the plan
 - [docs/DERIVE-CHECK.md](docs/DERIVE-CHECK.md) — the real derive harness and
   its wire-up
-- [docs/FAILURE-ANALYSIS.md](docs/FAILURE-ANALYSIS.md) — all 66 remaining
-  runtime failures grouped by root cause and what each needs
+- [docs/FAILURE-ANALYSIS.md](docs/FAILURE-ANALYSIS.md) — the 66 failures,
+  their root causes and the fixes
+- [docs/EXPLICITIZE.md](docs/EXPLICITIZE.md) — implicit state machines found
+  and the typed/named-state refactors
+- [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
 
-After the parallel build: 149 library + 7 integration tests pass, the full
+After the parallel build: 176 library + 7 integration tests pass, the full
 `deser` checkout parses (1356 attributes, 1681 derive-shaped items), and
 `quote!` emission covers structs and all four enum representations. Narrow
 derive parsing is 1.21× faster than syn; stripped dylibs are 399 KB with
