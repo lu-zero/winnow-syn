@@ -12,6 +12,7 @@ use crate::*;
 use proc_macro2::{Punct, Spacing, TokenStream};
 use quote::{quote, quote_spanned};
 use std::collections::HashSet;
+use std::ffi::CStr;
 
 /// Render a lifetime identifier (which the grammar stores without the `'`).
 ///
@@ -297,16 +298,30 @@ fn match_arm_tokens(arm: &MatchArm) -> TokenStream {
     quote! { #pat #guard => #body , }
 }
 
+fn literal_tokens(mut lit: Literal, span: Span) -> TokenStream {
+    lit.set_span(span);
+    std::iter::once(TokenTree::Literal(lit)).collect()
+}
+
 /// Render a frozen `Expr` back into tokens.  This must cover every variant
 /// the parser can produce: a dropped expression leaves holes in generated
 /// code (e.g. `#[deser(default = other_default())]` becomes `unwrap_or_else(|| )`).
 #[allow(unreachable_patterns)]
 pub fn expr_tokens(expr: &Expr) -> TokenStream {
     match expr {
-        Expr::Lit(Lit::Str(s)) => {
-            let mut lit = Literal::string(s);
-            lit.set_span(Span::call_site());
-            std::iter::once(TokenTree::Literal(lit)).collect()
+        Expr::Lit(Lit::Str(s)) => literal_tokens(Literal::string(s), Span::call_site()),
+        Expr::Lit(Lit::ByteStr { bytes, span }) => literal_tokens(Literal::byte_string(bytes), *span),
+        Expr::Lit(Lit::Byte { value, span }) => {
+            literal_tokens(Literal::byte_character(*value), *span)
+        }
+        Expr::Lit(Lit::CStr { bytes, span }) => {
+            let mut with_nul = bytes.clone();
+            with_nul.push(0);
+            match CStr::from_bytes_with_nul(&with_nul) {
+                Ok(cstr) => literal_tokens(Literal::c_string(cstr), *span),
+                // Interior NULs cannot appear in a valid C-string literal.
+                Err(_) => TokenStream::new(),
+            }
         }
         Expr::Lit(Lit::Int(s) | Lit::Float(s) | Lit::Char(s)) => {
             s.parse::<TokenStream>().unwrap_or_else(|_| quote! { #s })

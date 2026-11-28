@@ -282,9 +282,14 @@ impl TokenSpans for crate::expr::Label {
 #[cfg(feature = "expr")]
 impl TokenSpans for crate::expr::Lit {
     fn collect_token_spans(&self, out: &mut Vec<Span>) {
-        // Interpolated literals only keep their value; raw ones keep tokens.
-        if let crate::expr::Lit::Other(tokens) = self {
-            tokens.collect_token_spans(out);
+        use crate::expr::Lit;
+        match self {
+            Lit::Other(tokens) => tokens.collect_token_spans(out),
+            Lit::ByteStr { span, .. } | Lit::Byte { span, .. } | Lit::CStr { span, .. } => {
+                out.push(*span);
+            }
+            // The other literals only keep their decoded value, not tokens.
+            _ => {}
         }
     }
 }

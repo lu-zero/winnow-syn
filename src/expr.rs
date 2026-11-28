@@ -20,9 +20,59 @@ pub enum Lit {
     Int(SharedStr),
     Float(SharedStr),
     Char(SharedStr),
+    /// A `b"..."` literal: unescaped bytes plus the original token's span.
+    ByteStr { bytes: Vec<u8>, span: Span },
+    /// A `b'x'` literal: the byte value plus the original token's span.
+    Byte { value: u8, span: Span },
+    /// A `c"..."` literal: bytes without the trailing NUL, plus the span.
+    CStr { bytes: Vec<u8>, span: Span },
     Bool(bool),
-    /// Anything not worth interpreting (byte strings, raw tokens).
+    /// Anything not worth interpreting (raw tokens).
     Other(TokenStream),
+}
+
+impl Lit {
+    /// The unquoted contents of a string literal.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Lit::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The decoded bytes of a byte-string literal.
+    pub fn as_byte_str(&self) -> Option<&[u8]> {
+        match self {
+            Lit::ByteStr { bytes, .. } => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// The value of a byte-character literal.
+    pub fn as_byte(&self) -> Option<u8> {
+        match self {
+            Lit::Byte { value, .. } => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The decoded bytes of a C-string literal, excluding the trailing NUL.
+    pub fn as_c_str(&self) -> Option<&[u8]> {
+        match self {
+            Lit::CStr { bytes, .. } => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// The original token span, for literals that retain one.
+    pub fn span(&self) -> Option<Span> {
+        match self {
+            Lit::ByteStr { span, .. } | Lit::Byte { span, .. } | Lit::CStr { span, .. } => {
+                Some(*span)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The binary operators of Rust, in one table.  Their binding powers live in
@@ -461,25 +511,118 @@ pub(crate) fn lit_to_stream(lit: &Literal) -> TokenStream {
     out
 }
 
+/// Decode the body of a byte/C string literal into bytes.
+///
+/// Mirrors the escapes handled by [`unquote`], plus `\xNN` and `\u{...}`
+/// (the latter is useful for C strings). Unsupported escapes yield `None`
+/// so the caller can keep the literal as opaque tokens instead of losing it.
+fn unescape_bytes(body: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        match chars.next()? {
+            'n' => out.push(b'\n'),
+            'r' => out.push(b'\r'),
+            't' => out.push(b'\t'),
+            '0' => out.push(0),
+            '\\' => out.push(b'\\'),
+            '"' => out.push(b'"'),
+            '\'' => out.push(b'\''),
+            'x' => {
+                let hi = chars.next()?.to_digit(16)?;
+                let lo = chars.next()?.to_digit(16)?;
+                out.push(((hi << 4) | lo) as u8);
+            }
+            'u' => {
+                if chars.next()? != '{' {
+                    return None;
+                }
+                let mut value = 0u32;
+                let mut digits = 0;
+                while let Some(c) = chars.clone().next() {
+                    if c == '}' {
+                        break;
+                    }
+                    value = value.checked_mul(16)?.checked_add(c.to_digit(16)?)?;
+                    chars.next();
+                    digits += 1;
+                }
+                if digits == 0 || chars.next()? != '}' {
+                    return None;
+                }
+                let ch = char::from_u32(value)?;
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Decode a `b"..."` or `c"..."` literal (including the raw `br`/`cr` forms)
+/// into its bytes.
+fn unquote_bytes(text: &str, prefix: char) -> Option<Vec<u8>> {
+    let rest = text.strip_prefix(prefix)?;
+    if let Some(raw) = rest.strip_prefix('r') {
+        let hashes = raw.chars().take_while(|&c| c == '#').count();
+        let inner = raw.get(hashes + 1..)?;
+        let suffix = format!("\"{}", "#".repeat(hashes));
+        return Some(inner.strip_suffix(&suffix)?.as_bytes().to_vec());
+    }
+    unescape_bytes(rest.strip_prefix('"')?.strip_suffix('"')?)
+}
+
+/// Decode a `b'x'` literal into its byte value.
+fn unquote_byte(text: &str) -> Option<u8> {
+    let body = text.strip_prefix("b'")?.strip_suffix('\'')?;
+    let mut bytes = unescape_bytes(body)?.into_iter();
+    let value = bytes.next()?;
+    bytes.next().is_none().then_some(value)
+}
+
 pub(crate) fn literal_expr(input: &mut Input<'_>) -> PResult<Expr> {
     let lit = crate::literal(input)?;
+    let span = lit.span();
     let text = lit.to_string();
-    let is_str = text.starts_with('"') || text.starts_with("r\"") || text.starts_with("r#");
-    let is_char = text.starts_with('\'');
-    let is_float = text.contains('.') || text.contains('e') || text.contains('E');
-    let value = if is_str {
-        unquote(&lit_to_stream(&lit)).unwrap_or_else(|| SharedStr::Owned(text.clone()))
+    let kind = if text.starts_with("b'") {
+        match unquote_byte(&text) {
+            Some(value) => Lit::Byte { value, span },
+            None => Lit::Other(lit_to_stream(&lit)),
+        }
+    } else if text.starts_with("b\"") || text.starts_with("br\"") || text.starts_with("br#") {
+        match unquote_bytes(&text, 'b') {
+            Some(bytes) => Lit::ByteStr { bytes, span },
+            None => Lit::Other(lit_to_stream(&lit)),
+        }
+    } else if text.starts_with("c\"") || text.starts_with("cr\"") || text.starts_with("cr#") {
+        match unquote_bytes(&text, 'c') {
+            Some(bytes) => Lit::CStr { bytes, span },
+            None => Lit::Other(lit_to_stream(&lit)),
+        }
     } else {
-        SharedStr::Owned(text.clone())
-    };
-    let kind = if is_str {
-        Lit::Str(value)
-    } else if is_char {
-        Lit::Char(SharedStr::Owned(text))
-    } else if is_float {
-        Lit::Float(SharedStr::Owned(text))
-    } else {
-        Lit::Int(SharedStr::Owned(text))
+        let is_str = text.starts_with('"') || text.starts_with("r\"") || text.starts_with("r#");
+        let is_char = text.starts_with('\'');
+        let is_float = text.contains('.') || text.contains('e') || text.contains('E');
+        let value = if is_str {
+            unquote(&lit_to_stream(&lit)).unwrap_or_else(|| SharedStr::Owned(text.clone()))
+        } else {
+            SharedStr::Owned(text.clone())
+        };
+        if is_str {
+            Lit::Str(value)
+        } else if is_char {
+            Lit::Char(SharedStr::Owned(text))
+        } else if is_float {
+            Lit::Float(SharedStr::Owned(text))
+        } else {
+            Lit::Int(SharedStr::Owned(text))
+        }
     };
     Ok(Expr::Lit(kind))
 }
@@ -716,6 +859,38 @@ impl Expr {
         }
     }
 
+    /// The underlying literal, when this expression is one.
+    pub fn as_lit(&self) -> Option<&Lit> {
+        match self {
+            Expr::Lit(lit) => Some(lit),
+            _ => None,
+        }
+    }
+
+    /// The decoded bytes of a byte-string literal.
+    pub fn as_byte_str(&self) -> Option<&[u8]> {
+        match self {
+            Expr::Lit(lit) => lit.as_byte_str(),
+            _ => None,
+        }
+    }
+
+    /// The value of a byte-character literal.
+    pub fn as_byte(&self) -> Option<u8> {
+        match self {
+            Expr::Lit(lit) => lit.as_byte(),
+            _ => None,
+        }
+    }
+
+    /// The decoded bytes of a C-string literal, excluding the trailing NUL.
+    pub fn as_c_str(&self) -> Option<&[u8]> {
+        match self {
+            Expr::Lit(lit) => lit.as_c_str(),
+            _ => None,
+        }
+    }
+
     pub fn is_path_or_macro(&self) -> bool {
         matches!(self, Expr::Path(_) | Expr::Macro { .. })
     }
@@ -877,6 +1052,53 @@ mod tests {
                 Err(e) => panic!("{src}: {e:?}"),
             }
         }
+    }
+
+    #[test]
+    fn byte_and_c_string_literals() {
+        let e = parse_expr("b\"abc\"".parse().unwrap()).unwrap();
+        assert_eq!(e.as_byte_str(), Some(&b"abc"[..]));
+        assert!(matches!(e, Expr::Lit(Lit::ByteStr { .. })));
+        assert!(e.as_lit().unwrap().span().is_some());
+
+        let e = parse_expr(r#"b"\x00\xff\n\"""#.parse().unwrap()).unwrap();
+        assert_eq!(e.as_byte_str(), Some(&[0, 0xff, b'\n', b'"'][..]));
+
+        let e = parse_expr("br#\"raw\\n\"#".parse().unwrap()).unwrap();
+        assert_eq!(e.as_byte_str(), Some(&b"raw\\n"[..]));
+
+        let e = parse_expr("b'x'".parse().unwrap()).unwrap();
+        assert_eq!(e.as_byte(), Some(b'x'));
+        let e = parse_expr(r"b'\xFF'".parse().unwrap()).unwrap();
+        assert_eq!(e.as_byte(), Some(0xff));
+
+        let e = parse_expr("c\"hi\"".parse().unwrap()).unwrap();
+        assert_eq!(e.as_c_str(), Some(&b"hi"[..]));
+        assert!(matches!(e, Expr::Lit(Lit::CStr { .. })));
+    }
+
+    #[test]
+    fn byte_literals_round_trip_through_emission() {
+        let escaped: [u8; 4] = [0, 0xff, b'\n', b'"'];
+        let cases: [(&str, &[u8]); 3] = [
+            ("b\"abc\"", b"abc"),
+            (r#"b"\x00\xff\n\"""#, &escaped),
+            ("br#\"raw\\n\"#", b"raw\\n"),
+        ];
+        for (src, expected) in cases {
+            let expr = parse_expr(src.parse().unwrap()).unwrap();
+            let emitted = crate::emit::expr_tokens(&expr);
+            let again = parse_expr(emitted).unwrap();
+            assert_eq!(again.as_byte_str(), Some(expected), "{src}");
+        }
+        for (src, expected) in [("b'x'", b'x'), (r"b'\xFF'", 0xff)] {
+            let expr = parse_expr(src.parse().unwrap()).unwrap();
+            let again = parse_expr(crate::emit::expr_tokens(&expr)).unwrap();
+            assert_eq!(again.as_byte(), Some(expected), "{src}");
+        }
+        let expr = parse_expr("c\"hi\"".parse().unwrap()).unwrap();
+        let again = parse_expr(crate::emit::expr_tokens(&expr)).unwrap();
+        assert_eq!(again.as_c_str(), Some(&b"hi"[..]));
     }
 
     #[test]
