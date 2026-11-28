@@ -165,8 +165,8 @@ Remaining partial items:
 
 - [~] Nested-token spans inside `Type`/`Expr`: `TokenSpans` reports stored
       spans, but implied punctuation and literal-only nodes have none.
-- [~] Exotic expression forms (`yield`, `box`, `const {}`) have typed views over
-      preserved tokens rather than first-class `Expr` variants.
+- [x] Exotic expression forms (`yield`, `box`, `const {}`) are first-class
+      `Expr` variants; the typed accessors remain for convenience.
 - [~] Const-generic expressions and array lengths beyond literals/paths/blocks/
       simple binary forms degrade to opaque tokens.
 
@@ -281,7 +281,7 @@ The differences that matter:
 |---|---|---|
 | `expr.rs` (66 `Expr` variants) | `expr.rs` + `expr_ops.rs` + `expr_control.rs` (~36 variants) | Full precedence/control flow; exotic prefixes (`yield`, `box`, `const {}`) are typed views over opaque tokens, not variants |
 | `item.rs` (47 variants) | `item.rs` (13) + `derive.rs` | Covers the item forms deser tests use; no trait aliases, full associated-item details or macro-expansion forms |
-| `pat.rs` (22) / `ty.rs` (23) / `lit.rs` (13) | `pat.rs` (15), `ty.rs` (11), `Lit` (6) | Missing byte strings, C strings, verbatim literals, group types, some type prefixes; values stored as `String`, so original lexical spelling can be lost |
+| `pat.rs` (22) / `ty.rs` (23) / `lit.rs` (13) | `pat.rs` (15), `ty.rs` (11), `Lit` (6) | Missing byte strings, C strings, verbatim literals, group types, some type prefixes; values stored as `Cow`, so original lexical spelling can still be lost |
 | `attr.rs`, `meta.rs` | `attrs.rs`, `meta.rs`, `deser_attrs.rs` | We add direction-aware deser attributes and hints that syn does not model |
 | `derive.rs`, `data.rs` | `derive.rs`, `derive_levels.rs`, `deser_rules.rs` | We add level validation, forwarding checks and a resolved input view |
 | `error.rs`, `spanned.rs`, `span.rs` | `error.rs`, `error_lex.rs` | `SpanError` + `impl_spanned!`; no syn-style blanket `Spanned` over all nodes, implied punctuation has no span |
@@ -291,7 +291,7 @@ The differences that matter:
 
 Behavioral differences: syn is a complete grammar with faithful token/span
 preservation and multi-error reporting; we use opaque fallbacks, store many
-literals as `String`, and report one error at a time (plus a `Diagnostics`
+literals as `Cow`, and report one error at a time (plus a `Diagnostics`
 collector in the semantic layer). Conversely, we provide deser-specific
 semantics, a 17-fixture compile-fail corpus and a read-only conformance walker
 that syn does not. Measured effect: a 2.5× smaller proc-macro dylib and a 1.30×
