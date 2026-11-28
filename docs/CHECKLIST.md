@@ -177,8 +177,8 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
 
 - [x] `ValueEnum` behavior: 437/437 copied integration tests pass with the
       real winnow-args runtime and only this derive replaced
-- [ ] `Args` derive port (the largest, ~4,700 lines)
-- [ ] `Subcommand` derive port (~770 lines)
+- [x] `Args` derive port (~4,700 lines); all behavior tests pass
+- [x] `Subcommand` derive port (~770 lines); all behavior tests pass
 - [x] `Occurrence` derive port (~930 lines); all Occurrence behavior and UI diagnostics pass
 - [x] First-class byte-string / byte-char literals in `expr::Lit`
       (`Lit::ByteStr`, `Lit::Byte`, `Lit::CStr` with accessors, emission and
@@ -196,6 +196,16 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
       escapes (`default_missing = "\u{0}"` needs a local workaround)
 - [ ] No character-literal accessor on `MetaItem` / `MetaValue`
       (`short = 'o'` needs manual `TokenTree::Literal` decoding)
+- [ ] No span for a whole `key = value` / `key(...)` meta item, needed for
+      syn-style `meta.error()` diagnostics
+- [ ] No typed incremental meta cursor (`LitStr`/`LitChar`/`LitInt`/`LitBool`/
+      `Path`/`Expr` with `parse_terminated`); the derive port uses a private shim
+- [ ] `Field.span` is the ident only; no syn-style field span covering
+      attributes or the parenthesized span of an unnamed field
+- [ ] No `quote::ToTokens` impl for `Type`; derives must wrap it locally
+- [ ] No `parse_quote!`-style `DeriveInput` constructor for synthetic structs
+- [ ] Lifetime bounds in `Generics` need `bound_tokens`/`where_predicate_tokens_with`;
+      plain `type_tokens` emits bare `static`
 - [ ] Nested meta values like `alias("a", "b")` expose raw tokens only; no
       structured comma-separated literal-list accessor
 - [ ] `derive::Variant.span` covers only the identifier; syn's variant span
