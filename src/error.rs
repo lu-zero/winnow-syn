@@ -15,11 +15,11 @@
 //!
 //! The parse-fail corpus and the conformance harness live in `tests/`.
 
-use proc_macro2::Punct;
+use proc_macro2::{Punct, Spacing};
 use quote::quote_spanned;
 use winnow::error::ErrMode;
 
-use crate::{Group, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
+use crate::{Delimiter, Group, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
 
 #[path = "error_lex.rs"]
 mod error_lex;
@@ -489,6 +489,66 @@ pub fn compile_error_tokens(
     rendered.to_compile_error()
 }
 
+/// Build a `compile_error!` token stream that highlights a source range.
+///
+/// This mirrors syn's `Error::to_compile_error`: every token of the
+/// `::core::compile_error!` path carries `start`, while the brace group and its
+/// message literal carry `end`. rustc uses the two ends to underline the whole
+/// offending item (e.g. `key = value`) instead of only its first token.
+///
+/// Message rendering is identical to [`compile_error_tokens`]: a static string
+/// gets the `expected ` prefix, an owned message is verbatim, and a note is
+/// appended as `\nnote: ...`.
+pub fn compile_error_ranged(
+    start: Span,
+    end: Span,
+    message: impl Into<DiagnosticMessage>,
+    note: Option<&str>,
+) -> TokenStream {
+    let mut rendered = match message.into() {
+        DiagnosticMessage::Expected(expected) => RenderedError::new(start, expected),
+        DiagnosticMessage::Owned(message) => RenderedError {
+            span: start,
+            expected: "error",
+            message: Some(message),
+            note: None,
+        },
+    };
+    if let Some(note) = note {
+        rendered = rendered.with_note(note);
+    }
+    let msg = rendered.message();
+
+    // syn's `PunctExt::new_spanned` is `Punct::new` followed by `set_span`;
+    // keep that exact construction (including the joint/alone spacing of `::`).
+    fn spanned_punct(ch: char, spacing: Spacing, span: Span) -> TokenTree {
+        let mut punct = Punct::new(ch, spacing);
+        punct.set_span(span);
+        TokenTree::Punct(punct)
+    }
+
+    let mut tokens = TokenStream::new();
+    tokens.extend([
+        spanned_punct(':', Spacing::Joint, start),
+        spanned_punct(':', Spacing::Alone, start),
+        TokenTree::Ident(Ident::new("core", start)),
+        spanned_punct(':', Spacing::Joint, start),
+        spanned_punct(':', Spacing::Alone, start),
+        TokenTree::Ident(Ident::new("compile_error", start)),
+        spanned_punct('!', Spacing::Alone, start),
+    ]);
+
+    let mut string = Literal::string(&msg);
+    string.set_span(end);
+    let mut group = Group::new(
+        Delimiter::Brace,
+        TokenStream::from(TokenTree::Literal(string)),
+    );
+    group.set_span(end);
+    tokens.extend(std::iter::once(TokenTree::Group(group)));
+    tokens
+}
+
 /// Render a winnow failure, keeping the error's span and expected form.
 pub fn render_result<T>(result: Result<T, ErrMode<SpanError>>) -> Result<T, RenderedError> {
     result.map_err(|e| match error_of(&e) {
@@ -735,6 +795,145 @@ mod tests {
         assert_eq!(
             compile_error_tokens(span, owned, None).to_string(),
             "compile_error ! { \"owned cow\" }"
+        );
+    }
+
+    /// First `Literal` inside a (possibly nested) token stream.
+    fn find_literal(tokens: TokenStream) -> Option<Literal> {
+        for tt in tokens {
+            match tt {
+                TokenTree::Literal(literal) => return Some(literal),
+                TokenTree::Group(group) => {
+                    if let Some(literal) = find_literal(group.stream()) {
+                        return Some(literal);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn compile_error_ranged_matches_syn_token_shape() {
+        let start = Span::call_site();
+        let end = Span::call_site();
+        assert_eq!(
+            compile_error_ranged(start, end, "bad style", None).to_string(),
+            ":: core :: compile_error ! { \"expected bad style\" }"
+        );
+        assert_eq!(
+            compile_error_ranged(start, end, "bad style", Some("use camelCase")).to_string(),
+            ":: core :: compile_error ! { \"expected bad style\\nnote: use camelCase\" }"
+        );
+    }
+
+    #[test]
+    fn compile_error_ranged_puts_start_on_path_and_end_on_group() {
+        // Two real, distinct token spans: `default_if` and `"--json"`.
+        let source: TokenStream = "default_if = \"--json\"".parse().unwrap();
+        let tokens: Vec<_> = source.into_iter().collect();
+        let start = tokens[0].span();
+        let end = tokens[2].span();
+        if locations_available() {
+            assert_ne!(span_key(start), span_key(end));
+        }
+
+        let note = Some("use an adapter instead");
+        let message = "expected unknown deser attribute\nnote: use an adapter instead";
+        let output = compile_error_ranged(start, end, "unknown deser attribute", note);
+        let trees: Vec<_> = output.into_iter().collect();
+        assert_eq!(trees.len(), 8, "{trees:?}");
+
+        // `::core::compile_error!` — all seven path tokens carry `start`.
+        for (index, tt) in trees.iter().take(7).enumerate() {
+            assert_eq!(
+                span_key(tt.span()),
+                span_key(start),
+                "path token {index} (`{tt}`) lost the start span"
+            );
+        }
+        assert_eq!(trees[0].to_string(), ":");
+        assert_eq!(trees[1].to_string(), ":");
+        assert_eq!(trees[2].to_string(), "core");
+        assert_eq!(trees[3].to_string(), ":");
+        assert_eq!(trees[4].to_string(), ":");
+        assert_eq!(trees[5].to_string(), "compile_error");
+        assert_eq!(trees[6].to_string(), "!");
+
+        // The brace group and its message literal carry `end`.
+        let TokenTree::Group(group) = &trees[7] else {
+            panic!("last token must be the message group");
+        };
+        assert_eq!(group.delimiter(), Delimiter::Brace);
+        assert_eq!(span_key(group.span()), span_key(end));
+        let inner: Vec<_> = group.stream().into_iter().collect();
+        assert_eq!(inner.len(), 1);
+        let TokenTree::Literal(literal) = &inner[0] else {
+            panic!("group must contain the message literal");
+        };
+        assert_eq!(span_key(literal.span()), span_key(end));
+        assert_eq!(literal.to_string(), format!("{message:?}"));
+    }
+
+    #[test]
+    fn compile_error_ranged_renders_messages_like_compile_error_tokens() {
+        let start = Span::call_site();
+        let end = Span::call_site();
+
+        // Static strings keep the `expected ` prefix; owned messages do not.
+        for note in [None, Some("note text")] {
+            assert_eq!(
+                find_literal(compile_error_ranged(start, end, "bad style", note))
+                    .unwrap()
+                    .to_string(),
+                find_literal(compile_error_tokens(start, "bad style", note))
+                    .unwrap()
+                    .to_string()
+            );
+        }
+        let owned = String::from("`x` is already used");
+        assert_eq!(
+            find_literal(compile_error_ranged(
+                start,
+                end,
+                owned.clone(),
+                Some("rename it")
+            ))
+            .unwrap()
+            .to_string(),
+            find_literal(compile_error_tokens(start, owned, Some("rename it")))
+                .unwrap()
+                .to_string()
+        );
+
+        let shared: SharedStr = SharedStr::Owned(String::from("owned cow"));
+        assert_eq!(
+            find_literal(compile_error_ranged(start, end, shared.clone(), None))
+                .unwrap()
+                .to_string(),
+            find_literal(compile_error_tokens(start, shared, None))
+                .unwrap()
+                .to_string()
+        );
+
+        let owned_err = SpanError::new_owned(start, "dynamic diagnostic");
+        assert_eq!(
+            find_literal(compile_error_ranged(start, end, &owned_err, None))
+                .unwrap()
+                .to_string(),
+            find_literal(compile_error_tokens(start, &owned_err, None))
+                .unwrap()
+                .to_string()
+        );
+        let static_err = SpanError::new(start, "static expected");
+        assert_eq!(
+            find_literal(compile_error_ranged(start, end, &static_err, Some("hint")))
+                .unwrap()
+                .to_string(),
+            find_literal(compile_error_tokens(start, &static_err, Some("hint")))
+                .unwrap()
+                .to_string()
         );
     }
 
