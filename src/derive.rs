@@ -16,13 +16,6 @@ use crate::generics::{generics, Generics};
 use crate::ty::{ty, Type};
 use crate::*;
 
-#[cfg(feature = "deser-attrs")]
-#[path = "derive_levels.rs"]
-pub mod derive_levels;
-#[cfg(feature = "deser-attrs")]
-#[path = "deser_rules.rs"]
-pub mod deser_rules;
-
 #[derive(Debug, Clone)]
 pub struct DeriveInput {
     pub span: Span,

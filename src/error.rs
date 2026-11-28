@@ -183,31 +183,11 @@ impl_spanned!(crate::generics::Generics => |this| this
     .or_else(|| this.where_clause.as_ref().map(Spanned::span))
     .unwrap_or_else(Span::call_site));
 
-#[cfg(feature = "deser-attrs")]
-impl_spanned!(crate::deser_attrs::Name => |this| match this {
-    crate::deser_attrs::Name::Lit(_) => Span::call_site(),
-    crate::deser_attrs::Name::Expr(e) => e.span(),
-});
-
-#[cfg(feature = "deser-attrs")]
-impl_spanned!(crate::deser_attrs::TypeDefault => |this| match this {
-    crate::deser_attrs::TypeDefault::Implicit => Span::call_site(),
-    crate::deser_attrs::TypeDefault::Explicit(e) => e.span(),
-    crate::deser_attrs::TypeDefault::Verbatim(tokens) => tokens
-        .clone()
-        .into_iter()
-        .next()
-        .map(|tt| tt.span())
-        .unwrap_or_else(Span::call_site),
-});
-
 // The rest of the AST surface. Every node below already stores a `span` field
 // or exposes an inherent `span()`; these impls only give them one uniform
 // trait so generic diagnostics can accept any of them.
 #[cfg(feature = "derive")]
 impl_spanned!(crate::derive::Visibility => span);
-#[cfg(feature = "deser-attrs")]
-impl_spanned!(crate::deser_attrs::Diagnostic => span);
 #[cfg(feature = "expr")]
 impl_spanned!(crate::expr::Stmt => span);
 #[cfg(feature = "expr")]
@@ -434,28 +414,6 @@ pub fn compile_error_tokens(span: Span, expected: &'static str, note: Option<&st
     rendered.to_compile_error()
 }
 
-/// Emit a derive-level policy error at the offending AST node's span.
-///
-/// WP7's attribute/derive checks collect [`crate::deser_attrs::Diagnostic`]s
-/// with the span of the node they reject. Call this with that node when the
-/// rejection is discovered at a single place, so the `compile_error!` points
-/// at the offending field/variant/attribute rather than the whole item.
-#[cfg(feature = "deser-attrs")]
-pub fn render_policy_error(node: &impl Spanned, message: impl Into<String>) -> TokenStream {
-    let span = node.span();
-    let message = message.into();
-    quote_spanned! {span=> compile_error!(#message); }
-}
-
-/// Render WP7's collected derive-policy errors as `compile_error!` tokens.
-///
-/// Delegates to WP7's own renderer so both entry points stay in sync; each
-/// diagnostic already carries the offending node's span.
-#[cfg(feature = "deser-attrs")]
-pub fn render_policy_diagnostics(diagnostics: &crate::deser_attrs::Diagnostics) -> TokenStream {
-    diagnostics.to_compile_error()
-}
-
 /// Render a winnow failure, keeping the error's span and expected form.
 pub fn render_result<T>(result: Result<T, ErrMode<SpanError>>) -> Result<T, RenderedError> {
     result.map_err(|e| match error_of(&e) {
@@ -674,44 +632,5 @@ mod tests {
         assert_eq!(tokens.len(), 1);
     }
 
-    #[cfg(feature = "deser-attrs")]
-    #[test]
-    fn policy_errors_point_at_the_offending_node() {
-        let parsed = crate::derive::derive_input("struct S { f: u8 }".parse().unwrap()).unwrap();
-        let crate::derive::Data::Struct(crate::derive::Fields::Named(fields)) = &parsed.data else {
-            panic!("named fields");
-        };
-        let field = &fields[0];
 
-        let tokens = render_policy_error(field, "field has no effect");
-        let emitted = tokens.to_string();
-        assert!(emitted.starts_with("compile_error !"), "{emitted}");
-        assert!(emitted.contains("field has no effect"), "{emitted}");
-        let err_ident = tokens
-            .into_iter()
-            .find_map(|tt| match tt {
-                TokenTree::Ident(i) if i == "compile_error" => Some(i),
-                _ => None,
-            })
-            .expect("compile_error ident");
-        assert!(same_span(err_ident.span(), field.span()));
-
-        let mut diagnostics = crate::deser_attrs::Diagnostics::new();
-        diagnostics.error(field.span(), "first policy error");
-        diagnostics.error(parsed.ident.span(), "second policy error");
-        let all = render_policy_diagnostics(&diagnostics);
-        let text = all.to_string();
-        assert!(text.contains("first policy error"), "{text}");
-        assert!(text.contains("second policy error"), "{text}");
-        let spans: Vec<_> = all
-            .into_iter()
-            .filter_map(|tt| match tt {
-                TokenTree::Ident(i) if i == "compile_error" => Some(i.span()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(spans.len(), 2);
-        assert!(same_span(spans[0], field.span()));
-        assert!(same_span(spans[1], parsed.ident.span()));
-    }
 }

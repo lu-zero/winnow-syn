@@ -19,6 +19,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "deser-derive-winnow"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "winnow",
+ "winnow-syn",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -72,6 +82,7 @@ dependencies = [
 name = "winnow-syn"
 version = "0.1.0"
 dependencies = [
+ "deser-derive-winnow",
  "proc-macro2",
  "quote",
  "syn",

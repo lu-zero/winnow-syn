@@ -39,7 +39,6 @@ pub enum Direction {
 
 /// The codegen layer has its own direction enum; let it call our accessors
 /// without forcing it to rename its public API.
-#[cfg(feature = "codegen")]
 impl From<crate::codegen::Direction> for Direction {
     fn from(direction: crate::codegen::Direction) -> Self {
         match direction {

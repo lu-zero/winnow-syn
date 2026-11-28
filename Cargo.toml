@@ -13,14 +13,11 @@ expr = ["winnow/parser", "types"]
 types = ["winnow/parser"]
 paths = ["winnow/parser"]
 generics = ["types", "paths"]
-# The typed deser attribute set needs every value form deser accepts.
-deser-attrs = ["attrs", "expr", "types", "generics"]
 derive = ["generics", "attrs"]
 pat = ["expr", "paths"]
 item = ["pat", "meta", "derive"]
 diagnostics = ["winnow/parser"]
-codegen = ["derive", "deser-attrs", "diagnostics"]
-full = ["deser-attrs", "derive", "meta", "paths", "pat", "item", "diagnostics", "codegen"]
+full = ["derive", "meta", "paths", "pat", "item", "diagnostics"]
 
 [dependencies]
 winnow = { version = "=1.0.5", default-features = false, features = ["std"] }
@@ -28,7 +25,12 @@ proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
 quote = "1.0.35"
 
 [dev-dependencies]
+deser-derive-winnow = { path = "deser-derive" }
 syn = { version = "=3.0.6", features = ["full"] }
 
 [workspace]
-members = ["size-demo/demo-attrs", "size-demo/demo-full"]
+members = [
+    "deser-derive",
+    "size-demo/demo-attrs",
+    "size-demo/demo-full",
+]

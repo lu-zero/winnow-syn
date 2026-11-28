@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use winnow::error::ErrMode;
-use winnow_syn::deser_attrs::{DeserAttrs, Level};
+use deser_derive_winnow::deser_attrs::{DeserAttrs, Level};
 use winnow_syn::error::{self, same_span, Spanned};
 use winnow_syn::{Span, SpanError, TokenStream, TokenTree};
 
