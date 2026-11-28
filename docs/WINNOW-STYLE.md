@@ -1,7 +1,8 @@
 # Winnow style review
 
-Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`) and
-`../../portage-cli` (`portage-atom/src/dep_entry.rs`, `cpn.rs`, `dep.rs`).
+Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`),
+`../../portage-cli` (`portage-atom/src/dep_entry.rs`, `cpn.rs`, `dep.rs`) and
+`../../brush` (`brush-parser/src/parser/winnow_str/{helpers,and_or,redirections,types}.rs`).
 
 ## What the reference projects do
 
@@ -16,6 +17,14 @@ Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`) and
 - The `c_expression` example uses winnow's `expression()` combinator for Pratt
   parsing instead of a hand-rolled precedence loop.
 - `Stream` is `&str` or `&[u8]`; `parse_peek` is used in unit tests.
+- Brush uses `LocatingSlice<&str>` with `checkpoint`/`reset`/`next_slice` to
+  recover raw source slices, `impl ModalParser<...>` as the return type of
+  combinator factories, and an explicit `ParseContext` argument passed to
+  those factories. It uses `dispatch!` for larger token sets, where the peek
+  amortizes over many arms, but keeps `alt()` for two alternatives with the
+  note "dispatch! is slower due to peek overhead". So `dispatch!` is often
+  the better choice, not a universal replacement for `alt()`; the break-even
+  point is the cost of lookahead versus the number of branches.
 
 ## What we do
 
@@ -43,11 +52,12 @@ Hand-written slice restores are cheap and explicit for token streams.
 | candidate | benefit | risk | decision |
 |---|---|---|---|
 | Use `winnow::ModalResult` for `PResult` | idiomatic, no behavior change | none | **applied** |
-| `dispatch!` for token routing in `ty`/`expr`/`pat`/`meta` | less match boilerplate | medium: arms must be parser-shaped, no functional gain | defer until a new token grammar is added |
+| `impl ModalParser<...>` return types for `punct`/`keyword` | idiomatic combinator factories | none | **applied** |
+| `dispatch!` for token routing in `ty`/`expr`/`pat`/`meta` | less match boilerplate | medium: arms must be parser-shaped, no functional gain; `dispatch!` shines with many alternatives, but our token matches are already a zero-lookahead dispatch | defer until a new token grammar is added |
 | `StrContext` labels in errors | richer diagnostics | medium: `SpanError` would need a label stack | defer; static `expected` covers derive diagnostics |
 | `cut_err` after committed keywords | better errors on malformed input | medium: changes backtracking, needs the 397-test gate | defer unless a concrete bad error appears |
 | `expression()` instead of the hand-rolled Pratt loop | removes ~200 lines | high: changes AST construction and precedence | defer; current loop is tested and stable |
-| `Stream::checkpoint/reset` for the three manual backtracks | uniform API | low benefit; slice restore is cheaper | no |
+| `Stream::checkpoint/reset` for the three manual backtracks | uniform API | low benefit; slice restore is cheaper; brush uses it heavily only because shell parsing rewinds constantly | no |
 | `use winnow::prelude::*` everywhere | cosmetic | none | no |
 
 ## Verdict
@@ -56,4 +66,5 @@ Our usage is not outdated so much as *different input*: a token-tree AST with
 verbatim token preservation. The one idiom worth adopting —
 `winnow::ModalResult` — is now in place. Everything else trades a measurable
 risk for style points, which is not a good trade behind a 397-test behavioral
-gate. Revisit `dispatch!` and `expression()` only if the grammar grows again.
+gate. Brush confirms that `dispatch!` is a win for larger branching grammars, not a universal replacement for `alt()`. Revisit
+`dispatch!` and `expression()` only if the grammar grows again.
