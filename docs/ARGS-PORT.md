@@ -30,7 +30,7 @@ help and the `SPEC` constant.
 |---|---|
 | `parse_macro_input!` | `derive_input(TokenStream)` → `PResult<DeriveInput>` |
 | `parse_quote!` (5 uses) | `quote!` with explicit tokens; no AST parser needed |
-| `LitByteStr::new` | `proc_macro2::Literal::byte_string`; winnow-syn's `Lit` has no byte-string variant |
+| `LitByteStr::new` | now `Lit::ByteStr`/`Lit::Byte`/`Lit::CStr`; the port still constructs `Literal::byte_string` directly but can migrate |
 | `ParseNestedMeta` | `attrs::Attribute.meta` / `meta::NestedMeta` |
 | `Fields::Unit`, `Variant`, `Generics` | `derive::{Fields,Variant}`, `generics::Generics` + a local `split_for_impl` |
 | `syn::Error` span/message | `SpanError` + `compile_error!` emission (message fidelity is the remaining gap) |

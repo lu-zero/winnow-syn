@@ -180,8 +180,11 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
 - [ ] `Args` derive port (the largest, ~4,700 lines)
 - [ ] `Subcommand` derive port (~770 lines)
 - [ ] `Occurrence` derive port (~930 lines)
-- [ ] First-class byte-string / byte-char literals in `expr::Lit`; currently
-      the derive port constructs `proc_macro2::Literal::byte_string` directly
+- [x] First-class byte-string / byte-char literals in `expr::Lit`
+      (`Lit::ByteStr`, `Lit::Byte`, `Lit::CStr` with accessors, emission and
+      span collection). The derive port still constructs literals directly but
+      can now use these variants; raw byte-string spelling is normalized on
+      emission and `Expr::span()` still returns `call_site()` for literals.
 - [ ] Dynamic error messages in `SpanError` (one static `expected` string
       cannot reproduce winnow-args' pinned trybuild stderr)
 - [ ] A `parse_quote!`-like AST constructor; worked around with `quote!`
