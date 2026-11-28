@@ -23,7 +23,7 @@ use winnow::token::any;
 use winnow::Parser;
 
 pub type Input<'a> = &'a [TokenTree];
-pub type PResult<T> = Result<T, ErrMode<SpanError>>;
+pub type PResult<T> = winnow::ModalResult<T, SpanError>;
 
 /// A span-aware error.  `syn::Error`-like, but without the full grammar.
 #[derive(Debug, Clone)]
