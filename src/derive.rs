@@ -43,6 +43,11 @@ pub enum Fields {
 #[derive(Debug, Clone)]
 pub struct Field {
     pub span: Span,
+    /// Span of the enclosing `( ... )` group for an unnamed (tuple) field,
+    /// when the input parser retained those tokens. `None` for named fields.
+    /// This is additive: [`Field::span`] keeps its original meaning (the name
+    /// for a named field, the type otherwise).
+    pub delim_span: Option<Span>,
     pub attrs: Vec<Attribute>,
     pub vis: TokenStream,
     pub ident: Option<Ident>,
@@ -125,6 +130,43 @@ impl Fields {
     pub fn is_named(&self) -> bool {
         matches!(self, Fields::Named(_))
     }
+}
+
+impl Variant {
+    /// Span covering the leading attributes and the variant itself.
+    ///
+    /// The `span` field is just the ident's span.  This helper starts at the
+    /// first attribute's `#` instead, so a diagnostic points at the whole
+    /// variant.  `Span::join` returns `None` when the spans come from
+    /// different files (or from a stable proc-macro), in which case the
+    /// ident's span is returned unchanged.
+    pub fn full_span(&self) -> Span {
+        join_with_attrs(self.attrs.first().map(|attr| attr.span), self.span)
+    }
+}
+
+impl Field {
+    /// Span covering the leading attributes and the field itself (its name
+    /// for a named field, its type otherwise).
+    ///
+    /// See [`Variant::full_span`] for the fallback behaviour when spans cannot
+    /// be joined.
+    pub fn full_span(&self) -> Span {
+        join_with_attrs(self.attrs.first().map(|attr| attr.span), self.span)
+    }
+
+    /// Span covering the enclosing parentheses of a tuple field, when the
+    /// input parser retained that group.  Falls back to [`Field::full_span`]
+    /// for named fields and for parsed inputs without a retained group.
+    pub fn tuple_span(&self) -> Span {
+        self.delim_span.unwrap_or_else(|| self.full_span())
+    }
+}
+
+/// Join a leading attribute span with the item's own span.  Failure to join
+/// (different files, stable proc-macro) leaves the item span untouched.
+fn join_with_attrs(first_attr: Option<Span>, item: Span) -> Span {
+    first_attr.and_then(|attr| attr.join(item)).unwrap_or(item)
 }
 
 /// A parsed visibility qualifier.  `vis` on the AST keeps the original
@@ -395,6 +437,7 @@ fn field_from_part(
     let span = name.as_ref().map(Ident::span).unwrap_or_else(|| ty.span());
     Ok(Some(Field {
         span,
+        delim_span: None,
         attrs,
         vis: vis.tokens,
         ident: name,
@@ -405,6 +448,7 @@ fn field_from_part(
 fn parse_fields(
     tokens: &[TokenTree],
     named: bool,
+    delim_span: Option<Span>,
     errors: &mut Vec<SpanError>,
     tolerant: bool,
 ) -> PResult<Fields> {
@@ -421,7 +465,8 @@ fn parse_fields(
         if part.is_empty() {
             continue;
         }
-        if let Some(field) = field_from_part(&part, named, errors, tolerant)? {
+        if let Some(mut field) = field_from_part(&part, named, errors, tolerant)? {
+            field.delim_span = delim_span;
             fields.push(field);
         }
     }
@@ -442,14 +487,15 @@ fn variant_from_part(
     let ident = ident(&mut input)?;
     let fields = match input.first() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
+            let paren_span = g.span();
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
             input = &input[1..];
-            parse_fields(&inner, false, errors, tolerant)?
+            parse_fields(&inner, false, Some(paren_span), errors, tolerant)?
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
             input = &input[1..];
-            parse_fields(&inner, true, errors, tolerant)?
+            parse_fields(&inner, true, None, errors, tolerant)?
         }
         _ => Fields::Unit,
     };
@@ -545,10 +591,19 @@ fn derive_input_impl(
                 Data::Enum(parse_variants(&inner, errors, tolerant)?)
             }
             Delimiter::Brace if kind == "union" => {
-                Data::Union(parse_fields(&inner, true, errors, tolerant)?)
+                Data::Union(parse_fields(&inner, true, None, errors, tolerant)?)
             }
-            Delimiter::Brace => Data::Struct(parse_fields(&inner, true, errors, tolerant)?),
-            Delimiter::Parenthesis => Data::Struct(parse_fields(&inner, false, errors, tolerant)?),
+            Delimiter::Brace => Data::Struct(parse_fields(&inner, true, None, errors, tolerant)?),
+            Delimiter::Parenthesis => {
+                let paren_span = group.span();
+                Data::Struct(parse_fields(
+                    &inner,
+                    false,
+                    Some(paren_span),
+                    errors,
+                    tolerant,
+                )?)
+            }
             _ => return Err(ErrMode::Backtrack(err_at(&input, "struct/enum body"))),
         }
     };
@@ -580,6 +635,14 @@ fn derive_input_impl(
 }
 
 /// Parse a `struct` / `enum` / `union` item into the derive input subset.
+///
+/// This is the `parse_quote!`-style entry point: build a `TokenStream` (with
+/// `quote!`, `str::parse`, or retained tokens) and call this function.  The
+/// only difference from `syn::parse_quote!` is that parse failures are
+/// returned as a span-bearing [`SpanError`] instead of panicking, so a
+/// synthetic input for a derive can be constructed without a separate
+/// builder API.  See the `synthetic_derive_input_from_variant_fields` test
+/// for a worked example.
 pub fn derive_input(input: TokenStream) -> PResult<DeriveInput> {
     let mut errors = Vec::new();
     match derive_input_impl(input, &mut errors, false) {
@@ -713,5 +776,123 @@ mod tests {
     fn trailing_tokens_are_an_error() {
         let input: TokenStream = "struct S { a: u8 } trailing".parse().unwrap();
         assert!(derive_input(input).is_err());
+    }
+
+    #[test]
+    fn full_span_covers_attributes() {
+        let input: TokenStream = r#"
+            enum E {
+                #[first]
+                #[second]
+                V {
+                    #[field_attr]
+                    f: u8,
+                },
+                Plain,
+            }
+        "#
+        .parse()
+        .unwrap();
+        let parsed = derive_input(input).unwrap();
+        let Data::Enum(variants) = parsed.data else {
+            panic!()
+        };
+
+        // The existing `span` fields still refer only to the ident/name.
+        assert_eq!(variants[0].span.start(), variants[0].ident.span().start());
+        assert_eq!(variants[0].span.start().line, 5);
+
+        // `full_span` reaches back to the first attribute's `#`.
+        assert_eq!(variants[0].full_span().start().line, 3);
+        assert_eq!(variants[0].full_span().end(), variants[0].span.end());
+
+        // A variant without attributes is unchanged.
+        assert_eq!(variants[1].full_span().start(), variants[1].span.start());
+        assert_eq!(variants[1].full_span().end(), variants[1].span.end());
+
+        let Fields::Named(fields) = &variants[0].fields else {
+            panic!()
+        };
+        assert_eq!(fields[0].span.start().line, 7);
+        assert_eq!(fields[0].full_span().start().line, 6);
+        assert_eq!(fields[0].full_span().end(), fields[0].span.end());
+    }
+
+    #[test]
+    fn unnamed_fields_retain_paren_span() {
+        let tuple =
+            derive_input("struct Pair(\n    u8,\n    String,\n);".parse().unwrap()).unwrap();
+        let Data::Struct(Fields::Unnamed(fields)) = tuple.data else {
+            panic!()
+        };
+        assert_eq!(fields.len(), 2);
+        // The existing `span` still points at each field's type only.
+        assert_eq!(fields[0].span.start().line, 2);
+        assert_eq!(fields[1].span.start().line, 3);
+        for field in &fields {
+            let paren = field.delim_span.expect("tuple field keeps its group span");
+            assert_eq!(paren.start().line, 1);
+            assert_eq!(paren.end().line, 4);
+            assert_eq!(field.tuple_span().start(), paren.start());
+            assert_eq!(field.tuple_span().end(), paren.end());
+        }
+
+        let named = derive_input("struct S { a: u8 }".parse().unwrap()).unwrap();
+        let Data::Struct(Fields::Named(fields)) = named.data else {
+            panic!()
+        };
+        assert!(fields[0].delim_span.is_none());
+        assert_eq!(
+            fields[0].tuple_span().start(),
+            fields[0].full_span().start()
+        );
+
+        let en = derive_input("enum E { V(u8, u16), Other }".parse().unwrap()).unwrap();
+        let Data::Enum(variants) = en.data else {
+            panic!()
+        };
+        let Fields::Unnamed(vfields) = &variants[0].fields else {
+            panic!()
+        };
+        assert!(vfields.iter().all(|f| f.delim_span.is_some()));
+        let Fields::Unit = variants[1].fields else {
+            panic!()
+        };
+    }
+
+    #[test]
+    #[cfg(feature = "expr")]
+    fn synthetic_derive_input_from_variant_fields() {
+        // `Type`'s `ToTokens` impl lives in `emit` (feature `expr`), which the
+        // deser derive enables when it re-emits a variant's fields.
+        use quote::ToTokens;
+
+        let parsed = derive_input(
+            "enum Cmd { Add { #[deser(short)] verbose: bool, count: u32 } }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let Data::Enum(variants) = parsed.data else {
+            panic!()
+        };
+        let Fields::Named(fields) = &variants[0].fields else {
+            panic!()
+        };
+
+        // `derive_input` is the `parse_quote!` equivalent: build a token
+        // stream and parse it. No separate builder is needed; the only
+        // difference is that failures are returned instead of panicking.
+        let names: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
+        let tys: Vec<_> = fields.iter().map(|f| &f.ty).collect();
+        let tokens = quote::quote! { struct AddArgs { #(#names: #tys,)* } };
+        let synthetic = derive_input(tokens).unwrap();
+
+        let Data::Struct(Fields::Named(reparsed)) = synthetic.data else {
+            panic!()
+        };
+        assert_eq!(reparsed.len(), 2);
+        assert_eq!(reparsed[0].ident.as_ref().unwrap().to_string(), "verbose");
+        assert_eq!(reparsed[1].ty.to_token_stream().to_string(), "u32");
     }
 }

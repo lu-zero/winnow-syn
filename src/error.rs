@@ -347,11 +347,47 @@ pub fn error_of(error: &ErrMode<SpanError>) -> Option<&SpanError> {
     }
 }
 
+/// A message for [`compile_error_tokens`]: a static `expected` form or an
+/// owned diagnostic that is rendered verbatim.
+#[derive(Debug, Clone)]
+pub enum DiagnosticMessage {
+    Expected(&'static str),
+    Owned(SharedStr),
+}
+
+impl From<&'static str> for DiagnosticMessage {
+    fn from(expected: &'static str) -> Self {
+        Self::Expected(expected)
+    }
+}
+
+impl From<String> for DiagnosticMessage {
+    fn from(message: String) -> Self {
+        Self::Owned(SharedStr::Owned(message))
+    }
+}
+
+impl From<SharedStr> for DiagnosticMessage {
+    fn from(message: SharedStr) -> Self {
+        Self::Owned(message)
+    }
+}
+
+impl From<&SpanError> for DiagnosticMessage {
+    fn from(error: &SpanError) -> Self {
+        match &error.message {
+            Some(message) => Self::Owned(message.clone()),
+            None => Self::Expected(error.expected),
+        }
+    }
+}
+
 /// An error ready to be rendered as a compiler diagnostic.
 #[derive(Debug, Clone)]
 pub struct RenderedError {
     pub span: Span,
     pub expected: &'static str,
+    pub message: Option<SharedStr>,
     pub note: Option<SharedStr>,
 }
 
@@ -360,12 +396,28 @@ impl RenderedError {
         Self {
             span,
             expected,
+            message: None,
+            note: None,
+        }
+    }
+
+    /// Render an owned diagnostic verbatim instead of prefixing `expected`.
+    pub fn new_owned(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            span,
+            expected: "error",
+            message: Some(SharedStr::Owned(message.into())),
             note: None,
         }
     }
 
     pub fn from_error(error: &SpanError) -> Self {
-        Self::new(error.span, error.expected)
+        Self {
+            span: error.span,
+            expected: error.expected,
+            message: error.message.clone(),
+            note: None,
+        }
     }
 
     /// Attach an explanatory note (e.g. deser's "use an adapter instead").
@@ -374,17 +426,27 @@ impl RenderedError {
         self
     }
 
-    /// The human-readable message: the expected form plus an optional note.
+    /// The human-readable message: the owned message verbatim when present,
+    /// otherwise the expected form, plus an optional note.
     pub fn message(&self) -> String {
-        match &self.note {
-            Some(note) => format!("expected {}\nnote: {}", self.expected, note),
-            None => format!("expected {}", self.expected),
+        match (&self.message, &self.note) {
+            (Some(message), Some(note)) => format!("{message}\nnote: {note}"),
+            (Some(message), None) => message.to_string(),
+            (None, Some(note)) => format!("expected {}\nnote: {}", self.expected, note),
+            (None, None) => format!("expected {}", self.expected),
         }
     }
 
-    /// Back to the parser's error type, losing the note.
+    /// Back to the parser's error type, preserving the owned message.
     pub fn into_error(self) -> SpanError {
-        SpanError::new(self.span, self.expected)
+        match self.message {
+            Some(message) => SpanError {
+                span: self.span,
+                expected: self.expected,
+                message: Some(message),
+            },
+            None => SpanError::new(self.span, self.expected),
+        }
     }
 
     /// `compile_error! { "..." }` spanned at the offending token.
@@ -405,9 +467,22 @@ pub fn render_with_note(error: &SpanError, note: impl Into<String>) -> RenderedE
     render(error).with_note(note)
 }
 
-/// Build a `compile_error!` token stream directly.
-pub fn compile_error_tokens(span: Span, expected: &'static str, note: Option<&str>) -> TokenStream {
-    let mut rendered = RenderedError::new(span, expected);
+/// Build a `compile_error!` token stream directly. A static `expected` form is
+/// rendered as `expected ...`; an owned message is rendered verbatim.
+pub fn compile_error_tokens(
+    span: Span,
+    message: impl Into<DiagnosticMessage>,
+    note: Option<&str>,
+) -> TokenStream {
+    let mut rendered = match message.into() {
+        DiagnosticMessage::Expected(expected) => RenderedError::new(span, expected),
+        DiagnosticMessage::Owned(message) => RenderedError {
+            span,
+            expected: "error",
+            message: Some(message),
+            note: None,
+        },
+    };
     if let Some(note) = note {
         rendered = rendered.with_note(note);
     }
@@ -557,10 +632,13 @@ mod tests {
     #[test]
     fn rendering_message_and_note() {
         let err = SpanError::new(Span::call_site(), "unsupported deser attribute");
+        assert!(err.message.is_none());
+        assert_eq!(err.message(), "unsupported deser attribute");
         let rendered = render(&err);
         assert_eq!(rendered.expected, "unsupported deser attribute");
         assert_eq!(rendered.message(), "expected unsupported deser attribute");
         assert!(rendered.note.is_none());
+        assert!(rendered.message.is_none());
 
         let with_note = render_with_note(&err, "use `as` instead");
         assert_eq!(
@@ -583,6 +661,80 @@ mod tests {
         assert_eq!(
             direct.to_string(),
             "compile_error ! { \"expected unknown rename_all style\" }"
+        );
+    }
+
+    #[test]
+    fn owned_message_is_rendered_verbatim_at_the_original_span() {
+        let name = "field";
+        let other = "other";
+        let message = format!("`{name}` is already used by `{other}`");
+        let tokens: TokenStream = "field".parse().unwrap();
+        let span = stream_span(&tokens);
+
+        let err = SpanError::new_owned(span, message.clone());
+        assert_eq!(err.expected, "error");
+        assert_eq!(err.message(), message);
+        assert_eq!(err.message.as_deref(), Some(message.as_str()));
+        assert!(same_span(Spanned::span(&err), span));
+
+        let rendered = render(&err);
+        assert_eq!(rendered.message(), message);
+        let output = rendered.to_compile_error();
+        assert_eq!(
+            output.to_string(),
+            "compile_error ! { \"`field` is already used by `other`\" }"
+        );
+        let compile_error_span = output.into_iter().find_map(|tt| match tt {
+            TokenTree::Ident(i) if i == "compile_error" => Some(i.span()),
+            _ => None,
+        });
+        assert!(same_span(compile_error_span.unwrap(), span));
+    }
+
+    #[test]
+    fn owned_message_note_and_round_trip() {
+        let err = SpanError::new_owned(Span::call_site(), "duplicate field");
+        let rendered = render_with_note(&err, "rename one of them");
+        assert_eq!(
+            rendered.message(),
+            "duplicate field\nnote: rename one of them"
+        );
+        let back = rendered.into_error();
+        assert!(same_span(back.span, err.span));
+        assert_eq!(back.message(), "duplicate field");
+        assert!(back.message.is_some());
+
+        let annotated = RenderedError::new_owned(err.span, "duplicate field")
+            .with_note("rename one of them")
+            .to_compile_error();
+        assert_eq!(
+            annotated.to_string(),
+            "compile_error ! { \"duplicate field\\nnote: rename one of them\" }"
+        );
+    }
+
+    #[test]
+    fn compile_error_tokens_accept_static_and_owned_messages() {
+        let span = Span::call_site();
+        assert_eq!(
+            compile_error_tokens(span, "bad style", None).to_string(),
+            "compile_error ! { \"expected bad style\" }"
+        );
+        assert_eq!(
+            compile_error_tokens(span, String::from("`x` is already used"), Some("rename it"))
+                .to_string(),
+            "compile_error ! { \"`x` is already used\\nnote: rename it\" }"
+        );
+        let err = SpanError::new_owned(span, "dynamic diagnostic");
+        assert_eq!(
+            compile_error_tokens(err.span, &err, None).to_string(),
+            "compile_error ! { \"dynamic diagnostic\" }"
+        );
+        let owned: SharedStr = SharedStr::Owned(String::from("owned cow"));
+        assert_eq!(
+            compile_error_tokens(span, owned, None).to_string(),
+            "compile_error ! { \"owned cow\" }"
         );
     }
 

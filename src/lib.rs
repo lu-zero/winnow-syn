@@ -26,15 +26,42 @@ pub type Input<'a> = &'a [TokenTree];
 pub type PResult<T> = winnow::ModalResult<T, SpanError>;
 
 /// A span-aware error.  `syn::Error`-like, but without the full grammar.
+///
+/// Parser combinators use the static `expected` form; derive-level errors can
+/// carry a formatted `message` instead. Read [`SpanError::message`] to get
+/// whichever diagnostic is present.
 #[derive(Debug, Clone)]
 pub struct SpanError {
     pub span: Span,
     pub expected: &'static str,
+    pub message: Option<SharedStr>,
 }
 
 impl SpanError {
     pub fn new(span: Span, expected: &'static str) -> Self {
-        Self { span, expected }
+        Self {
+            span,
+            expected,
+            message: None,
+        }
+    }
+
+    /// An error with a formatted, owned diagnostic. `expected` keeps a generic
+    /// static label for callers that only read that field.
+    pub fn new_owned(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            span,
+            expected: "error",
+            message: Some(SharedStr::Owned(message.into())),
+        }
+    }
+
+    /// The diagnostic text: the owned message when present, else `expected`.
+    pub fn message(&self) -> &str {
+        match &self.message {
+            Some(message) => message,
+            None => self.expected,
+        }
     }
 
     pub fn at(input: &Input<'_>, expected: &'static str) -> Self {

@@ -6,11 +6,12 @@
 use crate::expr::{
     Block, Cond, Expr, Label, Lit, MatchArm, Member, RangeOp, Stmt, StmtKind, StructField,
 };
+#[cfg(feature = "generics")]
 use crate::generics::{GenericParam, Generics, WherePredicate};
 use crate::ty::{PathType, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing, TokenStream};
-use quote::{quote, quote_spanned};
+use quote::{quote, quote_spanned, ToTokens};
 use std::collections::HashSet;
 use std::ffi::CStr;
 
@@ -90,6 +91,12 @@ pub fn path_tokens(path: &PathType) -> TokenStream {
         }
     }
     out
+}
+
+impl ToTokens for PathType {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(path_tokens(self));
+    }
 }
 
 /// Render a frozen `Type` back into tokens (preserving its tokens verbatim).
@@ -220,6 +227,12 @@ pub fn type_tokens(ty: &Type) -> TokenStream {
     }
 }
 
+impl ToTokens for Type {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(type_tokens(self));
+    }
+}
+
 /// Render an operator such as `+=` into puncts with rustc joint spacing.
 fn op_tokens(op: &str) -> TokenStream {
     op.parse().unwrap_or_else(|_| TokenStream::new())
@@ -310,7 +323,9 @@ fn literal_tokens(mut lit: Literal, span: Span) -> TokenStream {
 pub fn expr_tokens(expr: &Expr) -> TokenStream {
     match expr {
         Expr::Lit(Lit::Str(s)) => literal_tokens(Literal::string(s), Span::call_site()),
-        Expr::Lit(Lit::ByteStr { bytes, span }) => literal_tokens(Literal::byte_string(bytes), *span),
+        Expr::Lit(Lit::ByteStr { bytes, span }) => {
+            literal_tokens(Literal::byte_string(bytes), *span)
+        }
         Expr::Lit(Lit::Byte { value, span }) => {
             literal_tokens(Literal::byte_character(*value), *span)
         }
@@ -559,13 +574,28 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
     }
 }
 
+impl ToTokens for Expr {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(expr_tokens(self));
+    }
+}
+
 #[allow(dead_code)] // kept for callers that render a predicate without generics context
+#[cfg(feature = "generics")]
 pub fn where_predicate_tokens(pred: &WherePredicate) -> TokenStream {
     where_predicate_tokens_with(pred, &lifetime_names(None))
 }
 
+#[cfg(feature = "generics")]
+impl ToTokens for WherePredicate {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(where_predicate_tokens(self));
+    }
+}
+
 /// The names that the frozen AST stores as bare single-segment paths but that
 /// are really lifetimes (`'a`, `'static`, `'de`).
+#[cfg(feature = "generics")]
 pub fn lifetime_names(g: Option<&Generics>) -> HashSet<String> {
     let mut out = HashSet::from(["static".to_string(), "de".to_string()]);
     if let Some(g) = g {
@@ -603,6 +633,7 @@ fn without_trailing_semi(tokens: TokenStream) -> TokenStream {
     trees.into_iter().collect()
 }
 
+#[cfg(feature = "generics")]
 pub fn where_predicate_tokens_with(
     pred: &WherePredicate,
     lifetimes: &HashSet<String>,
@@ -625,6 +656,84 @@ pub fn where_clause_tokens(preds: &[TokenStream]) -> TokenStream {
     } else {
         quote! { where #(#preds),* }
     }
+}
+
+/// Render the three halves of an `impl` header from a frozen [`Generics`].
+///
+/// Returns `(impl_generics, ty_generics, where_clause)`, matching syn's
+/// `split_for_impl` convention: the first two include their `<...>` (and are
+/// empty when there are no parameters), the last includes `where` (and is
+/// empty when there are no predicates).  Unlike plain [`type_tokens`] this is
+/// generics-aware: lifetime bounds stored as bare identifiers are turned back
+/// into real `'a` / `'static` tokens via [`lifetime_names`], [`bound_tokens`]
+/// and [`where_predicate_tokens_with`].
+///
+/// ```
+/// use quote::quote;
+/// use winnow_syn::generics::parse_generics;
+///
+/// let g = parse_generics("<'a, T: 'static> where T: 'a".parse().unwrap()).unwrap();
+/// let (impl_generics, ty_generics, where_clause) =
+///     winnow_syn::emit::generics_for_impl(&g);
+/// assert_eq!(
+///     quote! { impl #impl_generics Trait for S #ty_generics #where_clause }.to_string(),
+///     "impl < 'a , T : 'static > Trait for S < 'a , T > where T : 'a"
+/// );
+/// ```
+#[cfg(feature = "generics")]
+pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream) {
+    let lifetimes = lifetime_names(Some(g));
+    let mut decl_params: Vec<TokenStream> = Vec::new();
+    let mut ty_args: Vec<TokenStream> = Vec::new();
+
+    for param in &g.params {
+        match param {
+            GenericParam::Lifetime(l) => {
+                let lifetime = lifetime_tokens(l);
+                decl_params.push(lifetime.clone());
+                ty_args.push(lifetime);
+            }
+            GenericParam::Type { ident, bounds } => {
+                let bounds: Vec<TokenStream> =
+                    bounds.iter().map(|b| bound_tokens(b, &lifetimes)).collect();
+                if bounds.is_empty() {
+                    decl_params.push(quote! { #ident });
+                } else {
+                    decl_params.push(quote! { #ident : #(#bounds)+* });
+                }
+                ty_args.push(quote! { #ident });
+            }
+            GenericParam::Const { ident, ty } => {
+                let ty = type_tokens(ty);
+                decl_params.push(quote! { const #ident : #ty });
+                ty_args.push(quote! { #ident });
+            }
+        }
+    }
+
+    let impl_generics = if decl_params.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { < #(#decl_params),* > }
+    };
+    let ty_generics = if ty_args.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { < #(#ty_args),* > }
+    };
+    let preds: Vec<TokenStream> = g
+        .where_clause
+        .as_ref()
+        .map(|wc| {
+            wc.predicates
+                .iter()
+                .map(|p| where_predicate_tokens_with(p, &lifetimes))
+                .collect()
+        })
+        .unwrap_or_default();
+    let where_clause = where_clause_tokens(&preds);
+
+    (impl_generics, ty_generics, where_clause)
 }
 
 /// Apply a rename style to a field name (snake case in Rust source).
@@ -698,5 +807,81 @@ pub fn apply_variant_style(style: Option<&str>, name: &str) -> String {
             out
         }
         _ => name.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generics::parse_generics;
+    use crate::ty::parse_type;
+
+    #[test]
+    fn type_interpolates_directly_in_quote() {
+        let ty = parse_type(
+            "std::collections::HashMap<String, &'a [u8]>"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(quote! { #ty }.to_string(), type_tokens(&ty).to_string());
+        assert_eq!(
+            quote! { fn f(value: #ty) }.to_string(),
+            quote! { fn f(value: std::collections::HashMap<String, &'a [u8]>) }.to_string()
+        );
+    }
+
+    #[test]
+    fn other_nodes_interpolate_directly_in_quote() {
+        let path = crate::ty::parse_type("Vec<u8>".parse().unwrap()).unwrap();
+        let crate::ty::Type::Path(path) = path else {
+            panic!("expected path type")
+        };
+        assert_eq!(quote! { #path }.to_string(), path_tokens(&path).to_string());
+
+        let expr = crate::expr::parse_expr("vec![1, 2]".parse().unwrap()).unwrap();
+        assert_eq!(quote! { #expr }.to_string(), expr_tokens(&expr).to_string());
+
+        let g = parse_generics("<T> where T: 'static + Clone".parse().unwrap()).unwrap();
+        let pred = &g.where_clause.unwrap().predicates[0];
+        assert_eq!(
+            quote! { #pred }.to_string(),
+            where_predicate_tokens(pred).to_string()
+        );
+    }
+
+    #[test]
+    fn generics_for_impl_restores_lifetime_bounds() {
+        let g = parse_generics(
+            "<'a, T: 'static, const N: usize> where T: 'a, Vec<T>: Clone"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+
+        // Plain `type_tokens` cannot know that `static` was written as a
+        // lifetime; it emits a bare identifier.
+        let crate::generics::GenericParam::Type { bounds, .. } = &g.params[1] else {
+            panic!("expected type parameter")
+        };
+        assert_eq!(type_tokens(&bounds[0]).to_string(), "static");
+
+        let (impl_generics, ty_generics, where_clause) = generics_for_impl(&g);
+        assert_eq!(
+            impl_generics.to_string(),
+            quote! { <'a, T: 'static, const N: usize> }.to_string()
+        );
+        assert_eq!(ty_generics.to_string(), quote! { <'a, T, N> }.to_string());
+        assert_eq!(
+            where_clause.to_string(),
+            quote! { where T: 'a, Vec<T>: Clone }.to_string()
+        );
+
+        let header = quote! {
+            impl #impl_generics Trait for S #ty_generics #where_clause {}
+        }
+        .to_string();
+        assert!(header.contains("T : 'static"), "header: {header}");
+        assert!(header.contains("where T : 'a"), "header: {header}");
     }
 }

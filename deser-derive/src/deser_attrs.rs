@@ -321,7 +321,7 @@ impl Diagnostics {
     }
 
     pub fn push_span_error(&mut self, error: SpanError) {
-        self.error(error.span, error.expected);
+        self.error(error.span, error.message());
     }
 
     pub fn extend(&mut self, other: Diagnostics) {

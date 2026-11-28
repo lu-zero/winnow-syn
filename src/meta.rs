@@ -6,7 +6,9 @@
 //! attributes and a nested-meta AST with expression values.  Every node keeps
 //! its original tokens so codegen can emit them verbatim.
 
-use crate::attrs::unquote;
+use crate::attrs::{
+    consumed_span, raw_until_comma_closure, string_list_tokens, unquote, unquote_char,
+};
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 use std::fmt;
@@ -111,6 +113,28 @@ impl MetaValue {
         }
     }
 
+    /// Decode a character literal such as `short = 'o'`.
+    pub fn as_char(&self) -> Option<char> {
+        unquote_char(&self.tokens)
+    }
+
+    /// Decode a parenthesised, comma-separated list of string literals such as
+    /// `alias("a", "b")`.  Every element must be a string literal.
+    pub fn as_str_list(&self) -> Option<Vec<SharedStr>> {
+        string_list_tokens(&self.tokens)
+    }
+
+    /// Parse the value into typed atoms (strings, chars, ints, bools, paths and
+    /// expression tokens), accepting a trailing comma.
+    pub fn atoms(&self) -> PResult<Vec<MetaAtom>> {
+        MetaValueCursor::from_value(self).parse_terminated(MetaValueCursor::next_atom)
+    }
+
+    /// Like [`MetaValue::atoms`], but returns `None` instead of a parse error.
+    pub fn as_atoms(&self) -> Option<Vec<MetaAtom>> {
+        self.atoms().ok()
+    }
+
     #[cfg(feature = "expr")]
     pub fn as_expr(&self) -> Option<&crate::expr::Expr> {
         match &self.kind {
@@ -127,6 +151,331 @@ impl MetaValue {
             .map(|tt: TokenTree| tt.span())
             .unwrap_or_else(Span::call_site)
     }
+
+    /// Span covering every token of the value, not just the first one.
+    pub fn full_span(&self) -> Span {
+        crate::attrs::span_over(&token_vec(self.tokens.clone()))
+    }
+}
+
+/// A typed, token-preserving atom parsed from a meta value.
+///
+/// Expression-shaped values (closures, macros, compound expressions) are kept
+/// as raw tokens so a derive can still emit them verbatim.
+#[derive(Debug, Clone)]
+pub enum MetaAtom {
+    /// A string literal, decoded (raw strings and escapes included).
+    Str(SharedStr),
+    /// A character literal, decoded.
+    Char(char),
+    /// An integer literal, kept as source text (suffix included).
+    Int(String),
+    /// `true` or `false`.
+    Bool(bool),
+    /// A `::`-separated path, kept as source text.
+    Path(String),
+    /// A closure, macro call or other expression, kept verbatim.
+    Expr(TokenStream),
+}
+
+impl MetaAtom {
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            MetaAtom::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_char(&self) -> Option<char> {
+        match self {
+            MetaAtom::Char(c) => Some(*c),
+            _ => None,
+        }
+    }
+
+    pub fn as_int(&self) -> Option<&str> {
+        match self {
+            MetaAtom::Int(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            MetaAtom::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_path(&self) -> Option<&str> {
+        match self {
+            MetaAtom::Path(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn as_expr(&self) -> Option<&TokenStream> {
+        match self {
+            MetaAtom::Expr(tokens) => Some(tokens),
+            _ => None,
+        }
+    }
+}
+
+/// An incremental cursor over one meta value's tokens.
+///
+/// Each `next_*` call parses exactly one element and advances only on success;
+/// `parse_terminated` consumes a comma-separated list (a trailing comma is
+/// allowed).  Commas inside `|a, b|` closure parameters and angle-bracketed
+/// generic arguments do not terminate an element.
+#[derive(Debug, Clone)]
+pub struct MetaValueCursor {
+    tokens: Vec<TokenTree>,
+    pos: usize,
+}
+
+impl MetaValueCursor {
+    pub fn new(tokens: TokenStream) -> Self {
+        Self {
+            tokens: token_vec(tokens),
+            pos: 0,
+        }
+    }
+
+    pub fn from_value(value: &MetaValue) -> Self {
+        Self::new(value.tokens.clone())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pos >= self.tokens.len()
+    }
+
+    pub fn position(&self) -> usize {
+        self.pos
+    }
+
+    pub fn remaining(&self) -> &[TokenTree] {
+        &self.tokens[self.pos..]
+    }
+
+    pub fn peek(&self) -> Option<&TokenTree> {
+        self.tokens.get(self.pos)
+    }
+
+    /// Parse one atom without consuming it.
+    pub fn peek_atom(&self) -> Option<MetaAtom> {
+        self.try_atom().ok().map(|(atom, _)| atom)
+    }
+
+    pub fn next_atom(&mut self) -> PResult<MetaAtom> {
+        let (atom, used) = self.try_atom()?;
+        self.pos += used;
+        Ok(atom)
+    }
+
+    pub fn next_str(&mut self) -> PResult<SharedStr> {
+        let (atom, used) = self.try_atom()?;
+        match atom {
+            MetaAtom::Str(s) => {
+                self.pos += used;
+                Ok(s)
+            }
+            _ => Err(value_error(self.remaining(), "string literal")),
+        }
+    }
+
+    pub fn next_char(&mut self) -> PResult<char> {
+        let (atom, used) = self.try_atom()?;
+        match atom {
+            MetaAtom::Char(c) => {
+                self.pos += used;
+                Ok(c)
+            }
+            _ => Err(value_error(self.remaining(), "character literal")),
+        }
+    }
+
+    pub fn next_int(&mut self) -> PResult<String> {
+        let (atom, used) = self.try_atom()?;
+        match atom {
+            MetaAtom::Int(text) => {
+                self.pos += used;
+                Ok(text)
+            }
+            _ => Err(value_error(self.remaining(), "integer literal")),
+        }
+    }
+
+    pub fn next_bool(&mut self) -> PResult<bool> {
+        let (atom, used) = self.try_atom()?;
+        match atom {
+            MetaAtom::Bool(value) => {
+                self.pos += used;
+                Ok(value)
+            }
+            _ => Err(value_error(self.remaining(), "`true` or `false`")),
+        }
+    }
+
+    pub fn next_path(&mut self) -> PResult<String> {
+        let (atom, used) = self.try_atom()?;
+        match atom {
+            MetaAtom::Path(path) => {
+                self.pos += used;
+                Ok(path)
+            }
+            _ => Err(value_error(self.remaining(), "path")),
+        }
+    }
+
+    pub fn next_expr(&mut self) -> PResult<TokenStream> {
+        let (atom, used) = self.try_atom()?;
+        match atom {
+            MetaAtom::Expr(tokens) => {
+                self.pos += used;
+                Ok(tokens)
+            }
+            _ => Err(value_error(self.remaining(), "expression")),
+        }
+    }
+
+    /// Parse one element and consume its trailing comma, when present.
+    pub fn next_terminated<T>(
+        &mut self,
+        mut parse: impl FnMut(&mut Self) -> PResult<T>,
+    ) -> PResult<T> {
+        let value = parse(self)?;
+        if self.peek().is_some_and(|tt| is_punct(tt, ',')) {
+            self.pos += 1;
+        }
+        Ok(value)
+    }
+
+    /// Parse a comma-terminated list.  A lone parenthesised or bracketed group
+    /// is unwrapped, so `alias("a", "b")` yields two atoms.
+    pub fn parse_terminated<T>(
+        &mut self,
+        mut parse: impl FnMut(&mut Self) -> PResult<T>,
+    ) -> PResult<Vec<T>> {
+        let mut out = Vec::new();
+        for mut element in self.take_elements() {
+            if !element.is_empty() {
+                out.push(parse(&mut element)?);
+            }
+        }
+        Ok(out)
+    }
+
+    fn try_atom(&self) -> PResult<(MetaAtom, usize)> {
+        parse_meta_atom(self.remaining())
+    }
+
+    /// Split the remaining tokens into comma-terminated elements.  This is
+    /// deliberately non-generic so it can unwrap nested groups without
+    /// recursively instantiating the generic `parse_terminated`.
+    fn take_elements(&mut self) -> Vec<MetaValueCursor> {
+        if self.tokens.len() - self.pos == 1 {
+            let only = self.tokens[self.pos].clone();
+            if let TokenTree::Group(g) = only {
+                if matches!(g.delimiter(), Delimiter::Parenthesis | Delimiter::Bracket) {
+                    let mut sub = MetaValueCursor {
+                        tokens: token_vec(g.stream()),
+                        pos: 0,
+                    };
+                    self.pos += 1;
+                    return sub.take_elements();
+                }
+            }
+        }
+        let mut parts = Vec::new();
+        while !self.is_empty() {
+            let (_, used) = take_value_tokens(self.remaining());
+            if used == 0 {
+                break;
+            }
+            parts.push(MetaValueCursor {
+                tokens: self.tokens[self.pos..self.pos + used].to_vec(),
+                pos: 0,
+            });
+            self.pos += used;
+            if self.peek().is_some_and(|tt| is_punct(tt, ',')) {
+                self.pos += 1;
+            }
+        }
+        parts
+    }
+}
+
+fn value_error(input: &[TokenTree], expected: &'static str) -> ErrMode<SpanError> {
+    ErrMode::Backtrack(SpanError::at(&input, expected))
+}
+
+/// Consume one value's tokens up to a top-level comma.  Closure parameter
+/// commas (`|a, b|`) and commas inside angle brackets are not separators.
+fn take_value_tokens(input: &[TokenTree]) -> (TokenStream, usize) {
+    let before = input.len();
+    let mut sub = input;
+    let tokens = raw_until_comma_closure(&mut sub);
+    (tokens, before - sub.len())
+}
+
+/// Render a pure `::`-separated path, or `None` when tokens are something else.
+fn path_text(tokens: &[TokenTree]) -> Option<String> {
+    let mut out = String::new();
+    let mut i = 0;
+    if tokens.len() >= 2 && is_punct(&tokens[0], ':') && is_punct(&tokens[1], ':') {
+        out.push_str("::");
+        i = 2;
+    }
+    loop {
+        let TokenTree::Ident(id) = tokens.get(i)? else {
+            return None;
+        };
+        out.push_str(&id.to_string());
+        i += 1;
+        if i + 1 < tokens.len() && is_punct(&tokens[i], ':') && is_punct(&tokens[i + 1], ':') {
+            out.push_str("::");
+            i += 2;
+            continue;
+        }
+        break;
+    }
+    (i == tokens.len()).then_some(out)
+}
+
+/// Parse one typed atom from the start of `input`, returning it and the number
+/// of tokens consumed.
+fn parse_meta_atom(input: &[TokenTree]) -> PResult<(MetaAtom, usize)> {
+    if input.is_empty() {
+        return Err(value_error(input, "value"));
+    }
+    let (value, used) = take_value_tokens(input);
+    let flat: Vec<TokenTree> = value.clone().into_iter().collect();
+    let atom = if let [TokenTree::Literal(lit)] = flat.as_slice() {
+        let text = lit.to_string();
+        let mut stream = TokenStream::new();
+        stream.extend(std::iter::once(TokenTree::Literal(lit.clone())));
+        if is_string_text(&text) {
+            MetaAtom::Str(unquote(&stream).unwrap_or_else(|| SharedStr::Owned(text)))
+        } else if text.starts_with('\'') {
+            let ch =
+                unquote_char(&stream).ok_or_else(|| value_error(input, "character literal"))?;
+            MetaAtom::Char(ch)
+        } else if text.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            MetaAtom::Int(text)
+        } else {
+            MetaAtom::Expr(value)
+        }
+    } else if let Some(path) = path_text(&flat) {
+        match path.as_str() {
+            "true" if flat.len() == 1 => MetaAtom::Bool(true),
+            "false" if flat.len() == 1 => MetaAtom::Bool(false),
+            _ => MetaAtom::Path(path),
+        }
+    } else {
+        MetaAtom::Expr(value)
+    };
+    Ok((atom, used))
 }
 
 /// A single nested meta entry: `flag`, `key = value` or `key(...)`.
@@ -137,7 +486,10 @@ pub struct NestedMeta {
     pub kind: NestedMetaKind,
     /// The exact source tokens of this entry, for `quote!` emission.
     pub raw: TokenStream,
+    /// Span of the key, kept for compatibility.
     pub span: Span,
+    /// Span covering the whole entry (`flag`, `key = value` or `key(...)`).
+    pub full_span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -222,6 +574,21 @@ impl NestedMeta {
         self.value().and_then(MetaValue::as_str)
     }
 
+    /// Decode a character literal value such as `short = 'o'`.
+    pub fn as_char(&self) -> Option<char> {
+        self.value().and_then(MetaValue::as_char)
+    }
+
+    /// Decode a parenthesised string-literal list such as `alias("a", "b")`.
+    pub fn as_str_list(&self) -> Option<Vec<SharedStr>> {
+        self.value().and_then(MetaValue::as_str_list)
+    }
+
+    /// Span covering all tokens of this entry, not just the key.
+    pub fn full_span(&self) -> Span {
+        self.full_span
+    }
+
     #[cfg(feature = "expr")]
     pub fn as_expr(&self) -> Option<&crate::expr::Expr> {
         self.value().and_then(MetaValue::as_expr)
@@ -271,31 +638,14 @@ pub fn nested_meta(input: &mut Input<'_>) -> PResult<NestedMeta> {
             }
         }
         #[cfg(feature = "generics")]
-        if let Some(predicates) = bound_predicates {
+        let kind = if let Some(predicates) = bound_predicates {
             NestedMetaKind::WherePredicates(predicates)
         } else {
-            let mut sub: Input<'_> = &inner;
-            let items = nested_meta_list(&mut sub)?;
-            if !sub.is_empty() {
-                return Err(ErrMode::Backtrack(SpanError::at(
-                    &sub,
-                    "end of nested meta",
-                )));
-            }
-            NestedMetaKind::List(items)
-        }
+            nested_meta_list_kind(&inner, &group)
+        };
         #[cfg(not(feature = "generics"))]
-        {
-            let mut sub: Input<'_> = &inner;
-            let items = nested_meta_list(&mut sub)?;
-            if !sub.is_empty() {
-                return Err(ErrMode::Backtrack(SpanError::at(
-                    &sub,
-                    "end of nested meta",
-                )));
-            }
-            NestedMetaKind::List(items)
-        }
+        let kind = nested_meta_list_kind(&inner, &group);
+        kind
     } else {
         // A flag, or a where-predicate-like entry (`T: Clone`) that is not a
         // meta item at all.  Keep the leftover tokens rather than rejecting.
@@ -307,12 +657,32 @@ pub fn nested_meta(input: &mut Input<'_>) -> PResult<NestedMeta> {
         }
     };
     let raw = consumed_tokens(start, input);
+    let full_span = consumed_span(start, input);
     Ok(NestedMeta {
         path,
         kind,
         raw,
         span,
+        full_span,
     })
+}
+
+/// Classify the contents of a `key(...)` entry.  Meta-list syntax wins; when
+/// the contents are not meta items (e.g. `alias("a", "b")`) the group is kept
+/// verbatim as a `MetaValueKind::Group` value so typed accessors can read it.
+fn nested_meta_list_kind(inner: &[TokenTree], group: &Group) -> NestedMetaKind {
+    let mut sub: Input<'_> = inner;
+    match nested_meta_list(&mut sub) {
+        Ok(items) if sub.is_empty() => NestedMetaKind::List(items),
+        _ => {
+            let mut tokens = TokenStream::new();
+            tokens.extend(std::iter::once(TokenTree::Group(group.clone())));
+            NestedMetaKind::Value(MetaValue {
+                tokens,
+                kind: MetaValueKind::Group(group.delimiter()),
+            })
+        }
+    }
 }
 
 /// Parse a comma-separated nested meta list (trailing comma allowed).
@@ -338,7 +708,7 @@ pub fn parse_nested_meta(tokens: TokenStream) -> PResult<Vec<NestedMeta>> {
 /// the original tokens.  An `expr` failure is never fatal: the raw tokens are
 /// kept as `Opaque` so codegen can still emit them.
 fn meta_value(input: &mut Input<'_>) -> PResult<MetaValue> {
-    let tokens = raw_until_comma(input)?;
+    let tokens = raw_until_comma_closure(input);
     let flat = token_vec(tokens.clone());
     let kind = if let [TokenTree::Literal(lit)] = flat.as_slice() {
         let text = lit.to_string();
@@ -736,6 +1106,7 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Att
             kind: NestedMetaKind::Value(value),
             raw: consumed_tokens(&inner, sub),
             span,
+            full_span: consumed_span(&inner, sub),
         });
     } else if matches!(
         sub.first(),
@@ -1076,5 +1447,125 @@ mod tests {
         assert_eq!(attrs[1].meta[0].value_str(), Some("x"));
         assert_eq!(input[0].to_string(), "struct");
         assert_eq!(attrs[0].raw.to_string(), "# [deser (crate = foo :: bar)]");
+    }
+
+    #[test]
+    fn meta_value_escapes_chars_and_literal_lists() {
+        let items = list(
+            "name = \"a\\x41\\u{42}\", short = '\\u{6F}', alias(\"x\", \"y\\x21\"), \
+             hidden_alias(\"z\",), nope(1, 2)",
+        );
+        assert_eq!(items[0].value_str(), Some("aAB"));
+        let value = items[1].value().expect("char value");
+        assert_eq!(value.as_char(), Some('o'));
+        assert_eq!(items[1].as_char(), Some('o'));
+        assert_eq!(items[2].as_str_list(), Some(vec!["x".into(), "y!".into()]));
+        assert_eq!(items[3].as_str_list(), Some(vec!["z".into()]));
+        assert_eq!(items[4].as_str_list(), None);
+        assert_eq!(items[4].as_char(), None);
+    }
+
+    #[test]
+    fn nested_meta_full_span_covers_the_value() {
+        let items = list("rename = \"x\", alias(\"a\"), skip");
+        let span_key = |span: Span| format!("{span:?}");
+        let key = items[0].name().unwrap().span();
+        let value = items[0]
+            .value()
+            .unwrap()
+            .tokens
+            .clone()
+            .into_iter()
+            .last()
+            .unwrap()
+            .span();
+        let expected = key.join(value).unwrap_or(key);
+        assert_eq!(span_key(items[0].full_span()), span_key(expected));
+        assert_eq!(span_key(items[2].full_span()), span_key(items[2].span));
+        assert_eq!(
+            span_key(items[1].value().unwrap().full_span()),
+            span_key(
+                items[1]
+                    .value()
+                    .unwrap()
+                    .tokens
+                    .clone()
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                    .span()
+            )
+        );
+    }
+
+    #[test]
+    fn meta_value_cursor_typed_atoms() {
+        let items = list(
+            "s = \"a\\x21\", c = '\\n', i = 42, b = true, p = foo::Bar, \
+             cl = |a, b| a + b, m = concat!(\"a\", \"b\"), aliases(\"x\", \"y\",)",
+        );
+
+        let mut cursor = MetaValueCursor::from_value(items[0].value().unwrap());
+        assert_eq!(cursor.next_str().unwrap(), "a!");
+        assert!(cursor.is_empty());
+        // A failed typed parse does not consume the token.
+        assert!(cursor.clone().next_int().is_err());
+
+        let mut cursor = MetaValueCursor::from_value(items[1].value().unwrap());
+        assert_eq!(cursor.next_char().unwrap(), '\n');
+        let mut cursor = MetaValueCursor::from_value(items[2].value().unwrap());
+        assert_eq!(cursor.next_int().unwrap(), "42");
+        let mut cursor = MetaValueCursor::from_value(items[3].value().unwrap());
+        assert_eq!(cursor.next_bool().unwrap(), true);
+        let mut cursor = MetaValueCursor::from_value(items[4].value().unwrap());
+        assert_eq!(cursor.next_path().unwrap(), "foo::Bar");
+
+        // Closure parameter commas stay inside one expression element.
+        let atoms = items[5].value().unwrap().atoms().unwrap();
+        assert_eq!(atoms.len(), 1);
+        assert!(
+            atoms[0]
+                .as_expr()
+                .unwrap()
+                .to_string()
+                .contains("| a , b |"),
+            "closure tokens: {}",
+            atoms[0].as_expr().unwrap()
+        );
+
+        // Macro tokens survive verbatim.
+        let atoms = items[6].value().unwrap().atoms().unwrap();
+        assert_eq!(atoms.len(), 1);
+        assert_eq!(
+            atoms[0].as_expr().unwrap().to_string(),
+            "concat ! (\"a\" , \"b\")"
+        );
+
+        // A parenthesised list is split into typed atoms (trailing comma ok).
+        let atoms = items[7].value().unwrap().atoms().unwrap();
+        assert_eq!(atoms.len(), 2);
+        assert_eq!(atoms[0].as_str(), Some("x"));
+        assert_eq!(atoms[1].as_str(), Some("y"));
+    }
+
+    #[test]
+    fn meta_atom_accessors_and_terminated_parse() {
+        let value = MetaValueCursor::new("\"s\", 'q', 7, false, a::b".parse().unwrap());
+        let atoms = value
+            .clone()
+            .parse_terminated(MetaValueCursor::next_atom)
+            .unwrap();
+        assert_eq!(atoms.len(), 5);
+        assert_eq!(atoms[0].as_str(), Some("s"));
+        assert_eq!(atoms[1].as_char(), Some('q'));
+        assert_eq!(atoms[2].as_int(), Some("7"));
+        assert_eq!(atoms[3].as_bool(), Some(false));
+        assert_eq!(atoms[4].as_path(), Some("a::b"));
+        assert!(atoms[0].as_expr().is_none());
+
+        let mut cursor = MetaValueCursor::new("\"first\", \"second\"".parse().unwrap());
+        let values = cursor.parse_terminated(MetaValueCursor::next_str).unwrap();
+        assert_eq!(values, ["first", "second"]);
+        assert!(cursor.is_empty());
     }
 }

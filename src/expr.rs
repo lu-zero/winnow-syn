@@ -21,11 +21,20 @@ pub enum Lit {
     Float(SharedStr),
     Char(SharedStr),
     /// A `b"..."` literal: unescaped bytes plus the original token's span.
-    ByteStr { bytes: Vec<u8>, span: Span },
+    ByteStr {
+        bytes: Vec<u8>,
+        span: Span,
+    },
     /// A `b'x'` literal: the byte value plus the original token's span.
-    Byte { value: u8, span: Span },
+    Byte {
+        value: u8,
+        span: Span,
+    },
     /// A `c"..."` literal: bytes without the trailing NUL, plus the span.
-    CStr { bytes: Vec<u8>, span: Span },
+    CStr {
+        bytes: Vec<u8>,
+        span: Span,
+    },
     Bool(bool),
     /// Anything not worth interpreting (raw tokens).
     Other(TokenStream),
