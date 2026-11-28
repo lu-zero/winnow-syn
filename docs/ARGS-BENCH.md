@@ -11,7 +11,7 @@ two command lines 20,000 times. Both binaries print `280000`.
 
 | setup | derives |
 |---|---|
-| `bench-args-syn` | real `winnow-args` 0.6.5 with `winnow-args-derive` (syn 3) |
+| `bench-args-syn` | real `winnow-args` 0.6.5 with `winnow-args-derive` (syn 2) |
 | `bench-args-winnow` | harness facade with the four winnow-syn ports |
 
 ## Runtime (`hyperfine --warmup 2 --runs 10`, release, stripped)
