@@ -170,6 +170,26 @@ Remaining partial items:
 - [~] Const-generic expressions and array lengths beyond literals/paths/blocks/
       simple binary forms degrade to opaque tokens.
 
+## winnow-args-derive port gaps
+
+Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
+`docs/ARGS-PORT.md`.
+
+- [x] `ValueEnum` behavior: 437/437 copied integration tests pass with the
+      real winnow-args runtime and only this derive replaced
+- [ ] `Args` derive port (the largest, ~4,700 lines)
+- [ ] `Subcommand` derive port (~770 lines)
+- [ ] `Occurrence` derive port (~930 lines)
+- [ ] First-class byte-string / byte-char literals in `expr::Lit`; currently
+      the derive port constructs `proc_macro2::Literal::byte_string` directly
+- [ ] Dynamic error messages in `SpanError` (one static `expected` string
+      cannot reproduce winnow-args' pinned trybuild stderr)
+- [ ] A `parse_quote!`-like AST constructor; worked around with `quote!`
+- [ ] `spec` source-file/module identity for `WINNOW_ARGS_SPEC`; unused in the
+      copied tests, so the port emits the type name as `SPEC`
+- [ ] Trybuild stderr fidelity: 4 of 7 winnow-args UI cases fail on message
+      differences while behavior tests pass
+
 ## Not gaps
 
 - **Text/byte parsing combinators** are intentionally unused; token trees are
