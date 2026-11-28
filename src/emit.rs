@@ -3,10 +3,12 @@
 //! These helpers take the generic AST nodes from this crate and emit Rust
 //! tokens. Deser-specific naming and codegen lives in `deser-derive-winnow`.
 
-use crate::*;
-use crate::expr::{Block, Cond, Expr, Label, Lit, MatchArm, Member, RangeOp, Stmt, StmtKind, StructField};
+use crate::expr::{
+    Block, Cond, Expr, Label, Lit, MatchArm, Member, RangeOp, Stmt, StmtKind, StructField,
+};
 use crate::generics::{GenericParam, Generics, WherePredicate};
 use crate::ty::{PathType, Type};
+use crate::*;
 use proc_macro2::{Punct, Spacing, TokenStream};
 use quote::{quote, quote_spanned};
 use std::collections::HashSet;

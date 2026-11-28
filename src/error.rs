@@ -631,6 +631,4 @@ mod tests {
         assert!(parse_stream("x".parse().unwrap(), crate::ident).is_ok());
         assert_eq!(tokens.len(), 1);
     }
-
-
 }

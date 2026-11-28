@@ -4,15 +4,17 @@
 //! deser-specific: attribute names, validation, adapter rules and generated
 //! `Serialize`/`Deserialize` impls.
 
-
 // Keep the moved modules' `crate::attrs` / `crate::ty` imports working; the
 // generic syntax lives in winnow-syn.
-pub use winnow_syn::{
-    attrs, derive, emit, error, expr, generics, item, meta, pat, path, ty, Delimiter, Group, Ident, Input,
-    Literal, PResult, SharedStr, Span, SpanError, TokenStream, TokenTree,
-};
 pub use winnow::error::ErrMode;
-pub use winnow_syn::{angle_args, group_with, ident, keyword, literal, parse_stream, punct, raw_until_comma, split_commas, token_vec};
+pub use winnow_syn::{
+    angle_args, group_with, ident, keyword, literal, parse_stream, punct, raw_until_comma,
+    split_commas, token_vec,
+};
+pub use winnow_syn::{
+    attrs, derive, emit, error, expr, generics, item, meta, pat, path, ty, Delimiter, Group, Ident,
+    Input, Literal, PResult, SharedStr, Span, SpanError, TokenStream, TokenTree,
+};
 
 pub mod codegen;
 pub mod de;

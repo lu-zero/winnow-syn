@@ -18,10 +18,10 @@ use crate::expr::{
 use crate::generics::{GenericParam, Generics, WherePredicate};
 use crate::ty::{PathType, Type};
 use crate::*;
-pub use winnow_syn::emit::*;
 use proc_macro2::{Punct, Spacing};
 use quote::{quote, quote_spanned};
 use std::collections::HashSet;
+pub use winnow_syn::emit::*;
 
 /// Result type for code generation.  Errors carry the span of the offending
 /// input token so a proc macro can turn them into a compile error.
@@ -189,22 +189,6 @@ fn wrap(attrs: &DeserAttrs, output: TokenStream) -> TokenStream {
 // Tokens for the frozen AST
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /// Render a `Name` as a `&'static str` expression.
 pub(crate) fn name_tokens(name: &Name) -> TokenStream {
     match name {
@@ -225,11 +209,6 @@ pub(crate) fn name_display(name: &Name) -> SharedStr {
         Name::Expr(expr) => SharedStr::Owned(expr_tokens(expr).to_string()),
     }
 }
-
-
-
-
-
 
 /// Generic tokens for an impl: declaration, type arguments and where clause.
 #[derive(Debug, Clone)]
@@ -302,7 +281,6 @@ impl GenericTokens {
         &self.ty_args
     }
 }
-
 
 /// Whether an explicit bound attribute was written, even `bound()` with no
 /// predicates (which means "use only the bounds already on the type").
@@ -706,9 +684,6 @@ fn mentions_type_param(g: &Generics, tokens: &TokenStream) -> bool {
 // ---------------------------------------------------------------------------
 // Names
 // ---------------------------------------------------------------------------
-
-
-
 
 /// Render a variant name.  Unlike fields, variants may be named by integers,
 /// booleans or constant expressions (and by `repr` discriminants).

@@ -5,8 +5,8 @@
 //! applied, adapters have had `_` rewritten with the original spans, and
 //! fields/variants that are skipped in this direction are marked.
 
-use crate::derive_levels::{validate_all, FieldAttrs, ParsedInput};
 use crate::derive::{DeriveInput, Field, Variant};
+use crate::derive_levels::{validate_all, FieldAttrs, ParsedInput};
 use crate::deser_attrs::{
     discriminant_names, ident_name, name_to_tokens, DeserAttrs, Diagnostic, Diagnostics, Direction,
     Name, RenameAll, VariantName,

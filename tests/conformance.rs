@@ -23,8 +23,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use winnow_syn::derive::derive_input;
 use deser_derive_winnow::deser_attrs::{DeserAttrs, Level};
+use winnow_syn::derive::derive_input;
 use winnow_syn::TokenStream;
 
 const DESER_ROOT: &str = "/home/lu_zero/Sources/deser";
