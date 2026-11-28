@@ -378,6 +378,20 @@ impl TokenSpans for crate::expr::Expr {
                 span.collect_token_spans(out);
                 expr.collect_token_spans(out);
             }
+            Expr::Yield { span, expr } => {
+                span.collect_token_spans(out);
+                if let Some(expr) = expr {
+                    expr.collect_token_spans(out);
+                }
+            }
+            Expr::Box { span, expr } => {
+                span.collect_token_spans(out);
+                expr.collect_token_spans(out);
+            }
+            Expr::ConstBlock { span, block } => {
+                span.collect_token_spans(out);
+                block.collect_token_spans(out);
+            }
             Expr::Opaque(tokens) => tokens.collect_token_spans(out),
             Expr::Binary {
                 span, left, right, ..

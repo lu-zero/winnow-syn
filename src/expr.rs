@@ -16,10 +16,10 @@ mod expr_ops;
 
 #[derive(Debug, Clone)]
 pub enum Lit {
-    Str(String),
-    Int(String),
-    Float(String),
-    Char(String),
+    Str(SharedStr),
+    Int(SharedStr),
+    Float(SharedStr),
+    Char(SharedStr),
     Bool(bool),
     /// Anything not worth interpreting (byte strings, raw tokens).
     Other(TokenStream),
@@ -397,10 +397,25 @@ pub enum Expr {
         span: Span,
         expr: Box<Expr>,
     },
+    /// Contextual `yield [expr]` keyword (nightly/incomplete syntax).
+    Yield {
+        span: Span,
+        expr: Option<Box<Expr>>,
+    },
+    /// Contextual `box expr` keyword.
+    Box {
+        span: Span,
+        expr: Box<Expr>,
+    },
+    /// A `const { ... }` block.
+    ConstBlock {
+        span: Span,
+        block: Block,
+    },
 }
 
 /// Unquote a string literal, handling raw strings and common escapes.
-pub fn unquote(tokens: &TokenStream) -> Option<String> {
+pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
     let raw = tokens.to_string();
     // raw string: r"...", r#"..."#, r##"..."##
     if let Some(rest) = raw.strip_prefix('r') {
@@ -408,7 +423,7 @@ pub fn unquote(tokens: &TokenStream) -> Option<String> {
         let inner = &rest[hashes + 1..];
         let suffix = format!("\"{}", "#".repeat(hashes));
         if let Some(value) = inner.strip_suffix(&suffix) {
-            return Some(value.to_string());
+            return Some(SharedStr::Owned(value.to_string()));
         }
     }
     if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
@@ -435,7 +450,7 @@ pub fn unquote(tokens: &TokenStream) -> Option<String> {
                 out.push(c);
             }
         }
-        return Some(out);
+        return Some(SharedStr::Owned(out));
     }
     None
 }
@@ -449,19 +464,22 @@ pub(crate) fn lit_to_stream(lit: &Literal) -> TokenStream {
 pub(crate) fn literal_expr(input: &mut Input<'_>) -> PResult<Expr> {
     let lit = crate::literal(input)?;
     let text = lit.to_string();
-    let value = if text.starts_with('"') || text.starts_with('r') {
-        unquote(&lit_to_stream(&lit)).unwrap_or_else(|| text.clone())
+    let is_str = text.starts_with('"') || text.starts_with("r\"") || text.starts_with("r#");
+    let is_char = text.starts_with('\'');
+    let is_float = text.contains('.') || text.contains('e') || text.contains('E');
+    let value = if is_str {
+        unquote(&lit_to_stream(&lit)).unwrap_or_else(|| SharedStr::Owned(text.clone()))
     } else {
-        text.clone()
+        SharedStr::Owned(text.clone())
     };
-    let kind = if text.starts_with('"') || text.starts_with("r\"") || text.starts_with("r#") {
+    let kind = if is_str {
         Lit::Str(value)
-    } else if text.starts_with('\'') {
-        Lit::Char(text)
-    } else if text.contains('.') || text.contains('e') || text.contains('E') {
-        Lit::Float(text)
+    } else if is_char {
+        Lit::Char(SharedStr::Owned(text))
+    } else if is_float {
+        Lit::Float(SharedStr::Owned(text))
     } else {
-        Lit::Int(text)
+        Lit::Int(SharedStr::Owned(text))
     };
     Ok(Expr::Lit(kind))
 }
@@ -737,7 +755,10 @@ impl Expr {
             | Expr::Continue { span, .. }
             | Expr::Async { span, .. }
             | Expr::TryBlock { span, .. }
-            | Expr::Unsafe { span, .. } => *span,
+            | Expr::Unsafe { span, .. }
+            | Expr::Yield { span, .. }
+            | Expr::Box { span, .. }
+            | Expr::ConstBlock { span, .. } => *span,
             Expr::Call { paren, .. } => *paren,
             Expr::MethodCall { dot, .. } | Expr::Field { dot, .. } => *dot,
             Expr::Index { bracket, .. } => *bracket,

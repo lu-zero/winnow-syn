@@ -5,7 +5,7 @@ use crate::*;
 /// A parsed `#[path(...)]` attribute.
 #[derive(Debug, Clone)]
 pub struct Attribute {
-    pub path: String,
+    pub path: SharedStr,
     pub meta: Vec<MetaItem>,
     pub span: Span,
 }
@@ -19,25 +19,25 @@ pub struct MetaItem {
 
 impl MetaItem {
     /// The value as an unquoted string, if it is a string literal.
-    pub fn value_str(&self) -> Option<String> {
+    pub fn value_str(&self) -> Option<SharedStr> {
         let raw = self.value.as_ref()?;
         let mut iter = raw.clone().into_iter();
         match iter.next()? {
             TokenTree::Literal(lit) => {
                 let s = lit.to_string();
-                Some(
+                Some(SharedStr::Owned(
                     s.strip_prefix('"')
                         .and_then(|s| s.strip_suffix('"'))
                         .unwrap_or(&s)
                         .to_string(),
-                )
+                ))
             }
             _ => None,
         }
     }
 
     /// Like `value_str`, but also understands raw strings and escapes.
-    pub fn unquoted(&self) -> Option<String> {
+    pub fn unquoted(&self) -> Option<SharedStr> {
         unquote(self.value.as_ref()?)
     }
 }
@@ -45,14 +45,14 @@ impl MetaItem {
 /// Unquote a string literal token stream: raw strings, `\"`, `\n`, `\t`, `\\`,
 /// `\r` and `\0` are handled; an unknown escape is preserved verbatim.
 /// Shared with `meta` for doc text and nested meta values; no `expr` needed.
-pub fn unquote(tokens: &TokenStream) -> Option<String> {
+pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
     let raw = tokens.to_string();
     if let Some(rest) = raw.strip_prefix('r') {
         let hashes = rest.chars().take_while(|c| *c == '#').count();
         let inner = &rest[hashes + 1..];
         let suffix = format!("\"{}", "#".repeat(hashes));
         if let Some(value) = inner.strip_suffix(&suffix) {
-            return Some(value.to_string());
+            return Some(SharedStr::Owned(value.to_string()));
         }
     }
     if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
@@ -79,7 +79,7 @@ pub fn unquote(tokens: &TokenStream) -> Option<String> {
                 out.push(c);
             }
         }
-        return Some(out);
+        return Some(SharedStr::Owned(out));
     }
     None
 }
@@ -91,7 +91,7 @@ impl Attribute {
     }
 
     /// The unquoted text of a `#[doc = "..."]` attribute.
-    pub fn doc_text(&self) -> Option<String> {
+    pub fn doc_text(&self) -> Option<SharedStr> {
         self.is_doc()
             .then(|| self.meta.first()?.unquoted())
             .flatten()
@@ -99,7 +99,7 @@ impl Attribute {
 }
 
 /// Unquoted text of every `#[doc = "..."]` attribute, in source order.
-pub fn doc_texts(attrs: &[Attribute]) -> Vec<String> {
+pub fn doc_texts(attrs: &[Attribute]) -> Vec<SharedStr> {
     attrs.iter().filter_map(Attribute::doc_text).collect()
 }
 
@@ -184,15 +184,15 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
         let mut sub: Input<'_> = &inner;
         // path: `deser`, `serde`, `my::path`
         let mut last = ident(&mut sub)?;
-        let mut path = last.to_string();
+        let mut path = SharedStr::Owned(last.to_string());
         while sub.len() >= 2
             && matches!(&sub[0], TokenTree::Punct(p) if p.as_char() == ':')
             && matches!(&sub[1], TokenTree::Punct(p) if p.as_char() == ':')
         {
             sub = &sub[2..];
-            path.push_str("::");
+            path.to_mut().push_str("::");
             last = ident(&mut sub)?;
-            path.push_str(&last.to_string());
+            path.to_mut().push_str(&last.to_string());
         }
         let meta = if sub.is_empty() {
             Vec::new()

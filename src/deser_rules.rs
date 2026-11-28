@@ -207,7 +207,7 @@ impl<'a> ResolvedInput<'a> {
                 .cloned()
                 .unwrap_or_else(|| {
                     let ident = ident_name(field.field.ident.as_ref().unwrap());
-                    Name::Lit(style.apply_to_field(&ident))
+                    Name::Lit(SharedStr::Owned(style.apply_to_field(&ident)))
                 }),
             None => field
                 .attrs

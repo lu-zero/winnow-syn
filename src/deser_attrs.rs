@@ -210,7 +210,7 @@ impl RenameAll {
 /// constant expressions (paths/macros), like deser's `attr::VariantName`.
 #[derive(Debug, Clone)]
 pub enum VariantName {
-    Str(String),
+    Str(SharedStr),
     /// A path or macro invocation, kept verbatim with its spans.
     Expr(TokenStream),
     U64(u64),
@@ -243,7 +243,7 @@ impl VariantName {
 
     pub fn display(&self) -> String {
         match self {
-            VariantName::Str(s) => s.clone(),
+            VariantName::Str(s) => s.to_string(),
             VariantName::Expr(ts) => ts.to_string(),
             VariantName::U64(v) => v.to_string(),
             VariantName::I64(v) => v.to_string(),
@@ -256,7 +256,7 @@ impl VariantName {
 /// `&'static str` (a path or a macro call such as `concat!`).
 #[derive(Debug, Clone)]
 pub enum Name {
-    Lit(String),
+    Lit(SharedStr),
     Expr(Expr),
 }
 
@@ -270,7 +270,7 @@ impl Name {
 
     pub fn display(&self) -> String {
         match self {
-            Name::Lit(s) => s.clone(),
+            Name::Lit(s) => s.to_string(),
             Name::Expr(e) => format!("{e:?}"),
         }
     }
@@ -289,14 +289,14 @@ pub enum TypeDefault {
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
     pub span: Span,
-    pub message: String,
+    pub message: SharedStr,
 }
 
 impl Diagnostic {
     pub fn new(span: Span, message: impl Into<String>) -> Self {
         Self {
             span,
-            message: message.into(),
+            message: SharedStr::Owned(message.into()),
         }
     }
 }
@@ -370,7 +370,7 @@ pub struct DeserAttrs {
     // populates both slots, so there is no shared slot that can leak a
     // serialize-only value into deserialization.
     pub aliases: Vec<Name>,
-    pub alias_all: Vec<String>,
+    pub alias_all: Vec<SharedStr>,
     pub tag: Option<Name>,
     /// On fields, `tag` is a flag rather than a name.
     pub tag_flag: bool,
@@ -417,10 +417,10 @@ pub struct DeserAttrs {
     /// Direction-specific names (`rename(serialize = ...)`).
     pub rename_ser: Option<Name>,
     pub rename_de: Option<Name>,
-    pub rename_all_ser: Option<String>,
-    pub rename_all_de: Option<String>,
-    pub rename_all_fields_ser: Option<String>,
-    pub rename_all_fields_de: Option<String>,
+    pub rename_all_ser: Option<SharedStr>,
+    pub rename_all_de: Option<SharedStr>,
+    pub rename_all_fields_ser: Option<SharedStr>,
+    pub rename_all_fields_de: Option<SharedStr>,
     /// The adapter tokens after `_` has been replaced, per direction.  These
     /// keep the original spans for `quote_spanned!` in code generation.
     pub serialize_as_tokens: Option<TokenStream>,
@@ -619,18 +619,18 @@ impl DeserAttrs {
     pub fn container_name(&self, ident: &Ident, direction: Direction) -> Name {
         self.rename_for(direction)
             .cloned()
-            .unwrap_or_else(|| Name::Lit(ident_name(ident)))
+            .unwrap_or_else(|| Name::Lit(SharedStr::Owned(ident_name(ident))))
     }
 
     /// The name of a named field after applying `rename` / `rename_all`.
     pub fn field_name(&self, ident: &Ident, direction: Direction) -> Name {
         self.rename_for(direction).cloned().unwrap_or_else(|| {
             let name = ident_name(ident);
-            Name::Lit(
+            Name::Lit(SharedStr::Owned(
                 self.rename_all_for(direction)
                     .map(|style| style.apply_to_field(&name))
                     .unwrap_or(name),
-            )
+            ))
         })
     }
 
@@ -650,11 +650,11 @@ impl DeserAttrs {
         self.rename_for(direction).cloned().map_or_else(
             || {
                 let name = ident_name(ident);
-                VariantName::Str(
+                VariantName::Str(SharedStr::Owned(
                     self.rename_all_for(direction)
                         .map(|style| style.apply_to_variant(&name))
                         .unwrap_or(name),
-                )
+                ))
             },
             |name| match name {
                 Name::Lit(s) => VariantName::Str(s),
@@ -672,7 +672,7 @@ impl DeserAttrs {
                 Some(style) => style,
                 None => continue,
             };
-            let alias = Name::Lit(style.apply_to_field(&ident));
+            let alias = Name::Lit(SharedStr::Owned(style.apply_to_field(&ident)));
             if alias.as_lit() != name.as_lit() && !rv.iter().any(|a| a.as_lit() == alias.as_lit()) {
                 rv.push(alias);
             }
@@ -689,7 +689,7 @@ impl DeserAttrs {
                 Some(style) => style,
                 None => continue,
             };
-            let alias = VariantName::Str(style.apply_to_variant(&ident));
+            let alias = VariantName::Str(SharedStr::Owned(style.apply_to_variant(&ident)));
             if alias != *name && !rv.contains(&alias) {
                 rv.push(alias);
             }
@@ -950,7 +950,7 @@ fn parse_name_item(tokens: &TokenStream) -> PResult<Name> {
     }
 }
 
-fn parse_style_item(tokens: &TokenStream) -> PResult<String> {
+fn parse_style_item(tokens: &TokenStream) -> PResult<SharedStr> {
     let parsed = parse_expr_tokens(tokens)?;
     match parsed {
         Expr::Lit(Lit::Str(s)) if RenameAll::from_str(&s).is_some() => Ok(s),
@@ -961,7 +961,7 @@ fn parse_style_item(tokens: &TokenStream) -> PResult<String> {
     }
 }
 
-fn parse_string_item(tokens: &TokenStream) -> PResult<String> {
+fn parse_string_item(tokens: &TokenStream) -> PResult<SharedStr> {
     match parse_expr_tokens(tokens)? {
         Expr::Lit(Lit::Str(s)) => Ok(s),
         other => Err(ErrMode::Backtrack(SpanError::new(
@@ -1639,7 +1639,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             attrs.variant_name_for(Direction::Serialize),
-            Some(&VariantName::Str("a".to_string()))
+            Some(&VariantName::Str(SharedStr::Borrowed("a")))
         );
         assert_eq!(
             attrs.variant_name_for(Direction::Deserialize),

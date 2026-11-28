@@ -14,6 +14,10 @@
 //! byte-oriented machinery.  Errors carry a `Span` for diagnostics.
 
 pub use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, TokenTree};
+
+/// Owned-or-borrowed string storage for AST nodes.  Borrowed variants are
+/// used for static names (styles, keywords); user literals are owned.
+pub type SharedStr = std::borrow::Cow<'static, str>;
 use winnow::error::{ErrMode, ParserError};
 use winnow::token::any;
 use winnow::Parser;

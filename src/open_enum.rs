@@ -652,7 +652,7 @@ pub fn expand_open_enum(args: TokenStream, input: TokenStream) -> Result<TokenSt
         Some(name) => name.clone(),
         None => NameValue {
             tokens: string_lit(&deser_attrs::ident_name(&ident), ident.span()),
-            value: Name::Lit(deser_attrs::ident_name(&ident)),
+            value: Name::Lit(SharedStr::Owned(deser_attrs::ident_name(&ident))),
         },
     };
     let name_tokens = &name.tokens;

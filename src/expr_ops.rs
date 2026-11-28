@@ -222,12 +222,8 @@ fn parse_prefix_unary(input: &mut Input<'_>) -> PResult<Expr> {
 ///
 /// Why they are not first-class `Expr` variants: the `Expr` enum is declared
 /// in `expr.rs`, which is outside this work package and whose public shape is
-/// relied on by WP1/WP4/WP7/WP9 (several downstream matches are exhaustive).
-/// No existing variant is faithful: `Expr::Block` would silently drop the
-/// `const` qualifier, and `Expr::Call`/`Expr::Path` would misrepresent `box`
-/// and `yield` as ordinary function calls or names.  Keeping the exact tokens
-/// in `Opaque` preserves `quote!` emission, while the typed views expose the
-/// keyword span, the operand expression and the block's statements.
+/// These forms now have first-class `Expr` variants; the typed accessors are
+/// kept for callers that only need the keyword span, operand or block.
 fn parse_exotic_prefix(input: &mut Input<'_>) -> PResult<Option<Expr>> {
     let Some(TokenTree::Ident(keyword)) = input.first() else {
         return Ok(None);
@@ -246,22 +242,34 @@ fn parse_exotic_prefix(input: &mut Input<'_>) -> PResult<Option<Expr>> {
     if !operand {
         return Ok(None);
     }
-    let start = *input;
+    let span = keyword.span();
     let is_yield = keyword == "yield";
     *input = rest;
-    let _value = if is_yield {
+    let value = if is_yield {
         expr_prec(input, 0)?
     } else {
         parse_prefix_unary(input)?
     };
-    let raw: TokenStream = start[..start.len() - input.len()].iter().cloned().collect();
-    Ok(Some(Expr::Opaque(raw)))
+    Ok(Some(if is_yield {
+        Expr::Yield {
+            span,
+            expr: Some(Box::new(value)),
+        }
+    } else {
+        Expr::Box {
+            span,
+            expr: Box::new(value),
+        }
+    }))
 }
 
 impl Expr {
     /// Typed view of a `yield [expr]` form kept as [`Expr::Opaque`].
     /// The `Span` is that of the `yield` keyword.
     pub fn as_yield(&self) -> Option<(Span, Option<Expr>)> {
+        if let Expr::Yield { span, expr } = self {
+            return Some((*span, expr.as_ref().map(|e| (**e).clone())));
+        }
         let Expr::Opaque(tokens) = self else {
             return None;
         };
@@ -279,6 +287,9 @@ impl Expr {
 
     /// Typed view of a `box expr` form kept as [`Expr::Opaque`].
     pub fn as_box(&self) -> Option<(Span, Expr)> {
+        if let Expr::Box { span, expr } = self {
+            return Some((*span, (**expr).clone()));
+        }
         let Expr::Opaque(tokens) = self else {
             return None;
         };
@@ -291,6 +302,9 @@ impl Expr {
 
     /// Typed view of a `const { ... }` block kept as [`Expr::Opaque`].
     pub fn as_const_block(&self) -> Option<(Span, Block)> {
+        if let Expr::ConstBlock { span, block } = self {
+            return Some((*span, block.clone()));
+        }
         let Expr::Opaque(tokens) = self else {
             return None;
         };
@@ -511,16 +525,12 @@ fn parse_atom(input: &mut Input<'_>) -> PResult<Expr> {
             Ok(Expr::Lit(Lit::Bool(value)))
         }
         Some(TokenTree::Ident(i)) if i == "const" && input.get(1).is_some_and(is_brace_group) => {
-            // `const { ... }` has no dedicated `Expr` variant: keep the exact
-            // tokens opaque and expose a typed block through `as_const_block`.
-            let start = *input;
+            let span = input[0].span();
             let mut probe = &input[1..];
             match expr_control::parse_block(&mut probe) {
-                Ok(_) => {
-                    let raw: TokenStream =
-                        start[..start.len() - probe.len()].iter().cloned().collect();
+                Ok(block) => {
                     *input = probe;
-                    Ok(Expr::Opaque(raw))
+                    Ok(Expr::ConstBlock { span, block })
                 }
                 Err(_) => path_atom(input),
             }
@@ -810,7 +820,7 @@ mod tests {
     #[test]
     fn exotic_prefix_and_const_block_forms() {
         let e = p("yield x + 1");
-        assert!(matches!(e, Expr::Opaque(_)));
+        assert!(matches!(e, Expr::Yield { .. }));
         let (_, value) = e.as_yield().expect("yield form");
         assert!(matches!(value, Some(Expr::Binary { .. })));
         assert!(matches!(
@@ -825,7 +835,7 @@ mod tests {
         assert!(p("box::new(1)").as_box().is_none());
 
         let e = p("const { let x = 1; x + 2 }");
-        assert!(matches!(e, Expr::Opaque(_)));
+        assert!(matches!(e, Expr::ConstBlock { .. }));
         let (_, block) = e.as_const_block().expect("const block");
         assert_eq!(block.stmts.len(), 2);
         assert!(e.as_yield().is_none());

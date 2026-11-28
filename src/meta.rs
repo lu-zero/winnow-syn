@@ -83,7 +83,7 @@ pub fn attr_path(input: &mut Input<'_>) -> PResult<AttrPath> {
 #[derive(Debug, Clone)]
 pub enum MetaValueKind {
     /// A string literal, already unquoted (raw strings and escapes handled).
-    Str(String),
+    Str(SharedStr),
     /// Another literal, kept as source text.
     Lit(String),
     /// A delimited group (`(...)`, `[...]`, `{...}`), tokens kept verbatim.
@@ -343,7 +343,7 @@ fn meta_value(input: &mut Input<'_>) -> PResult<MetaValue> {
     let kind = if let [TokenTree::Literal(lit)] = flat.as_slice() {
         let text = lit.to_string();
         if is_string_text(&text) {
-            MetaValueKind::Str(unquote(&tokens).unwrap_or(text))
+            MetaValueKind::Str(unquote(&tokens).unwrap_or_else(|| SharedStr::Owned(text)))
         } else {
             MetaValueKind::Lit(text)
         }

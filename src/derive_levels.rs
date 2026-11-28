@@ -701,7 +701,7 @@ mod tests {
         diagnostics
             .items
             .iter()
-            .map(|d| d.message.clone())
+            .map(|d| d.message.to_string())
             .collect()
     }
 

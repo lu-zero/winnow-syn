@@ -693,6 +693,26 @@ pub(crate) fn expr_tokens(expr: &Expr) -> TokenStream {
             let expr = expr_tokens(expr);
             quote! { unsafe #expr }
         }
+        Expr::Yield { span, expr } => {
+            let span = *span;
+            match expr {
+                Some(expr) => {
+                    let expr = expr_tokens(expr);
+                    quote_spanned! { span=> yield #expr }
+                }
+                None => quote_spanned! { span=> yield },
+            }
+        }
+        Expr::Box { span, expr } => {
+            let span = *span;
+            let expr = expr_tokens(expr);
+            quote_spanned! { span=> box #expr }
+        }
+        Expr::ConstBlock { span, block } => {
+            let span = *span;
+            let block = block_tokens(block);
+            quote_spanned! { span=> const #block }
+        }
         Expr::Opaque(tokens) => tokens.clone(),
         // Stay compatible with grammar extensions added by other work packages.
         _ => TokenStream::new(),
@@ -713,10 +733,10 @@ pub(crate) fn name_tokens(name: &Name) -> TokenStream {
 
 /// The name of a value for diagnostics (a literal or the original expression).
 #[allow(dead_code)]
-pub(crate) fn name_display(name: &Name) -> String {
+pub(crate) fn name_display(name: &Name) -> SharedStr {
     match name {
         Name::Lit(s) => s.clone(),
-        Name::Expr(expr) => expr_tokens(expr).to_string(),
+        Name::Expr(expr) => SharedStr::Owned(expr_tokens(expr).to_string()),
     }
 }
 
@@ -1411,7 +1431,7 @@ pub(crate) fn field_names_for(
     names.extend(field.aliases.iter().map(name_tokens));
     for alias_all in &container.alias_all {
         let styled = apply_field_style(Some(alias_all), unraw(&ident.to_string()));
-        names.push(name_tokens(&Name::Lit(styled)));
+        names.push(name_tokens(&Name::Lit(SharedStr::Owned(styled))));
     }
     names
 }
@@ -1467,9 +1487,8 @@ pub(crate) fn variant_names_for(
     let mut names = vec![variant_name_for(ident, variant, container, direction)];
     names.extend(variant.aliases.iter().map(name_tokens));
     for style in &container.alias_all {
-        names.push(name_tokens(&Name::Lit(apply_variant_style(
-            Some(style),
-            unraw(&ident.to_string()),
+        names.push(name_tokens(&Name::Lit(SharedStr::Owned(
+            apply_variant_style(Some(style), unraw(&ident.to_string())),
         ))));
     }
     names

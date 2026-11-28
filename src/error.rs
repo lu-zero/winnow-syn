@@ -19,7 +19,7 @@ use proc_macro2::Punct;
 use quote::quote_spanned;
 use winnow::error::ErrMode;
 
-use crate::{Group, Ident, Literal, Span, SpanError, TokenStream, TokenTree};
+use crate::{Group, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
 
 #[path = "error_lex.rs"]
 mod error_lex;
@@ -372,7 +372,7 @@ pub fn error_of(error: &ErrMode<SpanError>) -> Option<&SpanError> {
 pub struct RenderedError {
     pub span: Span,
     pub expected: &'static str,
-    pub note: Option<String>,
+    pub note: Option<SharedStr>,
 }
 
 impl RenderedError {
@@ -390,7 +390,7 @@ impl RenderedError {
 
     /// Attach an explanatory note (e.g. deser's "use an adapter instead").
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
-        self.note = Some(note.into());
+        self.note = Some(SharedStr::Owned(note.into()));
         self
     }
 
@@ -467,7 +467,7 @@ pub fn render_result<T>(result: Result<T, ErrMode<SpanError>>) -> Result<T, Rend
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_stream, token_vec, PResult};
+    use crate::{parse_stream, token_vec, PResult, SharedStr};
 
     #[test]
     fn spanned_tokens_and_errors() {

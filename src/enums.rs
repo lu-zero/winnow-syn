@@ -262,11 +262,11 @@ fn resolved_variant_name(
     }
     let raw_name = variant.ident.to_string();
     let name = unraw(&raw_name);
-    VariantName::Str(
+    VariantName::Str(SharedStr::Owned(
         rename_all_direction(container, direction)
             .map(|style| style.apply_to_variant(name))
             .unwrap_or_else(|| name.to_string()),
-    )
+    ))
 }
 
 /// Match arms for `__deser::__derive::Tag` values.
@@ -357,9 +357,9 @@ fn collect_variants<'a>(
             }));
             for style in &attrs.alias_all {
                 if let Some(style) = RenameAll::from_str(style) {
-                    let alias = VariantName::Str(
+                    let alias = VariantName::Str(SharedStr::Owned(
                         style.apply_to_variant(&unraw(&variant.ident.to_string())),
-                    );
+                    ));
                     if alias != name && !names.contains(&alias) {
                         names.push(alias);
                     }
