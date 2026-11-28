@@ -18,14 +18,12 @@ help and the `SPEC` constant.
 
 ## Result
 
-- **437/437 behavior tests pass** with the real runtime and all four derives
-  replaced. This covers args, subcommands, occurrences, choices, aliases,
+- **437/437 copied tests pass** with the real runtime and all four derives
+  replaced (436 behavior tests plus the trybuild UI case). This covers args, subcommands, occurrences, choices, aliases,
   ignore-case, help text, defaults, rules and `#[winnow_args(...)]`.
-- **5 of 7 UI cases pass** after matching the reference's diagnostic wording
-  and spans. The two remaining cases differ only in span length: syn emits
-  `compile_error!` with the start span on the macro path and the end span on
-  the message literal, so it underlines a whole `key = value` item; winnow-syn
-  emits one span and underlines just the key.
+- **All 7 UI cases pass**, including exact diagnostic text and spans. This
+  needed `error::compile_error_ranged`, which mirrors syn's token layout so a
+  whole `key = value` item is underlined.
 
 ## What winnow-syn lacked and how it was handled
 
@@ -51,8 +49,8 @@ shims in `args_syn.rs` for `ParseStream`, `Punctuated`, `Lit*` and
 `ParseNestedMeta`. They are behaviorally equivalent but are not a general
 replacement for syn's procedural parsing API.
 
-The remaining UI span difference is tracked in `docs/CHECKLIST.md`; the fix is
-a ranged `compile_error!` emitter in winnow-syn.
+No behavior or diagnostic differences remain in the copied suite. The
+remaining known gaps are tracked in `docs/CHECKLIST.md`.
 
 Reproduce:
 
