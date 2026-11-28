@@ -179,7 +179,7 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
       real winnow-args runtime and only this derive replaced
 - [ ] `Args` derive port (the largest, ~4,700 lines)
 - [ ] `Subcommand` derive port (~770 lines)
-- [ ] `Occurrence` derive port (~930 lines)
+- [x] `Occurrence` derive port (~930 lines); all Occurrence behavior and UI diagnostics pass
 - [x] First-class byte-string / byte-char literals in `expr::Lit`
       (`Lit::ByteStr`, `Lit::Byte`, `Lit::CStr` with accessors, emission and
       span collection). The derive port still constructs literals directly but
@@ -190,8 +190,20 @@ Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
 - [ ] A `parse_quote!`-like AST constructor; worked around with `quote!`
 - [ ] `spec` source-file/module identity for `WINNOW_ARGS_SPEC`; unused in the
       copied tests, so the port emits the type name as `SPEC`
-- [ ] Trybuild stderr fidelity: 4 of 7 winnow-args UI cases fail on message
-      differences while behavior tests pass
+- [ ] Trybuild stderr fidelity: 5 of 7 winnow-args UI cases fail on message
+      differences while 436 behavior tests pass
+- [ ] `attrs::unquote` / `MetaItem::unquoted` do not decode `\xNN` / `\u{…}`
+      escapes (`default_missing = "\u{0}"` needs a local workaround)
+- [ ] No character-literal accessor on `MetaItem` / `MetaValue`
+      (`short = 'o'` needs manual `TokenTree::Literal` decoding)
+- [ ] Nested meta values like `alias("a", "b")` expose raw tokens only; no
+      structured comma-separated literal-list accessor
+- [ ] `derive::Variant.span` covers only the identifier; syn's variant span
+      starts at the first attribute's `#` (trybuild pins that span)
+- [ ] `SpanError::expected` is `&'static str`; dynamic messages need the
+      derive port's own `common::Error` with `SharedStr`
+- [ ] `ty::PathSegment.args: Vec<Type>` cannot distinguish lifetime/const
+      args from type args; `Spanned<'a, T>` lookup is ambiguous without context
 
 ## Not gaps
 
