@@ -139,62 +139,36 @@ subset did). Stripped proc-macro dylib: `attrs` only 399,392 B, `full`
 - **`Level` records where an attribute appeared**, but level-specific
   rejection is left to the derive (the grammar parses, the derive decides).
 
-## Open
+## Resolved since the baseline
 
-### Derive semantics (needed before a real port)
+All of these were listed as open before the parallel build; they are now
+implemented and covered by the harness (397/397 deser tests pass).
 
-- [ ] Direction filtering: deser's `Direction::{Serialize,Deserialize}` and
-      `Directional` per attribute (`serialize_bound`, `deserialize_as`, …)
-- [ ] Level and item-kind validation (`tag` only on enums, `untagged` only on
-      enums, `rename_all_fields` only on enums, `transparent` only on structs)
-- [ ] `forward.rs` rules: reject attributes that have no effect when the
-      container forwards to an adapter
-- [ ] `reject_self`: reject `Self` in names, paths and expressions
-- [ ] Container adapter cycle checks (`Same`, the type itself, `FromInto<Self>`)
-- [ ] Rewriting `_` to `Same` in field adapters and to `Derived` in container
-      adapters, preserving spans with `quote_spanned!`
-- [ ] `default = "text"` → `__deser::__derive::Into::into("text")`
-- [ ] `repr` discriminant name computation for enums
-- [ ] Applying `rename_all` styles to names (`RenameAllFields` for variants)
+- [x] Direction filtering, directional rename/adapter/bound slots (mirrored
+      slots were removed in the explicitize pass; see `docs/EXPLICITIZE.md`)
+- [x] Level and item-kind validation, `forward.rs` no-effect checks
+- [x] `reject_self`, adapter cycle checks, `_` → `Same`/`Derived` rewrites
+- [x] `default = "text"` → `Into::into("text")`, `repr` discriminants,
+      `rename_all`/`alias_all` application
+- [x] Qualified paths, HRTB, macro and pointer types, doc-comment text helpers
+- [x] Full expression grammar (exotic prefixes remain typed views over opaque
+      tokens), patterns with guards, item forms through `impl` and macros
+- [x] `Spanned` impls, token-exact errors, 17 compile-fail fixtures
+- [x] Serialize/Deserialize generation, all four enum representations,
+      `other`/default variants, forwarding, transparent/unnamed/unit structs,
+      lifetime injection, open-enum macros, crate-path alias
+- [x] Deser's derive suite run through the facade (397/397), conformance scan
+      of the whole checkout, end-to-end compile and binary-size benchmarks
+      (`/home/lu_zero/Sources/deserde-test/derive-check/BENCH.md`)
 
-### Grammar gaps
+Remaining partial items:
 
-- [ ] Qualified paths `<T as Trait>::Assoc` (currently opaque)
-- [ ] Higher-ranked bounds `for<'a> Fn(&'a str)` (opaque)
-- [ ] Full expression grammar: calls, indexing, binary ops, casts, closures,
-      `if`/`match`, struct literals (opaque fallback only)
-- [ ] Macro types and pointer/raw-pointer types as first-class variants
-- [ ] Const-generic arguments that are expressions rather than literals
-- [ ] Doc comments as a first-class form (`#[doc = "..."]` parses today, but
-      there is no helper to read their text)
-
-### AST and diagnostics parity
-
-- [ ] Spans on nested tokens inside `Type` / `Expr` (only a node-level span
-      today), needed for fully faithful `quote_spanned!` diagnostics
-- [ ] A syn-style `Spanned` helper macro for arbitrary AST nodes
-- [ ] Compile-fail tests pinning each diagnostic, as `deser/src/derive_errors.rs`
-      does for syn
-
-### Codegen (the rest of the port)
-
-- [ ] `Serialize` / `Deserialize` impl generation (`ser.rs`, `de.rs`)
-- [ ] All four enum representations (`enums.rs`): external, internal,
-      adjacent, untagged, plus `#[deser(other)]`
-- [ ] Adapter forwarding and `Derived*` traits (`forward.rs`)
-- [ ] Transparent structs and unnamed/unit structs (`transparent.rs`,
-      `unnamed.rs`)
-- [ ] Generic lifetime injection and where-clause construction (`bound.rs`)
-- [ ] Open-enum attribute macros `#[deser::open_enum]` / `#[deser::variant]`
-- [ ] `deser(crate = path)` import alias emission (`lib.rs`'s `expand`)
-
-### Conformance and measurements
-
-- [ ] Run deser's derive test suite against a derive built with winnow-syn
-- [ ] Check every `#[deser(...)]` in the repo parses (excluding deliberate
-      compile-fail cases)
-- [ ] End-to-end `cargo check` time for the workspace with the ported derive
-- [ ] Binary size of a real deser-using program with the ported derive
+- [~] Nested-token spans inside `Type`/`Expr`: `TokenSpans` reports stored
+      spans, but implied punctuation and literal-only nodes have none.
+- [~] Exotic expression forms (`yield`, `box`, `const {}`) have typed views over
+      preserved tokens rather than first-class `Expr` variants.
+- [~] Const-generic expressions and array lengths beyond literals/paths/blocks/
+      simple binary forms degrade to opaque tokens.
 
 ## Not gaps
 
@@ -294,6 +268,34 @@ Module names are the intended owners in the parallel build described in
 - [ ] Compile-fail corpus for each rejected form
 - [ ] `quote!`-based emission of impls (`ser.rs`, `de.rs`, `enums.rs`,
       `forward.rs`, `transparent.rs`, `unnamed.rs`, `open_enum.rs`)
+
+## Syn comparison (current state)
+
+The marks in the "Full Rust grammar inventory" above are the **pre-build
+baseline**, not the current state; the "Resolved since the baseline" section
+is authoritative. syn 3.0.6 is a general Rust grammar (51,763 lines, 46 source
+modules); winnow-syn is a 22,999-line subset plus deser-specific semantics.
+The differences that matter:
+
+| syn surface | winnow-syn equivalent | difference |
+|---|---|---|
+| `expr.rs` (66 `Expr` variants) | `expr.rs` + `expr_ops.rs` + `expr_control.rs` (~36 variants) | Full precedence/control flow; exotic prefixes (`yield`, `box`, `const {}`) are typed views over opaque tokens, not variants |
+| `item.rs` (47 variants) | `item.rs` (13) + `derive.rs` | Covers the item forms deser tests use; no trait aliases, full associated-item details or macro-expansion forms |
+| `pat.rs` (22) / `ty.rs` (23) / `lit.rs` (13) | `pat.rs` (15), `ty.rs` (11), `Lit` (6) | Missing byte strings, C strings, verbatim literals, group types, some type prefixes; values stored as `String`, so original lexical spelling can be lost |
+| `attr.rs`, `meta.rs` | `attrs.rs`, `meta.rs`, `deser_attrs.rs` | We add direction-aware deser attributes and hints that syn does not model |
+| `derive.rs`, `data.rs` | `derive.rs`, `derive_levels.rs`, `deser_rules.rs` | We add level validation, forwarding checks and a resolved input view |
+| `error.rs`, `spanned.rs`, `span.rs` | `error.rs`, `error_lex.rs` | `SpanError` + `impl_spanned!`; no syn-style blanket `Spanned` over all nodes, implied punctuation has no span |
+| `parse.rs`, `parse_quote.rs`, `punctuated.rs`, `token.rs`, `tt.rs`, `lookahead.rs`, `classify.rs`, `fixup.rs` | `lib.rs` helpers + proc-macro2 types | No `parse_quote!`, no `Punctuated`, no lookahead API; hand-written token helpers instead |
+| `visit`, `visit-mut`, `fold`, `extra-traits`, `full`, `test` features | a la carte grammar features | No AST visitors/folders or debug/extra-trait derives |
+| `file.rs`, `bigint.rs` | none | Not needed for derive input |
+
+Behavioral differences: syn is a complete grammar with faithful token/span
+preservation and multi-error reporting; we use opaque fallbacks, store many
+literals as `String`, and report one error at a time (plus a `Diagnostics`
+collector in the semantic layer). Conversely, we provide deser-specific
+semantics, a 17-fixture compile-fail corpus and a read-only conformance walker
+that syn does not. Measured effect: a 2.5× smaller proc-macro dylib and a 1.30×
+faster derive rebuild, with identical generated code and user binary size.
 
 ## Attribute dependency map
 
