@@ -1,7 +1,9 @@
 # Rosetta: syn 3 → winnow-syn
 
 Common patterns translated. `syn` column uses the API in `deser-derive`; the
-winnow-syn column uses this crate as it stands after the Cow/expansion pass.
+winnow-syn column uses this crate for syntax and `deser-derive-winnow` for
+deser-specific attributes and code generation. Items named `deser_attrs` or
+`codegen` below live in that second crate; everything else is in `winnow-syn`.
 
 ## Conventions
 

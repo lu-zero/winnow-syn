@@ -87,6 +87,15 @@ difference. The point stands: you can leave whole grammar layers out.
 
 This is a feasibility spike, not a drop-in syn replacement.
 
+## Crate boundary
+
+`winnow-syn` (this crate) is the generic Rust-syntax subset: tokens, paths,
+generics, types, expressions, patterns, items, attributes, derive input,
+token emission and diagnostics. The deser-specific layer — `#[deser(...)]`
+semantics, validation, adapters, code generation and open enums — lives in
+the sibling crate `deser-derive/` (`deser-derive-winnow`) in this workspace.
+See [docs/SPLIT.md](docs/SPLIT.md).
+
 ## The larger build
 
 - [docs/CHECKLIST.md](docs/CHECKLIST.md) — what exists, what is missing for
@@ -103,6 +112,7 @@ This is a feasibility spike, not a drop-in syn replacement.
 - [docs/EXPLICITIZE.md](docs/EXPLICITIZE.md) — implicit state machines found
   and the typed/named-state refactors
 - [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
+- [docs/SPLIT.md](docs/SPLIT.md) — boundary between winnow-syn and deser-derive-winnow
 - [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
 
 After the parallel build: 176 library + 7 integration tests pass, the full
