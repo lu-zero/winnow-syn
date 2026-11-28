@@ -20,7 +20,7 @@ pub use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, Token
 pub type SharedStr = std::borrow::Cow<'static, str>;
 use winnow::error::{ErrMode, ParserError};
 use winnow::token::any;
-use winnow::Parser;
+use winnow::{ModalParser, Parser};
 
 pub type Input<'a> = &'a [TokenTree];
 pub type PResult<T> = winnow::ModalResult<T, SpanError>;
@@ -72,7 +72,7 @@ pub fn ident(input: &mut Input<'_>) -> PResult<Ident> {
 }
 
 /// Parse a single punctuation character (spacing ignored).
-pub fn punct<'a>(c: char) -> impl Parser<Input<'a>, (), ErrMode<SpanError>> + Clone {
+pub fn punct<'a>(c: char) -> impl ModalParser<Input<'a>, (), SpanError> + Clone {
     move |input: &mut Input<'_>| {
         any.verify_map(move |tt: TokenTree| match tt {
             TokenTree::Punct(p) if p.as_char() == c => Some(()),
@@ -92,7 +92,7 @@ pub fn literal(input: &mut Input<'_>) -> PResult<Literal> {
 }
 
 /// Match a keyword identifier.
-pub fn keyword<'a>(kw: &'static str) -> impl Parser<Input<'a>, Ident, ErrMode<SpanError>> + Clone {
+pub fn keyword<'a>(kw: &'static str) -> impl ModalParser<Input<'a>, Ident, SpanError> + Clone {
     move |input: &mut Input<'_>| {
         ident
             .verify_map(move |i: Ident| (i == kw).then_some(i))
