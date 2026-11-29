@@ -131,15 +131,6 @@ This is a graduated proof of concept, not a drop-in syn replacement. The
 grammar is broadly at parity with syn 3.0.6 for derive input, but the API will
 change radically before it should be depended on.
 
-## Crate boundary
-
-`winnow-syn` (this crate) is the generic Rust-syntax subset: tokens, paths,
-generics, types, expressions, patterns, items, attributes, derive input,
-token emission and diagnostics. The deser-specific layer — `#[deser(...)]`
-semantics, validation, adapters, code generation and open enums — lives in
-the sibling crate `deser-derive/` (`deser-derive-winnow`) in this workspace.
-See [docs/SPLIT.md](docs/SPLIT.md).
-
 ## The larger build
 
 - [docs/CHECKLIST.md](docs/CHECKLIST.md) — what exists, what is missing for
@@ -156,7 +147,6 @@ See [docs/SPLIT.md](docs/SPLIT.md).
 - [docs/EXPLICITIZE.md](docs/EXPLICITIZE.md) — implicit state machines found
   and the typed/named-state refactors
 - [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
-- [docs/SPLIT.md](docs/SPLIT.md) — boundary between winnow-syn and deser-derive-winnow
 - [docs/ARGS-PORT.md](docs/ARGS-PORT.md) — sufficiency check against winnow-args-derive
 - [docs/BENCH.md](docs/BENCH.md) — released-crate benchmark tables and caveats
 - [docs/ARGS-BENCH.md](docs/ARGS-BENCH.md) — syn vs winnow-syn benchmark for the args port
