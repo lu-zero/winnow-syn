@@ -9,16 +9,16 @@ from svg_theme import STYLE
 FONT = "ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif"
 W, X0, PLOT, ROW, BAR, SIZE = 720, 116, 480, 28, 16, 13
 PANELS = [
-    ("derive rebuild, plain release (higher is better)", 1.5,
-     ["0", "0.5×", "1.0× syn", "1.5×"],
-     [("syn", 1.0, "1.00×", "muted"), ("A (shim)", 1.299, "1.30×", "green"),
-      ("B (native)", 1.169, "1.17×", "partial"), ("syn", 1.0, "1.00×", "muted"),
-      ("A (shim)", 1.403, "1.40×", "green"), ("B (native)", 1.386, "1.39×", "partial")]),
-    ("stripped proc-macro dylib (lower is better)", 100.0,
-     ["0", "25%", "50%", "75%", "100% syn"],
-     [("syn", 100.0, "100%", "muted"), ("A (shim)", 71.5, "72%", "green"),
-      ("B (native)", 67.7, "68%", "partial"), ("syn", 100.0, "100%", "muted"),
-      ("A (shim)", 75.7, "76%", "green"), ("B (native)", 78.0, "78%", "partial")]),
+    ("derive rebuild, plain release (lower is better)", 14000,
+     ["0", "2 s", "4 s", "6 s", "8 s", "10 s", "12 s", "14 s"],
+     [("syn", 8559, "8.6 s", "muted"), ("A (shim)", 6591, "6.6 s", "green"),
+      ("B (native)", 7326, "7.3 s", "partial"), ("syn", 4247, "4.2 s", "muted"),
+      ("A (shim)", 3028, "3.0 s", "green"), ("B (native)", 3064, "3.1 s", "partial")]),
+    ("stripped proc-macro dylib (lower is better)", 4000000,
+     ["0", "1 MB", "2 MB", "3 MB", "4 MB"],
+     [("syn", 3602584, "3.6 MB", "muted"), ("A (shim)", 2575672, "2.6 MB", "green"),
+      ("B (native)", 2439424, "2.4 MB", "partial"), ("syn", 2866256, "2.9 MB", "muted"),
+      ("A (shim)", 2170152, "2.2 MB", "green"), ("B (native)", 2235672, "2.2 MB", "partial")]),
 ]
 out = []
 
@@ -47,6 +47,10 @@ for title, maximum, ticks, rows in PANELS:
         out.append(f'<rect x="{X0}" y="{ry}" width="{width:.1f}" height="{BAR}" '
                    f'rx="2" class="wa-{colour}"/>')
         text(X0 + width + 6, ry + BAR / 2, label, centred=True)
+        if n == 2:
+            sep = top + 3 * ROW - 5
+            out.append(f'<line x1="{X0}" y1="{sep}" x2="{X0 + PLOT}" y2="{sep}" '
+                       f'class="wa-grid" stroke-width="1"/>')
     y = bottom + 36
 
 text(X0 + PLOT / 2, y + 4, "args-derive above, deser-derive below; A = shim port, B = native port",

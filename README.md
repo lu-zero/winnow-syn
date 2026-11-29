@@ -18,12 +18,12 @@ profile on every side and the mbx cargo wrapper bypassed:
 - Generated programs run at parity with syn and user binaries are the same
   size.
 
-The figure shows **relative** numbers, not absolutes: the top panel is rebuild
-**speedup** against syn (syn = 1.00×, longer is faster), the bottom panel is
-**dylib size** against syn (syn = 100%, shorter is smaller). **A** is the
-shim-based port, **B** the native winnow-syn API.
+Both panels of the figure show absolute values and **lower is better**: derive
+rebuild time in seconds on top, stripped proc-macro dylib size in megabytes
+below. Each group is args-derive, then deser-derive; grey is the syn baseline,
+green is port A, teal is port B.
 
-![Derive rebuild speedup and relative proc-macro dylib size, A and B against syn](./docs/performance.svg)
+![Derive rebuild time and proc-macro dylib size, A and B against syn](./docs/performance.svg)
 
 Absolute times, methodology and caveats are in [docs/BENCH.md](./docs/BENCH.md).
 Regenerate the figure with `python3 scripts/bench_graph.py docs/performance.svg`.
