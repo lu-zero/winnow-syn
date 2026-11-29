@@ -1,8 +1,15 @@
 # winnow-syn (spike)
 
+> [!WARNING]
+> This is a **graduated proof of concept**, not a released or stable library.
+> The copied deser 0.10.2 and winnow-args 0.6.5 derive suites pass, but the
+> public API is provisional and **will change radically**. There are no semver
+> guarantees yet; see the
+> [API ergonomics backlog](docs/CHECKLIST.md#api-ergonomics-backlog-pending).
+
 A **pay-what-you-use Rust-syntax subset** for derive macros, built on winnow
-1.0.5. It parses exactly the shapes `deser-derive` needs instead of all of
-Rust, and each layer is a Cargo feature:
+1.0.5. It covers the syntax derive macros need — broadly at par with syn 3.0.6
+for derive input — instead of all of Rust, and each layer is a Cargo feature:
 
 ```text
 tokens (always) ──> attrs ───────────> derive
@@ -12,10 +19,15 @@ tokens (always) ──> attrs ───────────> derive
 | feature | module | what it parses |
 |---|---|---|
 | (always) | `lib.rs` | `&[TokenTree]` input, span-aware `SpanError`, `ident`, `punct`, `keyword`, `group_with`, `angle_args`, `split_commas` |
-| `attrs` | `attrs.rs` | `#[path(...)]` attributes, `#[deser(...)]` meta lists, `name = value` |
-| `types` | `ty.rs` | paths + generic args, refs, tuples, arrays, bare fn, `dyn`/`impl` bounds, `!`, `_`, opaque fallback |
+| `attrs` | `attrs.rs`, `meta.rs` | attributes, nested meta, `cfg_attr`, doc-comment text |
+| `paths` | `path.rs` | paths with `::`, `QSelf`, generic args |
+| `types` | `ty.rs` | refs, tuples, arrays, bare fn, `dyn`/`impl` bounds, `!`, `_`, opaque fallback |
 | `generics` | `generics.rs` | lifetime/type/const params, bounds, `where` predicates |
+| `expr` | `expr.rs`, `expr_ops.rs`, `expr_control.rs` | literals, calls, casts, closures, control flow, `emit` helpers |
+| `pat` | `pat.rs` | patterns, bindings, guards |
 | `derive` | `derive.rs` | `struct`/`enum`/`union` items, fields, variants, visibility, attributes |
+| `item` | `item.rs` | item forms through `impl` and macros |
+| `diagnostics` | `error.rs`, `error_lex.rs` | `Spanned`, token-exact spans, `compile_error!` rendering |
 | `full` | — | all of the above (default) |
 
 Enable only what you need, e.g.:
@@ -71,6 +83,24 @@ For reference, the attribute-parser-only dylibs from the earlier spikes were
 carries more attribute machinery than the tiny spike, which accounts for the
 difference. The point stands: you can leave whole grammar layers out.
 
+## Derive ports A and B
+
+Two ports use the current crate in different ways:
+
+- **A** — winnow-syn behind a compatibility layer: `args_syn.rs` in the args
+  derive, the `crate::attrs`/`crate::ty` re-exports in `deser-derive-winnow`.
+- **B** — native use of winnow-syn's AST and `emit` API:
+  `winnow-args-derive-wsyn` and `deser-derive-wsyn`, with no shim.
+
+![Derive rebuild speed and proc-macro dylib size, A and B against syn](./docs/performance.svg)
+
+Measured against released `winnow-args` 0.6.5 and `deser` 0.10.2 with one
+profile on every side. Runtime and user binaries are identical; the win is in
+the derive dylib and its rebuild. Full tables and caveats are in
+[`../deserde-test/args-check/BENCH.md`](../deserde-test/args-check/BENCH.md)
+and [`../deserde-test/derive-check/BENCH.md`](../deserde-test/derive-check/BENCH.md).
+Regenerate the figure with `python3 scripts/bench_graph.py docs/performance.svg`.
+
 ## Limitations / next steps
 
 - Not a full Rust grammar: no expressions beyond attribute values, no macros in
@@ -82,10 +112,14 @@ difference. The point stands: you can leave whole grammar layers out.
 - The winnow combinators used here are mostly generic ones (`any`, `peek`,
   `verify_map`); most of winnow's byte-oriented library offers no leverage on
   token trees.
-- A real port would still need to rewrite the ~8.6k lines of `deser-derive`
-  codegen against this AST, plus span-preserving emission with `quote!`.
+- The derive APIs are still rough: parser entry points, meta/attribute and
+  generics types, emission helpers and diagnostics all need consolidation.
+  The [API ergonomics backlog](docs/CHECKLIST.md#api-ergonomics-backlog-pending)
+  tracks the work; expect breaking changes.
 
-This is a feasibility spike, not a drop-in syn replacement.
+This is a graduated proof of concept, not a drop-in syn replacement. The
+grammar is broadly at parity with syn 3.0.6 for derive input, but the API will
+change radically before it should be depended on.
 
 ## Crate boundary
 
@@ -119,7 +153,7 @@ See [docs/SPLIT.md](docs/SPLIT.md).
 - [docs/DESER-NATIVE-COMPARE.md](docs/DESER-NATIVE-COMPARE.md) — native deser-derive comparison
 - [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
 
-After the parallel build: 176 library + 7 integration tests pass, the full
+After the parallel build: 134 library + 7 integration tests pass, the full
 `deser` checkout parses (1356 attributes, 1681 derive-shaped items), and
 `quote!` emission covers structs and all four enum representations. Narrow
 derive parsing is 1.21× faster than syn; stripped dylibs are 399 KB with

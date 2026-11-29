@@ -1,50 +1,129 @@
 # winnow-syn checklist
 
-What this crate parses today, what it does not yet, and what a full
-`deser-derive` port still needs. The target surface is deser 0.10.2:
-`deser-derive/src/{attr,bound,ser,de,enums,forward,transparent,unnamed,open_enum}.rs`.
-The design rule follows winnow-args' checklist: each `[x]` is covered by a
-test, `[~]` is partial, `[ ]` is not done. Measurements are in the parent
-[README](../README.md), not here.
+Status of the winnow-based Rust-syntax subset used by both derive ports. The
+released baselines are deser 0.10.2 and winnow-args 0.6.5, pinned in the
+harness lockfiles. Grammar now has broad parity with syn 3.0.6 for derive
+input; the remaining grammar TODOs are listed below. The main pending work is
+making the API nicer to use — the current surface works but is subpar.
+
+Each `[x]` is covered by a test, `[~]` is partial, `[ ]` is not done.
+Measurements and the benchmark figure are in the parent [README](../README.md),
+with full tables in `../deserde-test/{args-check,derive-check}/BENCH.md`.
 
 Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 
-## Wave 3 status (authoritative)
+## Current status (authoritative)
 
-The parallel build finished. Final tallies: **176 library tests + 7 integration
-tests pass**, `/home/lu_zero/Sources/deserde-test/derive-check` runs **397/397** of deser's own tests with
-winnow-syn-generated derives, formatting is clean, and the whole `deser`
-checkout parses (1356 attributes and 1681 derive-shaped items, 0 failures;
-template cases excluded). The baseline inventory below was written before the
-build; this block is the current state.
+- [x] Grammar: broad syn 3.0.6 parity for derive input; lexical, attribute,
+      path, generic, type, expression, pattern, item and derive-input layers
+      are implemented. The remaining grammar TODOs are below.
+- [x] Semantics and codegen: direction filtering, level/kind validation,
+      forwarding checks, `Self`/cycle checks, `_` rewriting, `default`/`repr`
+      transforms, `rename_all`, `Spanned` helpers, a 17-case compile-fail
+      corpus, and `quote!` emission for structs, adapters, bounds, lifetimes,
+      crate aliases and all four enum representations with `other`.
+- [x] Ports: **A** (shim-based) and **B** (native winnow-syn API) pass 437/437
+      copied winnow-args tests against released 0.6.5; both deser ports pass
+      397/397 against released 0.10.2. The native deser port also passes its
+      crate tests and UI validation.
+- [x] Verification: 134 library + 7 integration tests, clean `cargo fmt`,
+      full deser checkout parses (1356 attributes, 1681 derive-shaped items,
+      0 template cases), all gates re-run with the mbx cargo wrapper bypassed.
+- [~] API ergonomics: winnow-shaped by design but rough in practice; the
+      backlog below is the main pending work.
+- [ ] Grammar polish and API work listed below.
 
-Now done: the full lexical/attribute/path/generic/type/expression/pattern/item
-surface listed below, except as marked partial; direction filtering, level
-and kind validation, forwarding no-effect rules, `Self`/cycle checks, `_`
-rewriting, `default`/`repr` transforms, `rename_all` application; `Spanned`
-helpers, error rendering, a 17-case compile-fail corpus; `quote!` emission for
-named/tuple/unit/transparent structs, container and field adapters, bounds,
-lifetimes, crate aliases, and all four enum representations with `other`.
+Measured against released crates: runtime and user binaries are at parity with
+syn; derive dylibs are 1.28–1.48× smaller and rebuild 1.17–1.95× faster with
+matching profiles. Narrow derive parsing was 1.21× faster than syn in the
+earlier microbenchmark. Full tables and caveats are in the two harness
+`BENCH.md` files, not here.
 
-Still partial: byte-string literals, compound-punctuation registry, generated
-keyword table, `cfg_attr` predicates and `bound(...)` as typed nested meta
-(raw tokens are kept), array-length expressions beyond literals/paths/blocks/
-basic binary operators, `const N = 3` binding prefixes, nested-token spans
-inside `Type`/`Expr`, patterns in `if let`/`match`/`for`/closure parameters at
-the expression layer (the pattern layer itself is complete), cast types as
-raw captures, per-parameter attributes, and enum deserialization builders
-(tuples instead of named helper structs; `other` tag-field exclusion).
+## Grammar parity with syn 3.0.6
 
-Still open: `proc-macro2`'s `span-locations` feature for token-exact span
-comparison, `yield`/`box`/const-block expression forms, deriving
-`#[proc_macro_derive(..., attributes(...))]` declarations, open-enum
-attribute macros, update-in-place/multimap codegen, and compiling generated
-code against the real deser runtime (end-to-end derive, real program size).
+The pre-build inventory below is stale in both directions; this section is the
+current status, and the [Rosetta table](./ROSETTA.md) lists API translations.
 
-Measured after integration: parsing a 28-token struct is 12,383 ns/parse vs
-syn's 14,962 ns (1.21×; the wider grammar costs more per parse than the narrow
-subset did). Stripped proc-macro dylib: `attrs` only 399,392 B, `full`
-661,520 B; unstripped 616,464 B and 1,104,632 B.
+- [x] Token helpers and span-aware errors; typed attributes and nested meta,
+      including `cfg_attr` predicates, tool attributes and doc extraction.
+- [x] Paths with `QSelf`, HRTB and associated bindings; types with pointers,
+      slices, qualified paths, `Self`, macros and `?Sized`.
+- [x] Expression grammar with calls, casts, closures, control flow and the
+      exotic prefixes; 15 pattern kinds; 13 item kinds; derive input for
+      struct/enum/union; explicit `Spanned` impls, ranged `compile_error!` and
+      `quote!` emit helpers.
+- [~] Remaining grammar TODOs (each needs a test):
+  - [ ] `Expr::Group`, `Expr::Let`, `Expr::RawAddr`; literal token spans and
+        `Expr::span()` for literals.
+  - [ ] `Item::TraitAlias`, macro 2.0 `name(...)` forms, fn bodies as typed
+        blocks, per-parameter attributes.
+  - [ ] `Pat::Type`, `Pat::Const`, `Pat::Guard` variants; typed patterns inside
+        `if let`/`match`/`for`/closure expressions.
+  - [ ] `Type::Group`; construct `Type::Paren`; bare-fn ABI/receiver/variadic;
+        array lengths beyond literals, paths, blocks and simple binaries.
+  - [ ] Typed lifetime/const/type arguments in `ty::PathSegment.args`.
+  - [ ] Compound-punctuation registry and a generated keyword table.
+  - [ ] Literal spelling fidelity: raw byte strings on emission and C-strings
+        with interior NUL.
+- [ ] syn-only infrastructure deliberately out of scope: `Parse`,
+      `parse_macro_input!`, `parse_quote!`, `Punctuated`, `Lookahead`, `Token!`,
+      `custom_keyword!`/`custom_punctuation!`, `syn::File`, visitors/folders,
+      `extra-traits` and blanket `Spanned` (see [WINNOW-STYLE.md](./WINNOW-STYLE.md)).
+      Not parity blockers for the two ports, but see the API backlog: several
+      of these names stand for real ergonomic gaps.
+
+## API ergonomics backlog (pending)
+
+The API is intentionally winnow-shaped — parsers take `&mut Input` and return
+`PResult`, and `punct`/`keyword`/`group_with` are `impl ModalParser` factories —
+but it is subpar to use. Port A needed a 1,043-line syn-shaped shim; port B
+removed it but still works around the surfaces below. Every item is `[ ]` until
+it has a test and a call site that uses it.
+
+- [ ] **One uniform parser entry point.** Today `derive_input` and the
+      `parse_*` functions take `TokenStream`, while layer parsers take
+      `&mut Input`; add a consistent generic wrapper (a `parse2`-style helper
+      or `Parser` implementations) that works at every layer.
+- [ ] **Construction from fragments.** Provide a `parse_quote!`-equivalent for
+      building typed nodes from source snippets; the ports currently go
+      through `quote!` plus `derive_input` or raw tokens.
+- [ ] **Comma/punctuation lists with spans.** Replace bare `Vec<T>` fields with
+      a small `Punctuated`-like container that keeps delimiter and separator
+      spans; today many diagnostics fall back to `call_site()`.
+- [ ] **Unify meta/attribute APIs.** `attrs::MetaItem`, `meta::NestedMeta` and
+      `meta::Attr` overlap; provide one union with typed paths instead of a
+      `String` path and last-identifier-only keys.
+- [ ] **Helper-attribute discovery.** Read helper names from
+      `#[proc_macro_derive(..., attributes(...))]` instead of requiring
+      `attr_with_helpers` to be called explicitly.
+- [ ] **Unify generics.** `Generics` (used by `DeriveInput`) and `GenericsExt`
+      are separate and lose different information; add defaults and lifetime
+      bounds to the main AST and stop reconstructing apostrophes by name in
+      `emit::generics_for_impl`.
+- [ ] **Coherent emission.** Only `Type`, `Expr`, `PathType` and
+      `WherePredicate` implement `ToTokens`; the rest rely on ad-hoc
+      `*_tokens` helpers. Choose one emission trait and cover every node.
+- [ ] **Diagnostics with context.** `SpanError` mixes a static `expected` with
+      an Optional owned message; add structured labels/`StrContext`, a
+      `combine`-style multi-error path and consistent token spans, and move
+      `Diagnostics` out of `deser-derive` if it is generally useful.
+- [ ] **Literal and escape fidelity.** Decode `\xNN`/`\u{…}` in
+      `expr::unquote`, retire non-decoding `MetaItem::value_str()`, and make
+      `Spanned for MetaItem` report the whole item rather than the key.
+- [ ] **Typed accessors at expression boundaries.** Cast types, item
+      statements and control-flow patterns are raw token views; expose typed
+      accessors without forcing callers to reparse tokens.
+- [ ] **Feature boundaries.** Document what each feature gate enables, keep
+      `deser_attrs` in `deser-derive`, and verify a la carte builds in CI.
+- [ ] **Cookbook and Rosetta coverage.** Add short examples for the common
+      derive tasks and keep the syn → winnow-syn translation table current.
+- [ ] **Measure every API change.** Re-run the dylib-size, rebuild and parse
+      benchmarks per `CONTRIBUTING.md`; ergonomics must not erase the current
+      1.28–1.48× dylib win or the rebuild win.
+
+Port-specific leftovers are listed below; the args ports now target the
+released `winnow-args` 0.6.5 crate, so a moving upstream checkout no longer
+changes the harness.
 
 ## Done
 
@@ -61,8 +140,10 @@ subset did). Stripped proc-macro dylib: `attrs` only 399,392 B, `full`
       `group_with`, `angle_args`, `split_commas`, `raw_until_comma`
 - [x] No `unsafe`; no dependency on syn in the library (syn is a dev-dependency
       for the benchmark only)
-- [x] Features are a la carte: `attrs`, `expr`, `types`, `generics`,
-      `deser-attrs`, `derive`, `full`; a proc macro can compile only `attrs`
+- [x] Features are a la carte: `attrs`, `meta`, `expr`, `types`, `paths`,
+      `generics`, `derive`, `pat`, `item`, `diagnostics`, `full`; a proc macro
+      can compile only `attrs`. `deser_attrs` is a module of `deser-derive`,
+      not a feature of this crate
 
 ### Attributes (the `attr.rs` surface)
 
@@ -118,7 +199,8 @@ subset did). Stripped proc-macro dylib: `attrs` only 399,392 B, `full`
 
 ### Verification
 
-- [x] 14 unit tests covering the surface above
+- [x] 134 unit tests in `src/` plus 63 in `deser-derive/src/` covering the
+      surface above
 - [x] `examples/show.rs` dumps a parsed struct; `examples/bench.rs` compares
       with syn (1.8× faster on the sample)
 - [x] `size-demo/` shows the cost of features: `attrs` only vs `full`
@@ -174,7 +256,9 @@ Remaining partial items:
 
 Sufficiency check in `/home/lu_zero/Sources/deserde-test/args-check/`; see
 `docs/ARGS-PORT.md`. All four derives are ported and **437/437 copied tests
-pass**, including trybuild UI diagnostics.
+pass**, including trybuild UI diagnostics. **A** is the shim-based port,
+**B** the native winnow-syn port; they are two different ways to use this
+crate, not different crates.
 
 - [x] `Args` derive port (~4,700 lines); all behavior tests pass
 - [x] `Subcommand` derive port (~770 lines); all behavior tests pass
@@ -326,10 +410,10 @@ Module names are the intended owners in the parallel build described in
 ## Syn comparison (current state)
 
 The marks in the "Full Rust grammar inventory" above are the **pre-build
-baseline**, not the current state; the "Resolved since the baseline" section
-is authoritative. syn 3.0.6 is a general Rust grammar (51,763 lines, 46 source
-modules); winnow-syn is a 22,999-line subset plus deser-specific semantics.
-The differences that matter:
+baseline**, not the current state; the "Gap review 2026-11-29" and "Resolved
+since the baseline" sections are authoritative. syn 3.0.6 has 28,676 lines
+across 48 source modules; winnow-syn has 14,681 lines in `src/` plus about
+10,000 in `deser-derive/src/`. The differences that matter:
 
 | syn surface | winnow-syn equivalent | difference |
 |---|---|---|

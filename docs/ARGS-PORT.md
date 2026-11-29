@@ -5,6 +5,16 @@ Harness: `/home/lu_zero/Sources/deserde-test/args-check/`. It builds a facade
 derive at a time. The copied behavior tests are in `it-tests/tests/it/` (55
 modules) and the UI cases in `it-tests/tests/ui/`.
 
+This document calls the two winnow-syn implementations **A** (the shim-based
+port in `args-check/`) and **B** (the native port in `args-wsyn-check/`). They
+use the same winnow-syn crate through different API surfaces.
+
+Both ports target the **released** `winnow-args` 0.6.5 crate from crates.io,
+pinned as `=0.6.5` in the harness lockfiles. Upstream HEAD has since added
+ancestor-global rules and `ArgGroup` (~900 new derive lines); against it the
+ports fail to compile with 230 errors from the changed `Globals`/`Flatten`
+APIs. Using the released crate keeps the baseline stable and reproducible.
+
 ## What was ported
 
 All four derives in `winnow-args-derive` (9,679 lines total). `ValueEnum` is in

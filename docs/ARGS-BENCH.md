@@ -1,7 +1,49 @@
 # winnow-args-derive benchmark: syn vs winnow-syn
 
+## Released-crate re-measure (2026-11-29, authoritative)
+
+Baseline: `winnow-args` / `winnow-args-derive` **=0.6.5** from crates.io, all
+three derives built under one profile. hyperfine `--warmup 3 --runs 20`,
+checksum `280000`. **A** is the shim-based port, **B** the native winnow-syn
+port. Runtime 9.0 / 8.9 / 9.1 ms and dylibs 3,602,584 / 2,575,672 / 2,439,424 B
+(syn / A / B). Warm derive rebuild with the harness profile: 12,919 / 10,877 /
+10,067 ms; with plain release: 8,559 / 6,591 / 7,326 ms. User binaries are
+398,328 B. A and B are 1.19× / 1.28× faster with matching profiles. See
+`../deserde-test/args-check/BENCH.md` for the full caveats; the tables below
+are from earlier checkout-based runs.
+
 Measured 2026-11-28 on Linux aarch64, rustc/cargo 1.100.0, real cargo
 `/home/lu_zero/.cargo/bin/cargo` (no cache wrapper for compile timings).
+
+## 2026-11-29 refresh (current numbers)
+
+Re-measured on the same host with the **released** `winnow-args` 0.6.5 crate
+from crates.io (`=0.6.5` in the lockfile) and all three derives in one
+comparison. All four binaries print `280000`.
+Full methodology and reproduce commands are in
+`../deserde-test/args-check/BENCH.md`; the tables below are from the earlier
+run.
+
+| setup | runtime, 20 runs | app rebuild | derive rebuild (3 runs) | cold derive build | stripped dylib |
+|---|---:|---:|---:|---:|---:|
+| syn 2 | 9.1 ± 0.3 ms | 2,195 ms | 10,041 ms | 11,624 ms | 3,602,648 B |
+| shim port | 9.2 ± 0.3 ms | 2,176 ms | 10,804 ms | 11,827 ms | 2,575,672 B |
+| native port | 9.2 ± 0.2 ms | 2,167 ms | 10,269 ms | 11,272 ms | 2,439,424 B |
+
+User binaries are 398,328 B in all three setups. The win is dylib size
+(1.40× / 1.48× smaller than syn); runtime and app rebuild are parity. Dropping
+the shim saves 136 KB of dylib; its rebuild effect depends on the profile
+(see below).
+
+The derive-rebuild column above compares different release profiles: syn is
+built with `debug = 1` and no LTO, the ports with thin LTO, one codegen unit
+and stripping. With `CARGO_PROFILE_RELEASE_{LTO=off,CODEGEN_UNITS=16,STRIP=none,DEBUG=0}`
+applied to all three, rebuilds are 9,154 / 6,638 / 7,365 ms: the ports are
+1.38× / 1.24× **faster** with matching profiles (the native port is 11%
+slower than the shim port there, reversing the harness-profile ordering).
+`cargo check --release` is 1,409 / 1,499 / 1,402 ms, so the apparent slowdown
+is codegen/profile, not type-checking. Full cold app builds use the same harness profile on both sides
+(9,206 / 9,558 / 9,502 ms), a real 1–4% difference.
 
 The two app crates in `/home/lu_zero/Sources/deserde-test/args-check/bench/`
 include the **same** `bench-source.rs`: a `ValueEnum`, an `Occurrence` enum,
