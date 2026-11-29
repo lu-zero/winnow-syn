@@ -7,6 +7,31 @@
 > guarantees yet; see the
 > [API ergonomics backlog](docs/CHECKLIST.md#api-ergonomics-backlog-pending).
 
+## Performance at a glance
+
+Against released `winnow-args` 0.6.5 and `deser` 0.10.2, with one release
+profile on every side and the mbx cargo wrapper bypassed:
+
+- Proc-macro dylibs are **1.28–1.48× smaller** than the syn-based derives.
+- Derive crates rebuild **1.17–1.95× faster** (A: 1.19–1.40×, B: 1.17–1.59×,
+  depending on workload and profile).
+- Generated programs run at parity with syn and user binaries are the same
+  size; a 28-token parsing microbenchmark was 1.21× faster.
+
+The figure shows **relative** numbers, not absolutes: the top panel is rebuild
+**speedup** against syn (syn = 1.00×, longer is faster), the bottom panel is
+**dylib size** against syn (syn = 100%, shorter is smaller). **A** is the
+shim-based port, **B** the native winnow-syn API.
+
+![Derive rebuild speedup and relative proc-macro dylib size, A and B against syn](./docs/performance.svg)
+
+Full tables and caveats are in
+[`../deserde-test/args-check/BENCH.md`](../deserde-test/args-check/BENCH.md)
+and [`../deserde-test/derive-check/BENCH.md`](../deserde-test/derive-check/BENCH.md).
+Regenerate the figure with `python3 scripts/bench_graph.py docs/performance.svg`.
+
+## Overview
+
 A **pay-what-you-use Rust-syntax subset** for derive macros, built on winnow
 1.0.5. It covers the syntax derive macros need — broadly at par with syn 3.0.6
 for derive input — instead of all of Rust, and each layer is a Cargo feature:
@@ -85,21 +110,15 @@ difference. The point stands: you can leave whole grammar layers out.
 
 ## Derive ports A and B
 
-Two ports use the current crate in different ways:
+Both ports use this crate, but through different API surfaces:
 
 - **A** — winnow-syn behind a compatibility layer: `args_syn.rs` in the args
   derive, the `crate::attrs`/`crate::ty` re-exports in `deser-derive-winnow`.
 - **B** — native use of winnow-syn's AST and `emit` API:
   `winnow-args-derive-wsyn` and `deser-derive-wsyn`, with no shim.
 
-![Derive rebuild speed and proc-macro dylib size, A and B against syn](./docs/performance.svg)
-
-Measured against released `winnow-args` 0.6.5 and `deser` 0.10.2 with one
-profile on every side. Runtime and user binaries are identical; the win is in
-the derive dylib and its rebuild. Full tables and caveats are in
-[`../deserde-test/args-check/BENCH.md`](../deserde-test/args-check/BENCH.md)
-and [`../deserde-test/derive-check/BENCH.md`](../deserde-test/derive-check/BENCH.md).
-Regenerate the figure with `python3 scripts/bench_graph.py docs/performance.svg`.
+Their relative rebuild speed and dylib size are plotted at the top of this
+README; the harness `BENCH.md` files have the absolute times.
 
 ## Limitations / next steps
 
