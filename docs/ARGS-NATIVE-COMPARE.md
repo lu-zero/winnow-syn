@@ -9,7 +9,7 @@ three derives built under one profile: runtime 9.0 / 8.9 / 9.1 ms, dylibs
 syn / A / B. **A** is the shim-based port, **B** the native winnow-syn port;
 they are 1.19× / 1.28× faster than syn with matching profiles. B saves 136 KB
 of dylib over A. Full caveats are in
-`../deserde-test/args-check/BENCH.md`; the tables below are from earlier
+`./BENCH.md`; the tables below are from earlier
 checkout-based runs.
 
 Measured 2026-11-28, same toolchain and methodology as

@@ -39,8 +39,7 @@ semantics and code generation that were built on it live in the separate
   in the deser crate; the generic crate has no knowledge of `DeserAttrs`.
 - `deser::Direction` and the codegen `Direction` live together in the deser
   crate; no `From` impl crosses the boundary.
-- The proc-macro wrapper in `../deserde-test/derive-check/winnow-derive-proc`
-  depends on both crates: parsing comes from `winnow-syn`, expansion from
-  `deser-derive-winnow`.
+- The proc-macro wrapper in the derive harness depends on both crates:
+  parsing comes from `winnow-syn`, expansion from `deser-derive-winnow`.
 
 The split keeps the same behavior: the 397-test derive harness is the gate.

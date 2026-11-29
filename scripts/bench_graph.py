@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Write the derive-port benchmark figure: bench_graph.py docs/performance.svg
 
-Numbers are from the released-crate re-measure in
-../deserde-test/{args-check,derive-check}/BENCH.md. A is the shim-based port,
+Numbers are from docs/BENCH.md. A is the shim-based port,
 B the native winnow-syn port."""
 import sys
 from svg_theme import STYLE

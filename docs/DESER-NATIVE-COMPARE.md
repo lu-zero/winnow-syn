@@ -9,7 +9,7 @@ port. Runtime 10.2 / 10.1 / 10.4 ms and dylibs 2,866,256 / 2,170,152 /
 2,235,672 B (syn / A / B); one syn binary had a 10.8 ± 2.8 ms outlier. Warm
 derive rebuild with the harness profile: 8,132 / 4,169 / 5,114 ms; with plain
 release: 4,247 / 3,028 / 3,064 ms. User binaries are 660,512 B. A and B are
-1.95× / 1.59× faster with matching profiles. Full caveats are in `../deserde-test/derive-check/BENCH.md`;
+1.95× / 1.59× faster with matching profiles. Full caveats are in `./BENCH.md`;
 the tables below are from earlier checkout-based runs.
 
 Workspace: `/home/lu_zero/Sources/deserde-test/deser-wsyn-check/`. The native

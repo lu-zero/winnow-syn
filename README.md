@@ -16,7 +16,7 @@ profile on every side and the mbx cargo wrapper bypassed:
 - Derive crates rebuild **1.17–1.95× faster** (A: 1.19–1.40×, B: 1.17–1.59×,
   depending on workload and profile).
 - Generated programs run at parity with syn and user binaries are the same
-  size; a 28-token parsing microbenchmark was 1.21× faster.
+  size.
 
 The figure shows **relative** numbers, not absolutes: the top panel is rebuild
 **speedup** against syn (syn = 1.00×, longer is faster), the bottom panel is
@@ -25,9 +25,7 @@ shim-based port, **B** the native winnow-syn API.
 
 ![Derive rebuild speedup and relative proc-macro dylib size, A and B against syn](./docs/performance.svg)
 
-Full tables and caveats are in
-[`../deserde-test/args-check/BENCH.md`](../deserde-test/args-check/BENCH.md)
-and [`../deserde-test/derive-check/BENCH.md`](../deserde-test/derive-check/BENCH.md).
+Absolute times, methodology and caveats are in [docs/BENCH.md](./docs/BENCH.md).
 Regenerate the figure with `python3 scripts/bench_graph.py docs/performance.svg`.
 
 ## Overview
@@ -58,7 +56,7 @@ tokens (always) ──> attrs ───────────> derive
 Enable only what you need, e.g.:
 
 ```toml
-winnow-syn = { path = "../winnow-syn", default-features = false, features = ["attrs"] }
+winnow-syn = { path = "path/to/winnow-syn", default-features = false, features = ["attrs"] }
 ```
 
 ## Design notes
@@ -77,21 +75,15 @@ winnow-syn = { path = "../winnow-syn", default-features = false, features = ["at
 ## Verification
 
 ```sh
-cd /home/lu_zero/Sources/winnow-syn
-cargo test --offline           # 9 tests: attrs, types, generics, structs, enums
+cargo test --offline           # 134 library + 7 integration tests
+cargo fmt --check
 cargo run --offline --example show
 cargo run --release --offline --example bench -- 20000
 ```
 
-Parsing a representative 28-token struct with generics and a where clause:
-
-| parser | ns/parse |
-|---|---:|
-| syn 3.0.6 (full grammar) | 15,379 |
-| winnow-syn (subset) | 8,398 |
-
-~1.8× faster on this input. This is a microbenchmark of parsing only — no
-code generation is involved.
+The last command is a parse-only microbenchmark against syn; it does not
+measure code generation. The derive benchmarks in [docs/BENCH.md](./docs/BENCH.md)
+are the meaningful end-to-end comparison.
 
 ## Pay-what-you-use sizes
 
@@ -117,20 +109,19 @@ Both ports use this crate, but through different API surfaces:
 - **B** — native use of winnow-syn's AST and `emit` API:
   `winnow-args-derive-wsyn` and `deser-derive-wsyn`, with no shim.
 
-Their relative rebuild speed and dylib size are plotted at the top of this
-README; the harness `BENCH.md` files have the absolute times.
+Their relative rebuild speed and dylib size are plotted at the top; absolute
+times are in [docs/BENCH.md](./docs/BENCH.md).
 
 ## Limitations / next steps
 
-- Not a full Rust grammar: no expressions beyond attribute values, no macros in
-  types beyond opaque fallback, no `impl` blocks or traits as items, limited
-  path/const-generic handling.
-- Where-clause and field parsing use token-slice heuristics rather than a
-  complete grammar; unusual syntax (e.g. `for<'a>` HRTBs, `pub(in path)` in
-  nested positions) may need extension.
-- The winnow combinators used here are mostly generic ones (`any`, `peek`,
-  `verify_map`); most of winnow's byte-oriented library offers no leverage on
-  token trees.
+- Not a full Rust grammar: missing `Expr::Group`/`Let`/`RawAddr`,
+  `Pat::Type`/`Const`/`Guard`, `Item::TraitAlias`, `Type::Group`, typed
+  lifetime/const generic arguments and some literal forms. The
+  [grammar TODO list](docs/CHECKLIST.md#grammar-parity-with-syn-306) is current.
+- Some syntax is kept as opaque tokens: cast types, fn bodies, array lengths,
+  control-flow patterns and complex const expressions.
+- Most winnow combinators used here are generic ones (`any`, `peek`,
+  `verify_map`); byte/text combinators add nothing for token trees.
 - The derive APIs are still rough: parser entry points, meta/attribute and
   generics types, emission helpers and diagnostics all need consolidation.
   The [API ergonomics backlog](docs/CHECKLIST.md#api-ergonomics-backlog-pending)
@@ -167,14 +158,15 @@ See [docs/SPLIT.md](docs/SPLIT.md).
 - [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
 - [docs/SPLIT.md](docs/SPLIT.md) — boundary between winnow-syn and deser-derive-winnow
 - [docs/ARGS-PORT.md](docs/ARGS-PORT.md) — sufficiency check against winnow-args-derive
+- [docs/BENCH.md](docs/BENCH.md) — released-crate benchmark tables and caveats
 - [docs/ARGS-BENCH.md](docs/ARGS-BENCH.md) — syn vs winnow-syn benchmark for the args port
 - [docs/ARGS-NATIVE-COMPARE.md](docs/ARGS-NATIVE-COMPARE.md) — syn / shim / native three-way comparison
 - [docs/DESER-NATIVE-COMPARE.md](docs/DESER-NATIVE-COMPARE.md) — native deser-derive comparison
 - [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
 
-After the parallel build: 134 library + 7 integration tests pass, the full
-`deser` checkout parses (1356 attributes, 1681 derive-shaped items), and
-`quote!` emission covers structs and all four enum representations. Narrow
-derive parsing is 1.21× faster than syn; stripped dylibs are 399 KB with
-`attrs` only and 662 KB with `full`. See the wave-3 status at the top of the
-checklist for the remaining gaps.
+Current status: 134 library + 7 integration tests pass, the full `deser`
+checkout parses (1356 attributes, 1681 derive-shaped items), and `quote!`
+emission covers structs and all four enum representations. Both derive ports
+pass their copied suites against the released 0.10.2 and 0.6.5 crates.
+See [docs/CHECKLIST.md](docs/CHECKLIST.md) for the remaining grammar TODOs and
+the API ergonomics backlog, and [docs/BENCH.md](docs/BENCH.md) for numbers.

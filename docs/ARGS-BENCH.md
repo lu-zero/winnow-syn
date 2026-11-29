@@ -9,7 +9,7 @@ port. Runtime 9.0 / 8.9 / 9.1 ms and dylibs 3,602,584 / 2,575,672 / 2,439,424 B
 (syn / A / B). Warm derive rebuild with the harness profile: 12,919 / 10,877 /
 10,067 ms; with plain release: 8,559 / 6,591 / 7,326 ms. User binaries are
 398,328 B. A and B are 1.19× / 1.28× faster with matching profiles. See
-`../deserde-test/args-check/BENCH.md` for the full caveats; the tables below
+`./BENCH.md` for the full caveats; the tables below
 are from earlier checkout-based runs.
 
 Measured 2026-11-28 on Linux aarch64, rustc/cargo 1.100.0, real cargo
@@ -21,7 +21,7 @@ Re-measured on the same host with the **released** `winnow-args` 0.6.5 crate
 from crates.io (`=0.6.5` in the lockfile) and all three derives in one
 comparison. All four binaries print `280000`.
 Full methodology and reproduce commands are in
-`../deserde-test/args-check/BENCH.md`; the tables below are from the earlier
+`./BENCH.md`; the tables below are from the earlier
 run.
 
 | setup | runtime, 20 runs | app rebuild | derive rebuild (3 runs) | cold derive build | stripped dylib |

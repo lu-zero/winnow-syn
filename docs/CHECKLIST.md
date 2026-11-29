@@ -8,7 +8,7 @@ making the API nicer to use — the current surface works but is subpar.
 
 Each `[x]` is covered by a test, `[~]` is partial, `[ ]` is not done.
 Measurements and the benchmark figure are in the parent [README](../README.md),
-with full tables in `../deserde-test/{args-check,derive-check}/BENCH.md`.
+with full tables in [BENCH.md](./BENCH.md).
 
 Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 
