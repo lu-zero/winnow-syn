@@ -33,4 +33,5 @@ members = [
     "deser-derive",
     "size-demo/demo-attrs",
     "size-demo/demo-full",
+    "tools/syn-compare",
 ]

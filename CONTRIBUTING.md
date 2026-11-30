@@ -15,6 +15,10 @@ cargo run --offline --example bench  # parse cost: syn vs winnow-syn
 cargo build --release --offline -p demo-full -p demo-attrs   # feature-gated dylibs
 ```
 
+After a parser or emitter change, also run
+[`syn-compare`](./tools/syn-compare/README.md). It compares the results with
+syn on real crates, and fails if anything is emitted differently.
+
 The derive harness is a separate Cargo workspace. Run it after any codegen,
 attribute or parser change:
 
@@ -43,6 +47,7 @@ macro example that cannot run in this crate.
   generated code refers to the runtime through `__deser`.
 - `tests/` — 17 compile-fail fixtures, a read-only conformance walker over
   deser, and smoke tests. Unit tests live in `#[cfg(test)] mod tests`.
+- `tools/syn-compare/` — the comparison with syn on real crates, unpublished.
 - `size-demo/` — proc-macro dylibs built with `attrs` only and with `full`,
   unpublished; `examples/` — AST dump and parse benchmark, unpublished.
 - `docs/` — checklist, plans, backstory, failure analysis, explicitize report,
@@ -71,7 +76,8 @@ designs.
 
 The tree builds from a fresh clone on releases only: `winnow = "=1.0.5"`,
 `proc-macro2 = "1.0.91"` with `span-locations`, `quote = "1.0.35"`. `syn` is a
-dev-dependency for the benchmark only; the library does not depend on it.
+dev-dependency for the benchmark and the tests that compare with it, and a
+dependency of `tools/syn-compare`. The library does not use it.
 No path dependency and no `[patch]` in this crate: what is built, tested and
 measured is what a user gets.
 

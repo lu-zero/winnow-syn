@@ -15,9 +15,9 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 
 ## Current status (authoritative)
 
-- [x] Grammar, derive input: compared with syn 3.0.6 on 147,144 items that
+- [x] Grammar, derive input: compared with syn 3.0.6 on 153,575 items that
       carry a derive, from the latest version of each crate in the local
-      registry. `derive_input_with_helpers` accepts 147,137 and none differ,
+      registry. `derive_input_with_helpers` accepts 153,568 and none differ,
       allowing for the two decisions below. The 7 rejections have attributes on
       generic parameters. The comparison covers generics, field names and
       types, variants and discriminants, but not attribute contents.
@@ -26,6 +26,7 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       those decisions. 98.57% of outermost
       expressions round-trip; the rest are rejected and none differ. 98.96% of
       items and all patterns are accepted, but their output is not compared.
+      [`tools/syn-compare`](../tools/syn-compare/README.md) reproduces both.
 - [x] Semantics and codegen: direction filtering, level/kind validation,
       forwarding checks, `Self`/cycle checks, `_` rewriting, `default`/`repr`
       transforms, `rename_all`, `Spanned` helpers, a 17-case compile-fail
