@@ -7,7 +7,8 @@
 //! ```
 //!
 //! Only the kernel exists: [`mod@parse`], [`token`], [`punctuated`], [`Error`],
-//! identifiers, lifetimes, literals, the group macros and [`parse_quote!`].
+//! identifiers, lifetimes, literals, the group macros, [`parse_quote!`] and
+//! [`parse_macro_input!`].
 //! There is no Rust grammar yet, so no `DeriveInput` or `Type`.
 //!
 //! [`parse::ParseBuffer::winnow`] runs any winnow parser over [`buffer::Input`],
@@ -34,6 +35,8 @@ mod ident;
 mod lifetime;
 mod lit;
 pub mod parse;
+#[cfg(feature = "proc-macro")]
+mod parse_macro_input;
 mod parse_quote;
 pub mod punctuated;
 pub mod token;
@@ -69,6 +72,8 @@ pub fn parse_str<T: Parse>(source: &str) -> Result<T> {
 pub mod __private {
     pub use crate::group::{parse_braces, parse_brackets, parse_parens};
     pub use crate::parse_quote::parse as parse_quote;
+    #[cfg(feature = "proc-macro")]
+    pub use proc_macro::TokenStream;
     pub use quote;
     pub use std::result::Result::{Err, Ok};
 }

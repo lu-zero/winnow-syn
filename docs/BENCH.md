@@ -16,6 +16,16 @@ Two implementations of the derives use this crate:
 Both A and B pass 437/437 copied winnow-args tests against 0.6.5; both deser
 ports pass 397/397 copied deser tests against 0.10.2.
 
+> [!WARNING]
+> Cargo does not optimize a macro's dependencies by default. Checked on
+> 2026-11-30: building the args ports (A and B) or the deser port B macro crate
+> directly with the harness `--release` profile uses `opt-level=3` only for that
+> crate. winnow and winnow-syn get `opt-level=0`, and so does the library with
+> deser port B's derive code. If these tables were built that way, the sizes
+> and rebuild times mix optimization levels, and crates split differently are
+> not comparable. They need to be measured again with one level for all crates,
+> as in [`bench/facade`](../bench/facade/README.md).
+
 ## Results
 
 All three setups in each table were built under the same profile on the same

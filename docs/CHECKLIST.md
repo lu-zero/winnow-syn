@@ -28,9 +28,13 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       items and all patterns are accepted, but their output is not compared.
       [`tools/syn-compare`](../tools/syn-compare/README.md) reproduces both.
 - [x] syn facade, stage 1: the parsing kernel (`compat/`) gives the same values
-      and error spans as syn 3.0.6 for the same client source. It has no
-      grammar yet, and its size and build time are not measured. See
-      [SYN-FACADE.md](./SYN-FACADE.md).
+      and error spans as syn 3.0.6 for the same client source, also inside
+      rustc (`compat/compiler-check`).
+- [~] syn facade, stage 2: `parse_macro_input!` is done; there is no grammar
+      yet. The kernel is not smaller or faster than the same part of syn, and
+      uses 14–30% more CPU to build because of winnow
+      ([benchmark](../bench/facade/README.md)). See
+      [SYN-FACADE.md](./SYN-FACADE.md) for what that means for the grammar.
 - [x] Semantics and codegen: direction filtering, level/kind validation,
       forwarding checks, `Self`/cycle checks, `_` rewriting, `default`/`repr`
       transforms, `rename_all`, `Spanned` helpers, a 17-case compile-fail

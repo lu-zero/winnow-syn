@@ -128,8 +128,7 @@ is a slice iterator. syn's layout needs a boxed iterator to hide `P`.
 - One-character tokens have `span` but not `spans`; syn has both through an
   `unsafe` cast. In a text search of the latest version of each crate in the local registry,
   22 files read `.span` from one, and none read `.spans`.
-- Not there yet: `step`, `Cursor`, `lookahead1`, custom tokens and
-  `parse_macro_input!`.
+- Not there yet: `step`, `Cursor`, `lookahead1` and custom tokens.
 
 ### Gate
 
@@ -148,9 +147,26 @@ syn 3.0.6 and once with this crate, and compares values and error spans:
 A single run of the last test with 1,000,000 sequences also matched. Five bugs
 put in on purpose were all caught, three of them only by that test.
 
-**Not measured yet:** any effect on size or build time. Not tested: running
-inside a real procedural macro, where spans and invisible groups come from the
-compiler.
+`compat/compiler-check` runs the same client code inside rustc, on the
+compiler's own tokens and spans. It includes `macro_rules!` fragments passed
+through up to two macros, and 500 random sequences of parser calls on each
+input.
+
+### Cost
+
+[`bench/facade`](../bench/facade/README.md) builds the same macro with each. On
+its own, the kernel gains nothing over the same part of syn:
+
+| against syn without its grammar | `dev`, the default for macros | optimized |
+|---|---:|---:|
+| clean build, wall time | about the same | about the same |
+| clean build, CPU time | +30% | +14% |
+| expansion above the floor, CPU time | +16% | about the same |
+| code in the dylib | +16 KiB | +1 KiB |
+
+Compiling winnow is the extra build cost. Without it, our kernel takes about as
+long to compile as syn's. To match default syn on build CPU, our derive grammar
+would have to compile in 45% of the time of syn's in `dev`, or 90% optimized.
 
 ## Options
 
@@ -173,7 +189,8 @@ Each stage ends at its gate. If a gate fails, stop and reconsider.
    `parse_quote!` macros.
    Gate: same-source tests against real syn, including spans. Error text does
    not have to match. Passed.
-2. **Derive grammar**: the default-feature surface, namely `DeriveInput`,
+2. **Derive grammar** (started: `parse_macro_input!`, the check inside rustc
+   and the first numbers): the default-feature surface, namely `DeriveInput`,
    generics, types, paths, attributes, `parse_nested_meta`, non-`full` `Expr`,
    `ToTokens`, `Spanned` and `split_for_impl`.
    Gate: `tools/syn-compare`, extended to the facade, finds no differences in
@@ -194,9 +211,18 @@ The facade brings all of those back, and port A does not predict the cost
 because its shim is much smaller. If the size win disappears, drop the facade
 and keep the lossless core for the native API.
 
-## Next step
+## Next decision
 
-Stage 2, starting with `parse_macro_input!` and a small procedural macro built
-on the kernel. It tests the kernel with real compiler tokens, and gives the
-first size and build-time numbers against syn. If those are already bad, we
-know before writing the grammar.
+The kernel gives no reason to expect a faster or smaller facade, and the `dev`
+budget for the grammar looks out of reach. Before writing the grammar:
+
+1. **Try the kernel without winnow.** If it compiles in about the same time as
+   syn's kernel, that shows what winnow costs. `ParseBuffer` and the tokens
+   barely use winnow, so this is a small change. The grammar would then have to
+   be written without winnow too, or pay for it again.
+2. **Port one grammar slice**, such as types and paths, and compile it against
+   the budget. Stop if it takes more than its share.
+
+If neither gives a gain, the facade is still a way to migrate, but not to save
+time or space. The lossless buffer is then worth keeping for the native API,
+where the gains have to come from a smaller API.

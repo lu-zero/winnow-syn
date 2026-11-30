@@ -10,7 +10,7 @@ built. Work happens on the `main` branch.
 
 ```
 cargo test --offline                 # library, integration, compile-fail and conformance tests
-cargo test --offline -p winnow-syn-compat   # the facade against real syn
+cargo test --offline -p winnow-syn-compat -p compiler-check   # the facade against syn, also in rustc
 cargo fmt --check                    # rustfmt gate
 cargo run --offline --example bench  # parse cost: syn vs winnow-syn
 cargo build --release --offline -p demo-full -p demo-attrs   # feature-gated dylibs
@@ -50,6 +50,8 @@ macro example that cannot run in this crate.
   deser, and smoke tests. Unit tests live in `#[cfg(test)] mod tests`.
 - `compat/` — `winnow-syn-compat`, the syn 3 facade described in
   `docs/SYN-FACADE.md`; it does not depend on the library.
+  `compat/compiler-check/` compares it with syn inside rustc, unpublished.
+- `bench/facade/` — a separate workspace that measures the facade against syn.
 - `tools/syn-compare/` — the comparison with syn on real crates, unpublished.
 - `size-demo/` — proc-macro dylibs built with `attrs` only and with `full`,
   unpublished; `examples/` — AST dump and parse benchmark, unpublished.
@@ -62,6 +64,8 @@ The product is a faster, smaller derive, not faster generated code: user
 binaries and runtime are identical by design. These rules decide between
 designs.
 
+- **Use one optimization level.** Plain `--release` does not optimize a macro's
+  dependencies. Set `build-override` so that every crate gets the same level.
 - **Measure, then quote.** Every performance claim goes in
   `../deserde-test/derive-check/BENCH.md`; a `perf:` commit quotes its numbers.
   Compare only on the same host and toolchain, and say whether the cargo cache

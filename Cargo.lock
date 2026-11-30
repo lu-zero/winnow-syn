@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "compiler-check"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+ "winnow-syn-compat",
+]
+
+[[package]]
 name = "demo-attrs"
 version = "0.1.0"
 dependencies = [
