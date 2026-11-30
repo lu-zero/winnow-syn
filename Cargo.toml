@@ -30,6 +30,7 @@ syn = { version = "=3.0.6", features = ["full"] }
 
 [workspace]
 members = [
+    "compat",
     "deser-derive",
     "size-demo/demo-attrs",
     "size-demo/demo-full",

@@ -27,6 +27,10 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       expressions round-trip; the rest are rejected and none differ. 98.96% of
       items and all patterns are accepted, but their output is not compared.
       [`tools/syn-compare`](../tools/syn-compare/README.md) reproduces both.
+- [x] syn facade, stage 1: the parsing kernel (`compat/`) gives the same values
+      and error spans as syn 3.0.6 for the same client source. It has no
+      grammar yet, and its size and build time are not measured. See
+      [SYN-FACADE.md](./SYN-FACADE.md).
 - [x] Semantics and codegen: direction filtering, level/kind validation,
       forwarding checks, `Self`/cycle checks, `_` rewriting, `default`/`repr`
       transforms, `rename_all`, `Spanned` helpers, a 17-case compile-fail

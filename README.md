@@ -152,6 +152,7 @@ change radically before it should be depended on.
 - [docs/ARGS-BENCH.md](docs/ARGS-BENCH.md) — syn vs winnow-syn benchmark for the args port
 - [docs/ARGS-NATIVE-COMPARE.md](docs/ARGS-NATIVE-COMPARE.md) — syn / shim / native three-way comparison
 - [docs/DESER-NATIVE-COMPARE.md](docs/DESER-NATIVE-COMPARE.md) — native deser-derive comparison
+- [docs/SYN-FACADE.md](docs/SYN-FACADE.md) — the syn 3 facade in `compat/`, a migration aid
 - [tools/syn-compare](tools/syn-compare/README.md) — compares results with syn on real crates
 - [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
 
