@@ -42,7 +42,11 @@ pub enum Type {
         bang: Span,
         args: TokenStream,
     },
+    /// `unsafe extern "C" fn(A) -> B`.  Parameter names are dropped: they are
+    /// not part of the type.
     BareFn {
+        unsafety: bool,
+        abi: Option<FnAbi>,
         inputs: Vec<Type>,
         output: Option<Box<Type>>,
     },
@@ -62,6 +66,8 @@ pub enum Type {
         lifetimes: Vec<Ident>,
         inner: Box<Type>,
     },
+    /// `'a`, used in bound lists.
+    Lifetime(Ident),
     /// `?Trait`, used in bound lists.
     Maybe(Box<Type>),
     /// `<T as Trait>::Assoc`: a qualified path in type position.
@@ -78,6 +84,13 @@ pub enum Type {
     Infer,
     /// Anything outside the subset, kept verbatim.
     Opaque(TokenStream),
+}
+
+/// The `extern "C"` of a fn pointer; the name is optional.
+#[derive(Debug, Clone)]
+pub struct FnAbi {
+    pub span: Span,
+    pub name: Option<Literal>,
 }
 
 impl Type {
@@ -119,7 +132,7 @@ impl Type {
                     Err(_) => idents_from_tokens(len, out),
                 }
             }
-            Type::BareFn { inputs, output } => {
+            Type::BareFn { inputs, output, .. } => {
                 for ty in inputs {
                     ty.collect_idents(out);
                 }
@@ -148,6 +161,7 @@ impl Type {
                 out.extend(lifetimes.iter().cloned());
                 inner.collect_idents(out);
             }
+            Type::Lifetime(ident) => out.push(ident.clone()),
             Type::Maybe(inner) => inner.collect_idents(out),
             Type::Qualified {
                 qself,
@@ -180,7 +194,7 @@ impl Type {
             | Type::Paren(inner) => inner.span(),
             Type::SelfType => Span::call_site(),
             Type::Macro { bang, .. } => *bang,
-            Type::AssocBinding { ident, .. } => ident.span(),
+            Type::AssocBinding { ident, .. } | Type::Lifetime(ident) => ident.span(),
             Type::Forall { inner, .. } | Type::Maybe(inner) => inner.span(),
             Type::Qualified { qself, .. } => qself.span(),
             Type::Tuple(tys) | Type::TraitObject(tys) | Type::ImplTrait(tys) => {
@@ -320,12 +334,78 @@ fn comma_separated_types(input: &mut Input<'_>) -> PResult<Vec<Type>> {
         if part.is_empty() {
             continue;
         }
-        let mut input: Input<'_> = &part;
-        out.push(ty(&mut input)?);
+        let mut part: Input<'_> = &part;
+        out.push(ty(&mut part)?);
+        if !part.is_empty() {
+            return Err(ErrMode::Backtrack(SpanError::at(&part, "`,`")));
+        }
     }
     // The list parser consumes the whole slice it was handed.
     *input = &[];
     Ok(out)
+}
+
+/// The parameters of a fn pointer; each may be named (`x: u8`).
+fn bare_fn_params(input: &mut Input<'_>) -> PResult<Vec<Type>> {
+    let mut out = Vec::new();
+    for part in split_commas(input) {
+        if part.is_empty() {
+            continue;
+        }
+        let mut part: Input<'_> = &part;
+        if let [TokenTree::Ident(_), colon, rest @ ..] = part {
+            // `x: T` and `x: ::a::T`, but not the path `x::T`.
+            let colons = rest.iter().take_while(|tt| is_punct(tt, ':')).count();
+            if is_punct(colon, ':') && colons != 1 {
+                part = rest;
+            }
+        }
+        out.push(ty(&mut part)?);
+        if !part.is_empty() {
+            return Err(ErrMode::Backtrack(SpanError::at(&part, "`,`")));
+        }
+    }
+    *input = &[];
+    Ok(out)
+}
+
+/// `(A, B) -> C`, after `fn`.
+fn bare_fn(input: &mut Input<'_>) -> PResult<Type> {
+    let unsafety = input.first().is_some_and(|tt| is_kw(tt, "unsafe"));
+    if unsafety {
+        *input = &input[1..];
+    }
+    let mut abi = None;
+    if let Some(tt) = input.first().filter(|tt| is_kw(tt, "extern")) {
+        let span = tt.span();
+        *input = &input[1..];
+        let name = match input.first() {
+            Some(TokenTree::Literal(lit)) => {
+                *input = &input[1..];
+                Some(lit.clone())
+            }
+            _ => None,
+        };
+        abi = Some(FnAbi { span, name });
+    }
+    keyword("fn").parse_next(input)?;
+    let inputs = group_with(Delimiter::Parenthesis, bare_fn_params)(input)?;
+    Ok(Type::BareFn {
+        unsafety,
+        abi,
+        inputs,
+        output: return_type(input)?,
+    })
+}
+
+/// An optional `-> T`.
+pub(crate) fn return_type(input: &mut Input<'_>) -> PResult<Option<Box<Type>>> {
+    if input.len() >= 2 && is_punct(&input[0], '-') && is_punct(&input[1], '>') {
+        *input = &input[2..];
+        Ok(Some(Box::new(ty(input)?)))
+    } else {
+        Ok(None)
+    }
 }
 
 #[cfg(not(feature = "paths"))]
@@ -498,7 +578,7 @@ fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
             .map(convert_segment)
             .collect::<PResult<Vec<_>>>()?;
         Some(PathType {
-            leading_colon: false,
+            leading_colon: q.trait_leading_colon,
             segments,
         })
     };
@@ -652,16 +732,7 @@ fn find_binop(parts: &[TokenTree]) -> Option<(usize, char)> {
 /// Parse one bound: a lifetime, an optional `?` trait, or an ordinary type.
 fn one_bound(input: &mut Input<'_>) -> PResult<Type> {
     if input.first().is_some_and(|tt| is_punct(tt, '\'')) {
-        // Lifetime bounds keep the historical `Path(ident)` encoding used by
-        // `generics.rs` and the derive's bound analysis.
-        let l = lifetime(input)?;
-        return Ok(Type::Path(PathType {
-            leading_colon: false,
-            segments: vec![PathSegment {
-                ident: l,
-                args: Vec::new(),
-            }],
-        }));
+        return Ok(Type::Lifetime(lifetime(input)?));
     }
     if input.first().is_some_and(|tt| is_punct(tt, '?')) {
         *input = &input[1..];
@@ -744,12 +815,7 @@ fn path_or_macro_type(input: &mut Input<'_>) -> PResult<Type> {
         let inputs = group_with(Delimiter::Parenthesis, |input: &mut Input<'_>| {
             comma_separated_types(input)
         })(input)?;
-        let output = if input.len() >= 2 && is_punct(&input[0], '-') && is_punct(&input[1], '>') {
-            *input = &input[2..];
-            Some(Box::new(ty(input)?))
-        } else {
-            None
-        };
+        let output = return_type(input)?;
         Ok(Type::TraitFn {
             path,
             inputs,
@@ -809,10 +875,16 @@ pub fn ty(input: &mut Input<'_>) -> PResult<Type> {
             })
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
-            group_with(Delimiter::Parenthesis, |input: &mut Input<'_>| {
-                comma_separated_types(input)
-            })(input)
-            .map(Type::Tuple)
+            let (mut tys, trailing_comma) =
+                group_with(Delimiter::Parenthesis, |input: &mut Input<'_>| {
+                    let trailing_comma = input.last().is_some_and(|tt| is_punct(tt, ','));
+                    Ok((comma_separated_types(input)?, trailing_comma))
+                })(input)?;
+            Ok(if tys.len() == 1 && !trailing_comma {
+                Type::Paren(Box::new(tys.remove(0)))
+            } else {
+                Type::Tuple(tys)
+            })
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => {
             let (elem, len): (Type, Option<TokenStream>) =
@@ -851,20 +923,8 @@ pub fn ty(input: &mut Input<'_>) -> PResult<Type> {
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '<' => qualified_type(input),
         Some(TokenTree::Ident(i)) if i == "for" => for_type(input),
-        Some(TokenTree::Ident(i)) if i == "fn" => {
-            *input = &input[1..];
-            let inputs = group_with(Delimiter::Parenthesis, |input: &mut Input<'_>| {
-                comma_separated_types(input)
-            })(input)?;
-            let output = if input.len() >= 2 && is_punct(&input[0], '-') && is_punct(&input[1], '>')
-            {
-                *input = &input[2..];
-                Some(Box::new(ty(input)?))
-            } else {
-                None
-            };
-            Ok(Type::BareFn { inputs, output })
-        }
+        Some(TokenTree::Ident(i)) if i == "fn" || i == "unsafe" || i == "extern" => bare_fn(input),
+        Some(TokenTree::Punct(p)) if p.as_char() == '\'' => lifetime(input).map(Type::Lifetime),
         Some(TokenTree::Ident(i)) if i == "dyn" || i == "impl" => {
             let is_dyn = i == "dyn";
             *input = &input[1..];

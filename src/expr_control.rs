@@ -441,6 +441,7 @@ fn parse_async(input: &mut Input<'_>) -> PResult<Expr> {
     } else {
         Ok(Expr::Async {
             span,
+            move_span,
             expr: Box::new(Expr::Block(parse_block(input)?)),
         })
     }
@@ -472,16 +473,18 @@ fn parse_closure(
             raw.push(tt.clone());
             *input = &input[1..];
         }
-        params = split_expr_commas(&raw)
+        params = split_commas(&raw)
             .into_iter()
             .map(|tokens| tokens.into_iter().collect())
             .collect();
     }
+    let output = crate::ty::return_type(input)?;
     Ok(Expr::Closure {
         span,
         async_span,
         move_span,
         params,
+        output,
         body: Box::new(expr(input)?),
     })
 }

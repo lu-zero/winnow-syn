@@ -26,6 +26,8 @@ pub struct QSelf {
     pub ty: TokenStream,
     /// Segments of the trait after `as`; empty for `<T>::Assoc`.
     pub trait_path: Vec<PathSegment>,
+    /// Whether the trait path starts with `::`.
+    pub trait_leading_colon: bool,
     /// How many leading [`Path::segments`] belong to the trait.
     pub position: usize,
     /// Span of the opening `<`.
@@ -480,9 +482,10 @@ pub fn path(input: &mut Input<'_>) -> PResult<Path> {
             )));
         }
         let mut trait_segments = Vec::new();
+        let trait_leading_colon = at_double_colon(trait_tokens);
         if !trait_tokens.is_empty() {
             let mut sub: Input<'_> = trait_tokens;
-            if at_double_colon(&sub) {
+            if trait_leading_colon {
                 sub = &sub[2..];
             }
             trait_segments = parse_segments(&mut sub)?;
@@ -503,6 +506,7 @@ pub fn path(input: &mut Input<'_>) -> PResult<Path> {
             qself: Some(QSelf {
                 ty: tokens_of(ty_tokens),
                 trait_path: trait_segments,
+                trait_leading_colon,
                 position,
                 span: qspan,
             }),

@@ -487,11 +487,18 @@ fn parse_postfix(input: &mut Input<'_>) -> PResult<Expr> {
                     Member::Named(name)
                 }
                 Some(TokenTree::Literal(l)) => {
-                    let index = l.clone();
+                    let (text, span) = (l.to_string(), l.span());
                     *input = &input[1..];
-                    Member::Unnamed {
-                        span: l.span(),
-                        index,
+                    // `t.0.1` is lexed with one float literal, `0.1`.
+                    if let Some((outer, inner)) = text.split_once('.') {
+                        expr = Expr::Field {
+                            base: Box::new(expr),
+                            dot,
+                            member: tuple_index(outer, span)?,
+                        };
+                        tuple_index(inner, span)?
+                    } else {
+                        tuple_index(&text, span)?
                     }
                 }
                 _ => {
@@ -511,6 +518,15 @@ fn parse_postfix(input: &mut Input<'_>) -> PResult<Expr> {
         break;
     }
     Ok(expr)
+}
+
+fn tuple_index(text: &str, span: Span) -> PResult<Member> {
+    let index = text
+        .parse::<usize>()
+        .map_err(|_| ErrMode::Backtrack(SpanError::new(span, "tuple index")))?;
+    let mut index = Literal::usize_unsuffixed(index);
+    index.set_span(span);
+    Ok(Member::Unnamed { index, span })
 }
 
 fn parse_atom(input: &mut Input<'_>) -> PResult<Expr> {
@@ -592,24 +608,23 @@ fn path_atom(input: &mut Input<'_>) -> PResult<Expr> {
 fn struct_literal(path: PathType, input: &mut Input<'_>) -> PResult<Expr> {
     let (brace, inner) = eat_group(input, Delimiter::Brace)?;
     let mut fields = Vec::new();
+    let mut dot2 = None;
     let mut rest = None;
-    for part in split_expr_commas(&inner) {
-        if part.is_empty() {
-            continue;
-        }
-        let mut slice: Input<'_> = &part;
-        if is_punct(&slice[0], '.') && slice.len() >= 2 && is_punct(&slice[1], '.') {
-            slice = &slice[2..];
+    let mut slice: Input<'_> = &inner;
+    while !slice.is_empty() {
+        let span = slice[0].span();
+        dot2 = eat_puncts(&mut slice, &['.', '.']);
+        if dot2.is_some() {
             if !slice.is_empty() {
                 rest = Some(Box::new(parse_part(slice)?));
             }
-            continue;
+            break;
         }
         let ident = crate::ident(&mut slice)?;
         let member = Member::Named(ident.clone());
         let colon = eat_punct(&mut slice, ':');
         let expr = if colon.is_some() {
-            parse_part(slice)?
+            comma_expr(&mut slice)?
         } else {
             // Field shorthand: `Foo { x }` is `Foo { x: x }`.
             Expr::Path(PathType {
@@ -624,33 +639,22 @@ fn struct_literal(path: PathType, input: &mut Input<'_>) -> PResult<Expr> {
             member,
             colon,
             expr,
-            span: part[0].span(),
+            span,
         });
+        eat_comma(&mut slice)?;
     }
     Ok(Expr::Struct {
         path,
         brace,
         fields,
+        dot2,
         rest,
     })
 }
 
 fn paren_or_tuple(input: &mut Input<'_>) -> PResult<Expr> {
     let (span, inner) = eat_group(input, Delimiter::Parenthesis)?;
-    let parts = split_expr_commas(&inner);
-    if inner.is_empty() {
-        return Ok(Expr::Tuple {
-            span,
-            elems: Vec::new(),
-        });
-    }
-    let trailing_comma = parts.last().is_some_and(|p| p.is_empty());
-    let mut elems = Vec::new();
-    for part in parts {
-        if !part.is_empty() {
-            elems.push(parse_part(&part)?);
-        }
-    }
+    let (mut elems, trailing_comma) = comma_exprs(&inner)?;
     if elems.len() == 1 && !trailing_comma {
         Ok(Expr::Paren {
             span,
@@ -690,12 +694,7 @@ fn array(input: &mut Input<'_>) -> PResult<Expr> {
             len: Box::new(len),
         });
     }
-    let mut elems = Vec::new();
-    for part in split_expr_commas(&inner) {
-        if !part.is_empty() {
-            elems.push(parse_part(&part)?);
-        }
-    }
+    let (elems, _) = comma_exprs(&inner)?;
     Ok(Expr::Array { span, elems })
 }
 

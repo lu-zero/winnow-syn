@@ -228,7 +228,7 @@ impl TokenSpans for crate::ty::Type {
                 bang.collect_token_spans(out);
                 args.collect_token_spans(out);
             }
-            Type::BareFn { inputs, output } | Type::TraitFn { inputs, output, .. } => {
+            Type::BareFn { inputs, output, .. } | Type::TraitFn { inputs, output, .. } => {
                 inputs.collect_token_spans(out);
                 output.collect_token_spans(out);
             }
@@ -240,6 +240,7 @@ impl TokenSpans for crate::ty::Type {
                 lifetimes.collect_token_spans(out);
                 inner.collect_token_spans(out);
             }
+            Type::Lifetime(ident) => ident.collect_token_spans(out),
             Type::Maybe(inner) => inner.collect_token_spans(out),
             Type::Qualified {
                 qself,
@@ -477,11 +478,13 @@ impl TokenSpans for crate::expr::Expr {
                 path,
                 brace,
                 fields,
+                dot2,
                 rest,
             } => {
                 path.collect_token_spans(out);
                 brace.collect_token_spans(out);
                 fields.collect_token_spans(out);
+                dot2.collect_token_spans(out);
                 rest.collect_token_spans(out);
             }
             Expr::Block(block) => block.collect_token_spans(out),
@@ -490,12 +493,14 @@ impl TokenSpans for crate::expr::Expr {
                 async_span,
                 move_span,
                 params,
+                output,
                 body,
             } => {
                 span.collect_token_spans(out);
                 async_span.collect_token_spans(out);
                 move_span.collect_token_spans(out);
                 params.collect_token_spans(out);
+                output.collect_token_spans(out);
                 body.collect_token_spans(out);
             }
             Expr::If {
@@ -547,9 +552,16 @@ impl TokenSpans for crate::expr::Expr {
                 label.collect_token_spans(out);
                 expr.collect_token_spans(out);
             }
-            Expr::Async { span, expr }
-            | Expr::TryBlock { span, expr }
-            | Expr::Unsafe { span, expr } => {
+            Expr::Async {
+                span,
+                move_span,
+                expr,
+            } => {
+                span.collect_token_spans(out);
+                move_span.collect_token_spans(out);
+                expr.collect_token_spans(out);
+            }
+            Expr::TryBlock { span, expr } | Expr::Unsafe { span, expr } => {
                 span.collect_token_spans(out);
                 expr.collect_token_spans(out);
             }

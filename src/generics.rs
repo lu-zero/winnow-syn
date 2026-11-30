@@ -6,7 +6,7 @@
 //! legacy view is derived from it so there is only one grammar to maintain.
 
 use crate::path::{angle_inner, idents_in};
-use crate::ty::{ty, PathSegment, PathType, Type};
+use crate::ty::{ty, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 
@@ -14,6 +14,18 @@ use proc_macro2::{Punct, Spacing};
 pub struct Generics {
     pub params: Vec<GenericParam>,
     pub where_clause: Option<WhereClause>,
+}
+
+impl Generics {
+    /// Add a `where` clause that was written apart from the parameter list.
+    #[cfg(feature = "derive")]
+    pub(crate) fn extend_where(&mut self, clause: Option<WhereClause>) {
+        match (&mut self.where_clause, clause) {
+            (Some(own), Some(clause)) => own.predicates.extend(clause.predicates),
+            (own @ None, clause) => *own = clause,
+            (Some(_), None) => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -317,7 +329,7 @@ fn parse_bound(input: &mut Input<'_>) -> PResult<Bound> {
         *input = &input[1..];
         let (inner, _) = angle_inner(input)?;
         let lifetimes = parse_lifetime_list(&inner)?;
-        let rest = take_until(input, &['+', ',']);
+        let rest = take_until(input, &['+', ',', '=']);
         if rest.is_empty() {
             return Err(ErrMode::Backtrack(SpanError::at(
                 &*input,
@@ -332,8 +344,6 @@ fn parse_bound(input: &mut Input<'_>) -> PResult<Bound> {
             bounds,
         });
     }
-    // A lifetime bound (`T: 'a`) is represented by a synthetic path segment,
-    // matching what `ty::bounds` used to produce.
     if input.len() >= 2 && is_punct(&input[0], '\'') && matches!(input[1], TokenTree::Ident(_)) {
         let lt = input[1].clone();
         *input = &input[2..];
@@ -342,7 +352,7 @@ fn parse_bound(input: &mut Input<'_>) -> PResult<Bound> {
         }
         unreachable!()
     }
-    let tokens = take_until(input, &['+', ',']);
+    let tokens = take_until(input, &['+', ',', '=']);
     if tokens.is_empty() {
         return Err(ErrMode::Backtrack(SpanError::at(&*input, "bound")));
     }
@@ -517,23 +527,26 @@ fn ty_from_tokens(tokens: &TokenStream) -> Type {
 
 fn bound_to_type(bound: &Bound) -> Type {
     match bound {
-        Bound::Lifetime(lt) => Type::Path(PathType {
-            leading_colon: false,
-            segments: vec![PathSegment {
-                ident: lt.clone(),
-                args: Vec::new(),
-            }],
-        }),
+        Bound::Lifetime(lt) => Type::Lifetime(lt.clone()),
         _ => ty_from_tokens(&bound.tokens()),
     }
 }
 
 fn to_legacy(ext: &GenericsExt) -> Generics {
     let mut params = Vec::new();
+    let mut predicates = Vec::new();
     for p in &ext.params {
         match p {
-            GenericParamExt::Lifetime { ident, .. } => {
+            GenericParamExt::Lifetime { ident, bounds } => {
                 params.push(GenericParam::Lifetime(ident.clone()));
+                // `GenericParam` has no room for `'b: 'a`, so it moves to the
+                // equivalent where predicate.
+                if !bounds.is_empty() {
+                    predicates.push(WherePredicate {
+                        bounded: Type::Lifetime(ident.clone()),
+                        bounds: bounds.iter().cloned().map(Type::Lifetime).collect(),
+                    });
+                }
             }
             GenericParamExt::Type { ident, bounds, .. } => params.push(GenericParam::Type {
                 ident: ident.clone(),
@@ -545,23 +558,13 @@ fn to_legacy(ext: &GenericsExt) -> Generics {
             }),
         }
     }
-    let where_clause = if ext.where_predicates.is_empty() {
-        None
-    } else {
-        Some(WhereClause {
-            predicates: ext
-                .where_predicates
-                .iter()
-                .map(|p| WherePredicate {
-                    bounded: ty_from_tokens(&p.bounded),
-                    bounds: p.bounds.iter().map(bound_to_type).collect(),
-                })
-                .collect(),
-        })
-    };
+    predicates.extend(ext.where_predicates.iter().map(|p| WherePredicate {
+        bounded: ty_from_tokens(&p.bounded),
+        bounds: p.bounds.iter().map(bound_to_type).collect(),
+    }));
     Generics {
         params,
-        where_clause,
+        where_clause: (!predicates.is_empty()).then_some(WhereClause { predicates }),
     }
 }
 

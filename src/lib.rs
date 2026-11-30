@@ -149,20 +149,64 @@ pub fn group_with<O>(
     }
 }
 
+/// Angle-bracket depth for scans over type-like tokens.  The `>` of `->` closes
+/// nothing, and a `<` after a literal is an operator (`1 << 2`).
+#[derive(Default)]
+pub(crate) struct Angles {
+    pub(crate) depth: usize,
+    prev: PrevToken,
+}
+
+#[derive(Default, PartialEq)]
+enum PrevToken {
+    #[default]
+    Other,
+    Literal,
+    Dash,
+    /// A `<` that opened nothing; a second one is the rest of `<<`.
+    OperatorLt,
+}
+
+impl Angles {
+    pub(crate) fn step(&mut self, tt: &TokenTree) {
+        self.prev = match tt {
+            TokenTree::Literal(_) => PrevToken::Literal,
+            TokenTree::Punct(p) => match p.as_char() {
+                '<' if matches!(self.prev, PrevToken::Literal | PrevToken::OperatorLt) => {
+                    PrevToken::OperatorLt
+                }
+                '<' => {
+                    self.depth += 1;
+                    PrevToken::Other
+                }
+                '>' => {
+                    if self.prev != PrevToken::Dash {
+                        self.depth = self.depth.saturating_sub(1);
+                    }
+                    PrevToken::Other
+                }
+                '-' => PrevToken::Dash,
+                _ => PrevToken::Other,
+            },
+            _ => PrevToken::Other,
+        };
+    }
+}
+
+fn is_comma(tt: &TokenTree) -> bool {
+    matches!(tt, TokenTree::Punct(p) if p.as_char() == ',')
+}
+
 /// Consume a raw token stream up to a top-level comma or end of input.
 /// Angle brackets and groups are tracked so generic arguments stay intact.
 pub fn raw_until_comma(input: &mut Input<'_>) -> PResult<TokenStream> {
     let mut out = TokenStream::new();
-    let mut angles = 0usize;
+    let mut angles = Angles::default();
     while let Some(tt) = input.first() {
-        if let TokenTree::Punct(p) = tt {
-            match p.as_char() {
-                ',' if angles == 0 => break,
-                '<' => angles += 1,
-                '>' if angles > 0 => angles -= 1,
-                _ => {}
-            }
+        if angles.depth == 0 && is_comma(tt) {
+            break;
         }
+        angles.step(tt);
         out.extend(std::iter::once(input[0].clone()));
         *input = &input[1..];
     }
@@ -173,19 +217,13 @@ pub fn raw_until_comma(input: &mut Input<'_>) -> PResult<TokenStream> {
 pub fn split_commas(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
     let mut parts = Vec::new();
     let mut current = Vec::new();
-    let mut angles = 0usize;
+    let mut angles = Angles::default();
     for tt in tokens {
-        if let TokenTree::Punct(p) = tt {
-            match p.as_char() {
-                ',' if angles == 0 => {
-                    parts.push(std::mem::take(&mut current));
-                    continue;
-                }
-                '<' => angles += 1,
-                '>' if angles > 0 => angles -= 1,
-                _ => {}
-            }
+        if angles.depth == 0 && is_comma(tt) {
+            parts.push(std::mem::take(&mut current));
+            continue;
         }
+        angles.step(tt);
         current.push(tt.clone());
     }
     if !current.is_empty() || !parts.is_empty() {
@@ -196,23 +234,18 @@ pub fn split_commas(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
 
 /// Consume a balanced `< ... >` sequence, returning its inner tokens.
 pub fn angle_args(input: &mut Input<'_>) -> PResult<Vec<TokenTree>> {
+    let tokens = *input;
     punct('<').parse_next(input)?;
+    let mut angles = Angles::default();
+    angles.step(&tokens[0]);
     let mut out = Vec::new();
-    let mut depth = 1usize;
     while let Some(tt) = input.first() {
-        match tt {
-            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
-            TokenTree::Punct(p) if p.as_char() == '>' => {
-                depth -= 1;
-                if depth == 0 {
-                    *input = &input[1..];
-                    return Ok(out);
-                }
-            }
-            _ => {}
+        angles.step(tt);
+        *input = &input[1..];
+        if angles.depth == 0 {
+            return Ok(out);
         }
         out.push(tt.clone());
-        *input = &input[1..];
     }
     Err(ErrMode::Backtrack(SpanError::at(&*input, "`>`")))
 }
@@ -250,6 +283,8 @@ pub mod expr;
 pub mod generics;
 #[cfg(feature = "item")]
 pub mod item;
+#[cfg(any(feature = "attrs", feature = "expr"))]
+mod lit;
 #[cfg(feature = "meta")]
 pub mod meta;
 #[cfg(feature = "pat")]

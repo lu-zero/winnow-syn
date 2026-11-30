@@ -426,16 +426,10 @@ fn tokens_to_stream(tokens: &[TokenTree]) -> TokenStream {
 /// First top-level token matching `pred`; angle brackets and groups are
 /// skipped so generic arguments do not hide separators.
 fn top_pos(tokens: &[TokenTree], pred: impl Fn(&TokenTree) -> bool) -> Option<usize> {
-    let mut angles = 0usize;
+    let mut angles = Angles::default();
     for (i, tt) in tokens.iter().enumerate() {
-        if let TokenTree::Punct(p) = tt {
-            match p.as_char() {
-                '<' => angles += 1,
-                '>' if angles > 0 => angles -= 1,
-                _ => {}
-            }
-        }
-        if angles == 0 && pred(tt) {
+        angles.step(tt);
+        if angles.depth == 0 && pred(tt) {
             return Some(i);
         }
     }
@@ -913,7 +907,7 @@ fn parse_fn(input: &mut Input<'_>) -> PResult<FnItem> {
     } else {
         None
     };
-    generics.where_clause = where_from(&input[..body_end(input)])?;
+    generics.extend_where(where_from(&input[..body_end(input)])?);
     let end = body_end(input);
     *input = &input[end..];
     let body = match input.first() {
@@ -1023,7 +1017,7 @@ fn parse_trait(input: &mut Input<'_>) -> PResult<TraitItem> {
         Vec::new()
     };
     let end = body_end(input);
-    generics.where_clause = where_from(&input[..end])?;
+    generics.extend_where(where_from(&input[..end])?);
     *input = &input[end..];
     let inner = expect_brace(input)?.stream();
     Ok(TraitItem {
@@ -1065,7 +1059,7 @@ fn parse_impl(input: &mut Input<'_>) -> PResult<ImplItem> {
             (None, self_ty, where_clause)
         };
     let mut generics = generics;
-    generics.where_clause = where_clause;
+    generics.extend_where(where_clause);
     *input = &input[end..];
     let inner = expect_brace(input)?.stream();
     Ok(ImplItem {
@@ -1093,7 +1087,7 @@ fn parse_type_alias(input: &mut Input<'_>) -> PResult<TypeItem> {
         }
         _ => None,
     };
-    generics.where_clause = where_from(head)?;
+    generics.extend_where(where_from(head)?);
     *input = &input[end..];
     eat_punct(input, ';');
     Ok(TypeItem {

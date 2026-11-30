@@ -1,7 +1,7 @@
 # Parallel build plan for winnow-syn
 
 This is the workload plan for scaling the crate from the current 14-test
-subset to the full grammar inventory in [CHECKLIST.md](./CHECKLIST.md).
+subset to the full grammar; [CHECKLIST.md](./CHECKLIST.md) has the current status.
 The plan is written before any pool is launched so the parallelism can be
 gauged and the boundaries agreed first.
 

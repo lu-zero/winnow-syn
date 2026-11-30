@@ -75,7 +75,7 @@ winnow-syn = { path = "path/to/winnow-syn", default-features = false, features =
 ## Verification
 
 ```sh
-cargo test --offline           # 134 library + 7 integration tests
+cargo test --offline           # 136 library + 25 integration tests
 cargo fmt --check
 cargo run --offline --example show
 cargo run --release --offline --example bench -- 20000
@@ -133,8 +133,8 @@ change radically before it should be depended on.
 
 ## The larger build
 
-- [docs/CHECKLIST.md](docs/CHECKLIST.md) — what exists, what is missing for
-  deser, the full Rust grammar inventory, and the attribute dependency map
+- [docs/CHECKLIST.md](docs/CHECKLIST.md) — what exists, what is missing,
+  the comparison with syn, and the attribute dependency map
 - [docs/PLAN.md](docs/PLAN.md) — work packages, wave structure, agent counts
   and the parallelism estimate (9 primaries, up to 18 children, depth capped
   at two)
@@ -154,7 +154,7 @@ change radically before it should be depended on.
 - [docs/DESER-NATIVE-COMPARE.md](docs/DESER-NATIVE-COMPARE.md) — native deser-derive comparison
 - [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
 
-Current status: 134 library + 7 integration tests pass, the full `deser`
+Current status: 136 library + 25 integration tests pass, the full `deser`
 checkout parses (1356 attributes, 1681 derive-shaped items), and `quote!`
 emission covers structs and all four enum representations. Both derive ports
 pass their copied suites against the released 0.10.2 and 0.6.5 crates.

@@ -6,7 +6,8 @@
 //! sibling modules: `expr_ops` owns postfix/operator/aggregate forms and
 //! `expr_control` owns blocks, closures and control flow.
 
-use crate::ty::{path_type, PathType};
+pub use crate::lit::unquote;
+use crate::ty::{path_type, PathType, Type};
 use crate::*;
 
 #[path = "expr_control.rs"]
@@ -386,6 +387,8 @@ pub enum Expr {
         path: PathType,
         brace: Span,
         fields: Vec<StructField>,
+        /// The `..`, which may have no `rest` in a destructuring assignment.
+        dot2: Option<Span>,
         rest: Option<Box<Expr>>,
     },
     Block(Block),
@@ -396,6 +399,7 @@ pub enum Expr {
         async_span: Option<Span>,
         move_span: Option<Span>,
         params: Vec<TokenStream>,
+        output: Option<Box<Type>>,
         body: Box<Expr>,
     },
     If {
@@ -446,6 +450,7 @@ pub enum Expr {
     },
     Async {
         span: Span,
+        move_span: Option<Span>,
         expr: Box<Expr>,
     },
     TryBlock {
@@ -471,47 +476,6 @@ pub enum Expr {
         span: Span,
         block: Block,
     },
-}
-
-/// Unquote a string literal, handling raw strings and common escapes.
-pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
-    let raw = tokens.to_string();
-    // raw string: r"...", r#"..."#, r##"..."##
-    if let Some(rest) = raw.strip_prefix('r') {
-        let hashes = rest.chars().take_while(|c| *c == '#').count();
-        let inner = &rest[hashes + 1..];
-        let suffix = format!("\"{}", "#".repeat(hashes));
-        if let Some(value) = inner.strip_suffix(&suffix) {
-            return Some(SharedStr::Owned(value.to_string()));
-        }
-    }
-    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
-        let body = &raw[1..raw.len() - 1];
-        let mut out = String::new();
-        let mut chars = body.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                match chars.next() {
-                    Some('n') => out.push('\n'),
-                    Some('r') => out.push('\r'),
-                    Some('t') => out.push('\t'),
-                    Some('0') => out.push('\0'),
-                    Some('\\') => out.push('\\'),
-                    Some('"') => out.push('"'),
-                    Some('\'') => out.push('\''),
-                    Some(other) => {
-                        out.push('\\');
-                        out.push(other);
-                    }
-                    None => out.push('\\'),
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        return Some(SharedStr::Owned(out));
-    }
-    None
 }
 
 pub(crate) fn lit_to_stream(lit: &Literal) -> TokenStream {
@@ -595,6 +559,20 @@ fn unquote_byte(text: &str) -> Option<u8> {
     bytes.next().is_none().then_some(value)
 }
 
+/// Whether a numeric literal is a float: `1.0` and `1e3`, but not `1usize` or
+/// `0xE5`.  As in syn, `1f32` is an integer literal with an `f32` suffix.
+fn is_float_text(text: &str) -> bool {
+    let text = text.strip_prefix('-').unwrap_or(text);
+    if ["0x", "0o", "0b"].iter().any(|p| text.starts_with(p)) {
+        return false;
+    }
+    let rest = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_');
+    if let Some(exponent) = rest.strip_prefix(['e', 'E']) {
+        return exponent.starts_with(|c: char| c.is_ascii_digit() || "+-_".contains(c));
+    }
+    rest.starts_with('.')
+}
+
 pub(crate) fn literal_expr(input: &mut Input<'_>) -> PResult<Expr> {
     let lit = crate::literal(input)?;
     let span = lit.span();
@@ -617,7 +595,7 @@ pub(crate) fn literal_expr(input: &mut Input<'_>) -> PResult<Expr> {
     } else {
         let is_str = text.starts_with('"') || text.starts_with("r\"") || text.starts_with("r#");
         let is_char = text.starts_with('\'');
-        let is_float = text.contains('.') || text.contains('e') || text.contains('E');
+        let is_float = is_float_text(&text);
         let value = if is_str {
             unquote(&lit_to_stream(&lit)).unwrap_or_else(|| SharedStr::Owned(text.clone()))
         } else {
@@ -749,14 +727,41 @@ pub(crate) fn parse_part(tokens: &[TokenTree]) -> PResult<Expr> {
 
 pub(crate) fn parse_args(input: &mut Input<'_>, delim: Delimiter) -> PResult<(Span, Vec<Expr>)> {
     let (span, inner) = eat_group(input, delim)?;
-    let mut args = Vec::new();
-    for part in split_expr_commas(&inner) {
-        if part.is_empty() {
-            continue;
-        }
-        args.push(parse_part(&part)?);
-    }
+    let (args, _) = comma_exprs(&inner)?;
     Ok((span, args))
+}
+
+/// Parse a whole comma-separated list, and whether it has a trailing comma.
+/// Each expression finds its own end: a comma can also belong to `f::<A, B>()`
+/// or to closure parameters.
+pub(crate) fn comma_exprs(tokens: &[TokenTree]) -> PResult<(Vec<Expr>, bool)> {
+    let mut input: Input<'_> = tokens;
+    let mut exprs = Vec::new();
+    let mut trailing_comma = false;
+    while !input.is_empty() {
+        exprs.push(comma_expr(&mut input)?);
+        trailing_comma = eat_comma(&mut input)?;
+    }
+    Ok((exprs, trailing_comma))
+}
+
+/// One non-empty expression of a comma-separated list.
+pub(crate) fn comma_expr(input: &mut Input<'_>) -> PResult<Expr> {
+    if input.is_empty() || is_punct(&input[0], ',') {
+        return Err(ErrMode::Backtrack(SpanError::at(input, "expression")));
+    }
+    expr(input)
+}
+
+/// The `,` after a list element; only the end of the list may replace it.
+pub(crate) fn eat_comma(input: &mut Input<'_>) -> PResult<bool> {
+    if eat_punct(input, ',').is_some() {
+        Ok(true)
+    } else if input.is_empty() {
+        Ok(false)
+    } else {
+        Err(ErrMode::Backtrack(SpanError::at(input, "`,`")))
+    }
 }
 
 /// Path parsing for expressions.  `ty::path_type` treats any `<` after an

@@ -63,7 +63,7 @@ pub fn derive_serialize(input: TokenStream) -> TokenStream {
 
 | pattern | syn | winnow-syn |
 |---|---|---|
-| Parse the macro input | `parse_macro_input!(input as DeriveInput)` | `derive_input(input.into())` → `PResult<DeriveInput>` |
+| Parse the macro input | `parse_macro_input!(input as DeriveInput)` | `derive_input_with_helpers(input.into(), &["deser"])` → `PResult<DeriveInput>` |
 | Parse a type | `syn::parse2::<syn::Type>(tokens)` | `ty::parse_type(tokens)` or `ty::ty(&mut input)` |
 | Parse an expression | `syn::parse2::<syn::Expr>(tokens)` | `expr::parse_expr(tokens)` or `expr::expr(&mut input)` |
 | Parse a pattern | `syn::parse2::<syn::Pat>(tokens)` | `pat::parse_pattern(tokens)` / `parse_pattern_with_guard` |

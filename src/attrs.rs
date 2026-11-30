@@ -1,5 +1,6 @@
 //! Feature `attrs`: outer/inner attributes and `#[deser(...)]` meta lists.
 
+pub use crate::lit::{unescape, unquote};
 use crate::*;
 
 /// A parsed `#[path(...)]` attribute.
@@ -71,126 +72,6 @@ impl MetaItem {
     }
 }
 
-/// Decode Rust escapes in the body of a string or character literal.
-///
-/// `\n`, `\r`, `\t`, `\0`, `\\`, `\"` and `\'` are decoded alongside `\xNN`
-/// and `\u{...}`.  Unknown or malformed escapes are preserved verbatim, so
-/// callers can still see the original spelling.
-pub fn unescape(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        i += 1;
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let Some(next) = chars.get(i).copied() else {
-            out.push('\\');
-            break;
-        };
-        match next {
-            'n' => {
-                out.push('\n');
-                i += 1;
-            }
-            'r' => {
-                out.push('\r');
-                i += 1;
-            }
-            't' => {
-                out.push('\t');
-                i += 1;
-            }
-            '0' => {
-                out.push('\0');
-                i += 1;
-            }
-            '\\' => {
-                out.push('\\');
-                i += 1;
-            }
-            '"' => {
-                out.push('"');
-                i += 1;
-            }
-            '\'' => {
-                out.push('\'');
-                i += 1;
-            }
-            'x' => {
-                let hi = chars.get(i + 1).and_then(|c| c.to_digit(16));
-                let lo = chars.get(i + 2).and_then(|c| c.to_digit(16));
-                if let (Some(hi), Some(lo)) = (hi, lo) {
-                    let value = hi * 16 + lo;
-                    out.push(char::from_u32(value).unwrap_or('\u{FFFD}'));
-                    i += 3;
-                } else {
-                    // Leave the `x` for the next iteration: `\xZZ` stays verbatim.
-                    out.push('\\');
-                }
-            }
-            'u' => {
-                let mut decoded = None;
-                if chars.get(i + 1) == Some(&'{') {
-                    let mut j = i + 2;
-                    let mut value = 0u32;
-                    let mut digits = 0;
-                    while j < chars.len() && chars[j] != '}' && digits < 6 {
-                        match chars[j].to_digit(16) {
-                            Some(digit) => {
-                                value = value * 16 + digit;
-                                digits += 1;
-                                j += 1;
-                            }
-                            None => break,
-                        }
-                    }
-                    if digits > 0 && chars.get(j) == Some(&'}') {
-                        decoded = char::from_u32(value).map(|ch| (ch, j + 1));
-                    }
-                }
-                if let Some((ch, end)) = decoded {
-                    out.push(ch);
-                    i = end;
-                } else {
-                    // Leave the `u` for the next iteration: malformed
-                    // `\u{...}` stays verbatim.
-                    out.push('\\');
-                }
-            }
-            other => {
-                out.push('\\');
-                out.push(other);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// Unquote a string literal token stream: raw strings and common escapes are
-/// handled, including `\xNN` and `\u{...}`; an unknown escape is preserved
-/// verbatim.  Shared with `meta` for doc text and nested meta values; no
-/// `expr` feature needed.
-pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
-    let raw = tokens.to_string();
-    if let Some(rest) = raw.strip_prefix('r') {
-        let hashes = rest.chars().take_while(|c| *c == '#').count();
-        let inner = &rest[hashes + 1..];
-        let suffix = format!("\"{}", "#".repeat(hashes));
-        if let Some(value) = inner.strip_suffix(&suffix) {
-            return Some(SharedStr::Owned(value.to_string()));
-        }
-    }
-    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
-        return Some(SharedStr::Owned(unescape(&raw[1..raw.len() - 1])));
-    }
-    None
-}
-
 /// Decode a character literal token stream such as `'o'`, `'\n'`, `'\x6F'`
 /// or `'\u{1F600}'`.  Returns `None` for anything that is not exactly one
 /// decoded character.
@@ -255,7 +136,7 @@ pub fn string_list_tokens(tokens: &TokenStream) -> Option<Vec<SharedStr>> {
 /// closures or lists of closures.
 pub fn raw_until_comma_closure(input: &mut Input<'_>) -> TokenStream {
     let mut out = TokenStream::new();
-    let mut angles = 0usize;
+    let mut angles = Angles::default();
     // A leading `|` opens closure parameters; `||` closes them immediately.
     let mut closure_params = input.first().is_some_and(|tt| is_punct_tt(tt, '|'))
         && !input.get(1).is_some_and(|tt| is_punct_tt(tt, '|'));
@@ -263,13 +144,12 @@ pub fn raw_until_comma_closure(input: &mut Input<'_>) -> TokenStream {
     while let Some(tt) = input.first() {
         if let TokenTree::Punct(p) = tt {
             match p.as_char() {
-                ',' if angles == 0 && !closure_params => break,
-                '<' => angles += 1,
-                '>' if angles > 0 => angles -= 1,
+                ',' if angles.depth == 0 && !closure_params => break,
                 '|' if closure_params && used > 0 => closure_params = false,
                 _ => {}
             }
         }
+        angles.step(tt);
         out.extend(std::iter::once(tt.clone()));
         *input = &input[1..];
         used += 1;
@@ -371,6 +251,53 @@ pub fn meta_list(input: &mut Input<'_>) -> PResult<Vec<MetaItem>> {
     Ok(items)
 }
 
+/// The tokens inside `#[...]`.  A `$meta:meta` fragment wraps all of them in
+/// one invisible group.
+fn attribute_body(group: &Group) -> Vec<TokenTree> {
+    let mut inner = token_vec(group.stream());
+    while let [TokenTree::Group(g)] = inner.as_slice() {
+        if g.delimiter() != Delimiter::None {
+            break;
+        }
+        inner = token_vec(g.stream());
+    }
+    inner
+}
+
+/// An attribute path and its last segment: `deser`, `my::path`.
+fn attribute_path(input: &mut Input<'_>) -> PResult<(SharedStr, Ident)> {
+    let mut last = ident(input)?;
+    let mut path = last.to_string();
+    while is_colon_colon(input) {
+        *input = &input[2..];
+        last = ident(input)?;
+        path.push_str("::");
+        path.push_str(&last.to_string());
+    }
+    Ok((SharedStr::Owned(path), last))
+}
+
+/// Parse one attribute that belongs to another macro, whose arguments need not
+/// be a meta list (`#[error("...")]`).  Returns `None` when a segment of its
+/// path is one of `helpers`.
+#[cfg(feature = "derive")]
+pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Option<Attribute> {
+    let (Some(hash), Some(TokenTree::Group(group))) = (tokens.first(), tokens.last()) else {
+        return None;
+    };
+    let inner = attribute_body(group);
+    let mut sub: Input<'_> = &inner;
+    let (path, _) = attribute_path(&mut sub).ok()?;
+    if path.split("::").any(|segment| helpers.contains(&segment)) {
+        return None;
+    }
+    Some(Attribute {
+        path,
+        meta: Vec::new(),
+        span: hash.span(),
+    })
+}
+
 /// Parse all leading `#` attributes, leaving the rest of the input untouched.
 pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
     let mut attrs = Vec::new();
@@ -396,21 +323,10 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
                 _ => None,
             })
             .parse_next(input)?;
-        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        let inner = attribute_body(&group);
         let mut sub: Input<'_> = &inner;
         let meta_start = sub;
-        // path: `deser`, `serde`, `my::path`
-        let mut last = ident(&mut sub)?;
-        let mut path = SharedStr::Owned(last.to_string());
-        while sub.len() >= 2
-            && matches!(&sub[0], TokenTree::Punct(p) if p.as_char() == ':')
-            && matches!(&sub[1], TokenTree::Punct(p) if p.as_char() == ':')
-        {
-            sub = &sub[2..];
-            path.to_mut().push_str("::");
-            last = ident(&mut sub)?;
-            path.to_mut().push_str(&last.to_string());
-        }
+        let (path, last) = attribute_path(&mut sub)?;
         let meta = if sub.is_empty() {
             Vec::new()
         } else if matches!(&sub[0], TokenTree::Punct(p) if p.as_char() == '=') {

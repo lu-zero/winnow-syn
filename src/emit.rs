@@ -73,8 +73,14 @@ impl TokenSpan for TokenStream {
     }
 }
 
-/// Render a path in type or expression position.
+/// Render a path in type position.
 pub fn path_tokens(path: &PathType) -> TokenStream {
+    path_tokens_with(path, false)
+}
+
+/// Render a path, with a turbofish before generic arguments in expression
+/// position: `Vec<u8>::new()` does not parse there.
+fn path_tokens_with(path: &PathType, turbofish: bool) -> TokenStream {
     let mut out = TokenStream::new();
     if path.leading_colon {
         out.extend(colon_pair_tokens(path.span()));
@@ -86,6 +92,9 @@ pub fn path_tokens(path: &PathType) -> TokenStream {
         let ident = &segment.ident;
         out.extend(std::iter::once(TokenTree::Ident(ident.clone())));
         if !segment.args.is_empty() {
+            if turbofish {
+                out.extend(colon_pair_tokens(segment.ident.span()));
+            }
             let args = segment.args.iter().map(type_tokens);
             out.extend(quote! { < #(#args),* > });
         }
@@ -100,7 +109,6 @@ impl ToTokens for PathType {
 }
 
 /// Render a frozen `Type` back into tokens (preserving its tokens verbatim).
-#[allow(unreachable_patterns)]
 pub fn type_tokens(ty: &Type) -> TokenStream {
     match ty {
         Type::Path(path) => path_tokens(path),
@@ -131,16 +139,32 @@ pub fn type_tokens(ty: &Type) -> TokenStream {
             let elem = type_tokens(elem);
             quote! { [ #elem ; #len ] }
         }
-        Type::BareFn { inputs, output } => {
+        Type::BareFn {
+            unsafety,
+            abi,
+            inputs,
+            output,
+        } => {
+            let unsafety = unsafety.then(|| quote! { unsafe });
+            let abi = abi.as_ref().map(|abi| {
+                let name = &abi.name;
+                quote_spanned! { abi.span=> extern #name }
+            });
             let inputs = inputs.iter().map(type_tokens);
-            match output {
-                Some(out) => {
-                    let out = type_tokens(out);
-                    quote! { fn( #(#inputs),* ) -> #out }
-                }
-                None => quote! { fn( #(#inputs),* ) },
-            }
+            let output = output.as_deref().map(return_type_tokens);
+            quote! { #unsafety #abi fn( #(#inputs),* ) #output }
         }
+        Type::TraitFn {
+            path,
+            inputs,
+            output,
+        } => {
+            let path = path_tokens(path);
+            let inputs = inputs.iter().map(type_tokens);
+            let output = output.as_deref().map(return_type_tokens);
+            quote! { #path ( #(#inputs),* ) #output }
+        }
+        Type::Lifetime(ident) => lifetime_tokens(ident),
         Type::TraitObject(bounds) | Type::ImplTrait(bounds) => {
             let is_dyn = matches!(ty, Type::TraitObject(_));
             let bounds = bounds.iter().map(type_tokens);
@@ -222,9 +246,12 @@ pub fn type_tokens(ty: &Type) -> TokenStream {
             std::iter::once(TokenTree::Ident(ident)).collect()
         }
         Type::Opaque(tokens) => tokens.clone(),
-        // Stay compatible with variants added by other work packages.
-        _ => TokenStream::new(),
     }
+}
+
+fn return_type_tokens(ty: &Type) -> TokenStream {
+    let ty = type_tokens(ty);
+    quote! { -> #ty }
 }
 
 impl ToTokens for Type {
@@ -248,7 +275,7 @@ fn member_tokens(member: &Member) -> TokenStream {
 }
 
 fn label_tokens(label: &Label) -> TokenStream {
-    let name = &label.name;
+    let name = lifetime_tokens(&label.name);
     let colon = punct_tokens(':', label.colon);
     quote! { #name #colon }
 }
@@ -319,7 +346,6 @@ fn literal_tokens(mut lit: Literal, span: Span) -> TokenStream {
 /// Render a frozen `Expr` back into tokens.  This must cover every variant
 /// the parser can produce: a dropped expression leaves holes in generated
 /// code (e.g. `#[deser(default = other_default())]` becomes `unwrap_or_else(|| )`).
-#[allow(unreachable_patterns)]
 pub fn expr_tokens(expr: &Expr) -> TokenStream {
     match expr {
         Expr::Lit(Lit::Str(s)) => literal_tokens(Literal::string(s), Span::call_site()),
@@ -343,7 +369,7 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
         }
         Expr::Lit(Lit::Other(tokens)) => tokens.clone(),
         Expr::Lit(Lit::Bool(b)) => quote! { #b },
-        Expr::Path(path) => path_tokens(path),
+        Expr::Path(path) => path_tokens_with(path, true),
         Expr::Macro { path, bang, args } => {
             let bang_span = *bang;
             let path = path_tokens(path);
@@ -422,8 +448,8 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
         }
         Expr::QPath { qself, path, .. } => {
             let qself = qself.clone();
-            let path = path_tokens(path);
-            quote! { < #qself as #path > }
+            let path = path_tokens_with(path, true);
+            quote! { < #qself > :: #path }
         }
         Expr::Infer { .. } => quote! { _ },
         Expr::Paren { expr, .. } => {
@@ -444,21 +470,24 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             quote! { [ #elem ; #len ] }
         }
         Expr::Struct {
-            path, fields, rest, ..
+            path,
+            fields,
+            dot2,
+            rest,
+            ..
         } => {
-            let path = path_tokens(path);
+            let path = path_tokens_with(path, true);
             let fields = fields.iter().map(struct_field_tokens);
-            let rest = rest.as_ref().map(|expr| {
-                let expr = expr_tokens(expr);
-                quote! { .. #expr }
-            });
-            quote! { #path { #(#fields,)* #rest } }
+            let dot2 = dot2.map(|span| quote_spanned! { span=> .. });
+            let rest = rest.as_deref().map(expr_tokens);
+            quote! { #path { #(#fields,)* #dot2 #rest } }
         }
         Expr::Block(block) => block_tokens(block),
         Expr::Closure {
             async_span,
             move_span,
             params,
+            output,
             body,
             ..
         } => {
@@ -473,8 +502,9 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
                 TokenTree::Ident(kw)
             });
             let params = params.iter().cloned();
+            let output = output.as_deref().map(return_type_tokens);
             let body = expr_tokens(body);
-            quote! { #async_kw #move_kw | #(#params),* | #body }
+            quote! { #async_kw #move_kw | #(#params),* | #output #body }
         }
         Expr::If {
             cond, then, else_, ..
@@ -523,12 +553,12 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             quote! { return #expr }
         }
         Expr::Break { label, expr, .. } => {
-            let label = label.clone();
+            let label = label.as_ref().map(lifetime_tokens);
             let expr = expr.as_ref().map(|e| expr_tokens(e));
             quote! { break #label #expr }
         }
         Expr::Continue { label, .. } => {
-            let label = label.clone();
+            let label = label.as_ref().map(lifetime_tokens);
             quote! { continue #label }
         }
         Expr::Labeled { label, expr } => {
@@ -536,9 +566,12 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             let expr = expr_tokens(expr);
             quote! { #label #expr }
         }
-        Expr::Async { expr, .. } => {
+        Expr::Async {
+            move_span, expr, ..
+        } => {
+            let move_kw = move_span.map(|span| quote_spanned! { span=> move });
             let expr = expr_tokens(expr);
-            quote! { async #expr }
+            quote! { async #move_kw #expr }
         }
         Expr::TryBlock { expr, .. } => {
             let expr = expr_tokens(expr);
@@ -569,8 +602,6 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             quote_spanned! { span=> const #block }
         }
         Expr::Opaque(tokens) => tokens.clone(),
-        // Stay compatible with grammar extensions added by other work packages.
-        _ => TokenStream::new(),
     }
 }
 
@@ -593,8 +624,7 @@ impl ToTokens for WherePredicate {
     }
 }
 
-/// The names that the frozen AST stores as bare single-segment paths but that
-/// are really lifetimes (`'a`, `'static`, `'de`).
+/// The lifetime names that [`bound_tokens`] recognises in bare paths.
 #[cfg(feature = "generics")]
 pub fn lifetime_names(g: Option<&Generics>) -> HashSet<String> {
     let mut out = HashSet::from(["static".to_string(), "de".to_string()]);
@@ -608,8 +638,8 @@ pub fn lifetime_names(g: Option<&Generics>) -> HashSet<String> {
     out
 }
 
-/// Render a bound, restoring the apostrophe of a lifetime encoded as a bare
-/// path by the frozen grammar.
+/// Render a bound.  A bare path named like one of `lifetimes` is rendered as a
+/// lifetime, for callers that build bounds without [`Type::Lifetime`].
 pub fn bound_tokens(ty: &Type, lifetimes: &HashSet<String>) -> TokenStream {
     if let Type::Path(path) = ty {
         if !path.leading_colon
@@ -663,10 +693,7 @@ pub fn where_clause_tokens(preds: &[TokenStream]) -> TokenStream {
 /// Returns `(impl_generics, ty_generics, where_clause)`, matching syn's
 /// `split_for_impl` convention: the first two include their `<...>` (and are
 /// empty when there are no parameters), the last includes `where` (and is
-/// empty when there are no predicates).  Unlike plain [`type_tokens`] this is
-/// generics-aware: lifetime bounds stored as bare identifiers are turned back
-/// into real `'a` / `'static` tokens via [`lifetime_names`], [`bound_tokens`]
-/// and [`where_predicate_tokens_with`].
+/// empty when there are no predicates).
 ///
 /// ```
 /// use quote::quote;
@@ -851,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn generics_for_impl_restores_lifetime_bounds() {
+    fn generics_for_impl_keeps_lifetime_bounds() {
         let g = parse_generics(
             "<'a, T: 'static, const N: usize> where T: 'a, Vec<T>: Clone"
                 .parse()
@@ -859,12 +886,10 @@ mod tests {
         )
         .unwrap();
 
-        // Plain `type_tokens` cannot know that `static` was written as a
-        // lifetime; it emits a bare identifier.
         let crate::generics::GenericParam::Type { bounds, .. } = &g.params[1] else {
             panic!("expected type parameter")
         };
-        assert_eq!(type_tokens(&bounds[0]).to_string(), "static");
+        assert_eq!(type_tokens(&bounds[0]).to_string(), "'static");
 
         let (impl_generics, ty_generics, where_clause) = generics_for_impl(&g);
         assert_eq!(
