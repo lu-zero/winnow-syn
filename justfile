@@ -12,7 +12,7 @@ default:
 check:
     cargo fmt --all --check
     cargo test --locked --workspace
-    cargo check --locked --manifest-path bench/Cargo.toml --workspace
+    cargo check --locked --manifest-path bench/Cargo.toml --workspace --all-features
 
 # Compare with syn on the crates in a cargo registry directory, such as ~/.cargo/registry/src/index.crates.io-*
 compare registry:

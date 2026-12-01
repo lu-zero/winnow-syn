@@ -16,15 +16,20 @@ the network.
 
 ## Cases
 
-Cases in a family have the same features and are built as one proc-macro crate.
+Cases in a family export the same macros and are built as one proc-macro crate.
 
 | family | syn | this repository |
 |---|---|---|
 | winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-a`: through a syn-like layer<br>`args-b`: with the library's own API |
 | deser 0.10.2 derive | `deser-syn`: the released derive | `deser-a`: links to the files in `deser-derive/`<br>`deser-b`: with the library's own API |
+| the same, with open enums | `deser-open-syn` | `deser-open-a`<br>`deser-open-b` |
 | probe | `probe-syn`: syn without its grammar | `probe-compat`: the facade in `compat/`, which has no grammar |
 
 `args-syn` needs `full` because some attributes accept any expression.
+
+Open enums are off by default in the released deser derive, and need syn's
+`full` feature. The deser cases are built both ways from the same sources, with
+the same `open-enums` feature. Comparing one way with the other is not fair.
 
 The winnow-args cases stay on 0.6.5 until `args-a` and `args-b` have the
 features that 0.6.6 added. Comparing different features would not be fair.
@@ -75,6 +80,7 @@ If one of these fails, the benchmark stops and saves nothing.
 | shared crates have the same features and build script settings, except for `span-locations`, which winnow-syn turns on | a difference in shared dependencies |
 | only the expected crates are built, from the vendored sources, and none is linted | extra crates, local sources and lint time on one side |
 | the timed clean build and rebuild produce exactly the dylib whose flags were checked, in every round | timing something else |
+| the cases in a family export the same macros. Names from all of their sources are imported from each dylib, so a feature that is off cannot hide a difference | a case that has more or fewer macros |
 | the cases print the same output in `checks/` | a case that is smaller because it does less |
 | the cases expand `inputs/` to the same number of items, and the probe to the same code | the same |
 | the sources are committed, and did not change during the run (`just bench` only) | results that cannot be reproduced |
@@ -84,10 +90,13 @@ output options. Features and editions come from each crate's own manifest, so
 they can be different in the crates that are compared. `results.json` records
 them.
 
-`just bench` first runs the self-test. It makes four unfair builds and requires
+`just bench` first runs the self-test. It makes five unfair builds and requires
 each to be refused for the right reason: one case with another profile, one with
-flags from a cargo configuration, every case with the same wrong flags, and an
-edited third-party crate.
+flags from a cargo configuration, every case with the same wrong flags, an
+edited third-party crate, and one case with another macro.
+
+The check for macros cannot see a difference inside a macro. Before you add a
+case, compare the features of the released derive with the port's.
 
 The programs in `checks/` are small. They show that the cases do the same work,
 but do not replace the full test suites.

@@ -6,7 +6,8 @@ from cases import CASES
 
 TITLES = {
     "args": "winnow-args derive",
-    "deser": "deser derive",
+    "deser": "deser derive (default features, so no open enums)",
+    "deser-open": "deser derive with open enums",
     "probe": "facade probe (a small macro with no Rust grammar)",
 }
 
@@ -90,7 +91,8 @@ def render(data):
         f"Times have no mark with fewer than {MIN_ROUNDS} rounds.",
     ]
     for family, title in TITLES.items():
-        lines += ["", f"## {title}"]
+        macros = ", ".join(f"`{name}`" for name in data["macros"][family])
+        lines += ["", f"## {title}", "", f"Macros in every case: {macros}."]
         for profile, samples in data["samples"].items():
             lines += ["", f"### `{profile}`", "", *table(samples, family)]
     lines += ["", "## Compiler flags", "", "Every case used the same flags, which were:", ""]

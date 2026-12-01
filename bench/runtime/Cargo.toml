@@ -8,6 +8,6 @@ publish = false
 # internals that generated code needs, and also build the released derives,
 # whose sources `args-syn` and `deser-syn` start from.
 [dependencies]
-deser = { version = "=0.10.2", features = ["derive"] }
+deser = { version = "=0.10.2", features = ["derive", "open-enums"] }
 deser-json = "=0.10.2"
 winnow-args = { version = "=0.6.5", features = ["derive", "help-text"] }

@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import resource
 import shutil
 import subprocess
@@ -37,7 +38,7 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-{case} = "1"
+{case} = {{ version = "1", features = {features} }}
 
 [profile.optimized]
 inherits = "release"
@@ -228,7 +229,9 @@ class Build:
         (self.app / "src").mkdir(parents=True)
         (self.app / "src/lib.rs").touch()
         (self.app / ".cargo").mkdir()
-        (self.app / "Cargo.toml").write_text(APP_MANIFEST.format(case=case.name))
+        (self.app / "Cargo.toml").write_text(
+            APP_MANIFEST.format(case=case.package, features=json.dumps(case.features))
+        )
         (self.app / ".cargo/config.toml").write_text(VENDORED.format(vendor=self.vendor))
         if sabotage:
             sabotage(self)
@@ -268,7 +271,7 @@ class Build:
         """Cargo does not look for changes in vendored crates, so a rebuild
         needs the derive's output to be removed instead."""
         self.cargo(
-            "clean", "--offline", "--locked", "--profile", profile, "-p", self.case.name
+            "clean", "--offline", "--locked", "--profile", profile, "-p", self.case.package
         )
 
     def dylib(self):
@@ -329,11 +332,59 @@ class Runtime:
         ]
 
 
+DECLARED_MACRO = re.compile(
+    r"#\[proc_macro_derive\(\s*(\w+)"
+    r"|#\[proc_macro(?:_attribute)?\]\s*(?:#\[[^\]]*\]\s*)*pub fn (\w+)"
+)
+
+
+def exported_macros(build, names, directory):
+    """Which of `names` can be imported from the dylib."""
+    source = directory / "imports.rs"
+    source.write_text("".join(f"use {LIB}::{n} as m{i};\n" for i, n in enumerate(names)))
+    result = subprocess.run(
+        [
+            build.toolchain.rustc, "--edition=2021", "--crate-type=lib", "--emit=metadata",
+            "--error-format=json", "-Awarnings", "-o", directory / "imports.rmeta",
+            "--extern", f"{LIB}={build.dylib()}", source,
+        ],
+        env=build.env, capture_output=True, text=True,
+    )
+    missing = set()
+    for message in map(json.loads, result.stderr.splitlines()):
+        if (message.get("code") or {}).get("code") == "E0432":
+            missing |= {names[s["line_start"] - 1] for s in message["spans"] if s["is_primary"]}
+        elif message.get("level") == "error" and message["spans"]:
+            raise SystemExit(f"{build.case.name}: {message['message']}")
+    if bool(missing) != bool(result.returncode):
+        raise SystemExit(f"{build.case.name}: could not list its macros:\n{result.stderr}")
+    return set(names) - missing
+
+
+def check_macros(builds, directory):
+    """A family's cases must export the same macros.  The names come from all
+    of its sources, with any feature, but only the dylibs show what was built."""
+    families = {}
+    for build in builds:
+        families.setdefault(build.case.family, []).append(build)
+    macros = {}
+    for family, members in families.items():
+        names = set()
+        for build in members:
+            for file in (build.vendor / build.case.package / "src").rglob("*.rs"):
+                names |= {a or b for a, b in DECLARED_MACRO.findall(file.read_text())}
+        found = {b.case.name: exported_macros(b, sorted(names), directory) for b in members}
+        if not all(found.values()) or len(set(map(frozenset, found.values()))) != 1:
+            raise NotComparable(f"{family}: cases export different macros: {found}")
+        macros[family] = sorted(next(iter(found.values())))
+    return macros
+
+
 def check_behavior(builds, runtime, directory):
     """Generated code must behave the same for every case in a family."""
     expected = {}
-    for build in builds:
-        source = BENCH / "checks" / f"{build.case.family}.rs"
+    sources = [(b, BENCH / "checks" / f"{p}.rs") for b in builds for p in b.case.programs]
+    for build, source in sources:
         if not source.exists():
             continue
         program = directory / "check"
@@ -342,7 +393,8 @@ def check_behavior(builds, runtime, directory):
         result = subprocess.run([program], capture_output=True, text=True)
         if result.returncode != 0 or not result.stdout:
             raise NotComparable(f"{build.case.name}: the check failed:\n{result.stderr}")
-        first, output = expected.setdefault(build.case.family, (build.case.name, result.stdout))
+        key = build.case.family, source
+        first, output = expected.setdefault(key, (build.case.name, result.stdout))
         if result.stdout != output:
             raise NotComparable(
                 f"{build.case.name} and {first} behave differently:\n{result.stdout}\n{output}"
@@ -376,8 +428,8 @@ def check_expansions(expansions):
 
 def measure(builds, runtime, rounds, profiles, directory, save_flags):
     inputs = {}
-    for family in {build.case.family for build in builds}:
-        template = (BENCH / "inputs" / f"{family}.rs").read_text()
+    for family, programs in {(b.case.family, b.case.programs) for b in builds}:
+        template = "".join((BENCH / "inputs" / f"{p}.rs").read_text() for p in programs)
         inputs[family] = directory / f"{family}_input.rs"
         inputs[family].write_text("".join(template.replace("@", str(i)) for i in range(COPIES)))
 
@@ -405,6 +457,7 @@ def measure(builds, runtime, rounds, profiles, directory, save_flags):
                     f"expected: {expected_flags[profile]}\nfound:    {flags[profile]}"
                 )
             if round_ == 0:
+                macros = check_macros(order, directory)
                 check_behavior(order, runtime, directory)
                 crates_built[profile] = {
                     name: [{k: c[k] for k in ("name", "type", "edition", "features", "cfgs")}
@@ -458,6 +511,7 @@ def measure(builds, runtime, rounds, profiles, directory, save_flags):
         "samples": samples,
         "dylibs": dylibs,
         "crates": crates_built,
+        "macros": macros,
         "flags": flags,
         "load": [min(load), max(load)],
     }
@@ -479,6 +533,13 @@ def self_test(directory, third_party, toolchain, cpus):
     def edit_vendored(build):
         append(build.vendor / "quote-1.0.47/src/lib.rs", "\n")
 
+    def extra_macro(build):
+        append(
+            build.vendor / build.case.package / "src/lib.rs",
+            "\n#[proc_macro]\npub fn extra(input: proc_macro::TokenStream)"
+            " -> proc_macro::TokenStream {\n    input\n}\n",
+        )
+
     one_codegen_unit = manifest("\n[profile.dev.build-override]\ncodegen-units = 1\n")
     optimized_config = config('\n[build]\nrustflags = ["-Copt-level=1"]\n')
     attempts = {
@@ -491,6 +552,7 @@ def self_test(directory, third_party, toolchain, cpus):
             "flags are not the ones",
         ),
         "a vendored crate was edited": ({"probe-syn": edit_vendored}, "checksum"),
+        "one case has another macro": ({"probe-compat": extra_macro}, "different macros"),
     }
     cases = [case for case in CASES if case.family == "probe"]
     for i, (description, (sabotage, reason)) in enumerate(attempts.items()):
