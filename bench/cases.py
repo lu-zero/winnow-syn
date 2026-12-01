@@ -40,24 +40,12 @@ class Case:
     # A released derive that the case starts from.
     released: str | None = None
     reference: bool = False
-    # The directory in `cases/` and the crate in it, if not called `name`.
-    package: str = ""
-    features: tuple = ()
-    # Files in `inputs/` and `checks/`, if not called `family`.
-    programs: tuple = ()
-
-    def __post_init__(self):
-        # The class is frozen, so a plain assignment would fail.
-        object.__setattr__(self, "package", self.package or self.name)
-        object.__setattr__(self, "programs", self.programs or (self.family,))
 
 
 SYN = dict(parser=("syn",), vendored=("syn-3.0.6",), reference=True)
 LIBRARY = dict(
     parser=("winnow", "winnow_syn"), vendored=tuple(WINNOW), local="winnow-syn"
 )
-
-OPEN_ENUMS = dict(features=("open-enums",), programs=("deser", "deser-open"))
 
 CASES = [
     Case("args-syn", "args", released="winnow-args-derive-0.6.5", **SYN),
@@ -66,12 +54,6 @@ CASES = [
     Case("deser-syn", "deser", released="deser-derive-0.10.2", **SYN),
     Case("deser-a", "deser", **LIBRARY),
     Case("deser-b", "deser", **LIBRARY),
-    Case(
-        "deser-open-syn", "deser-open", package="deser-syn",
-        released="deser-derive-0.10.2", **SYN, **OPEN_ENUMS,
-    ),
-    Case("deser-open-a", "deser-open", package="deser-a", **LIBRARY, **OPEN_ENUMS),
-    Case("deser-open-b", "deser-open", package="deser-b", **LIBRARY, **OPEN_ENUMS),
     Case("probe-syn", "probe", **SYN),
     Case(
         "probe-compat", "probe", parser=("winnow", "winnow_syn_compat"),
@@ -118,12 +100,12 @@ def assemble(case, third_party, vendor):
     """Fills `vendor` for one case and returns a hash of each crate in it."""
     for name in [*SHARED, *case.vendored]:
         shutil.copytree(third_party / name, vendor / name)
-    unchecked = [vendor / case.package]
+    unchecked = [vendor / case.name]
     if case.local:
         unchecked.append(vendor / case.local)
         copy_crate(LOCAL_CRATES[case.local], vendor / case.local)
 
-    source, crate = BENCH / "cases" / case.package, vendor / case.package
+    source, crate = BENCH / "cases" / case.name, vendor / case.name
     if case.released:
         shutil.copytree(third_party / case.released / "src", crate / "src")
         shutil.copy(source / "Cargo.toml", crate / "Cargo.toml")

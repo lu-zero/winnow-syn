@@ -38,7 +38,7 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-{case} = {{ version = "1", features = {features} }}
+{case} = "1"
 
 [profile.optimized]
 inherits = "release"
@@ -229,9 +229,7 @@ class Build:
         (self.app / "src").mkdir(parents=True)
         (self.app / "src/lib.rs").touch()
         (self.app / ".cargo").mkdir()
-        (self.app / "Cargo.toml").write_text(
-            APP_MANIFEST.format(case=case.package, features=json.dumps(case.features))
-        )
+        (self.app / "Cargo.toml").write_text(APP_MANIFEST.format(case=case.name))
         (self.app / ".cargo/config.toml").write_text(VENDORED.format(vendor=self.vendor))
         if sabotage:
             sabotage(self)
@@ -271,7 +269,7 @@ class Build:
         """Cargo does not look for changes in vendored crates, so a rebuild
         needs the derive's output to be removed instead."""
         self.cargo(
-            "clean", "--offline", "--locked", "--profile", profile, "-p", self.case.package
+            "clean", "--offline", "--locked", "--profile", profile, "-p", self.case.name
         )
 
     def dylib(self):
@@ -371,7 +369,7 @@ def check_macros(builds, directory):
     for family, members in families.items():
         names = set()
         for build in members:
-            for file in (build.vendor / build.case.package / "src").rglob("*.rs"):
+            for file in (build.vendor / build.case.name / "src").rglob("*.rs"):
                 names |= {a or b for a, b in DECLARED_MACRO.findall(file.read_text())}
         found = {b.case.name: exported_macros(b, sorted(names), directory) for b in members}
         if not all(found.values()) or len(set(map(frozenset, found.values()))) != 1:
@@ -383,10 +381,9 @@ def check_macros(builds, directory):
 def check_behavior(builds, runtime, directory):
     """Generated code must behave the same for every case in a family."""
     expected = {}
-    sources = [(b, BENCH / "checks" / f"{p}.rs") for b in builds for p in b.case.programs]
+    checks = BENCH / "checks"
+    sources = [(b, s) for b in builds for s in sorted(checks.glob(f"{b.case.family}*.rs"))]
     for build, source in sources:
-        if not source.exists():
-            continue
         program = directory / "check"
         args = runtime.rustc(build.dylib(), source, "--crate-type=bin", "-Awarnings", "-o", program)
         run(args, directory, build.env, build.cpus)
@@ -428,8 +425,8 @@ def check_expansions(expansions):
 
 def measure(builds, runtime, rounds, profiles, directory, save_flags):
     inputs = {}
-    for family, programs in {(b.case.family, b.case.programs) for b in builds}:
-        template = "".join((BENCH / "inputs" / f"{p}.rs").read_text() for p in programs)
+    for family in {build.case.family for build in builds}:
+        template = (BENCH / "inputs" / f"{family}.rs").read_text()
         inputs[family] = directory / f"{family}_input.rs"
         inputs[family].write_text("".join(template.replace("@", str(i)) for i in range(COPIES)))
 
@@ -535,7 +532,7 @@ def self_test(directory, third_party, toolchain, cpus):
 
     def extra_macro(build):
         append(
-            build.vendor / build.case.package / "src/lib.rs",
+            build.vendor / build.case.name / "src/lib.rs",
             "\n#[proc_macro]\npub fn extra(input: proc_macro::TokenStream)"
             " -> proc_macro::TokenStream {\n    input\n}\n",
         )

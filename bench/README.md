@@ -22,14 +22,13 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 |---|---|---|
 | winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-a`: through a syn-like layer<br>`args-b`: with the library's own API |
 | deser 0.10.2 derive | `deser-syn`: the released derive | `deser-a`: links to the files in `deser-derive/`<br>`deser-b`: with the library's own API |
-| the same, with open enums | `deser-open-syn` | `deser-open-a`<br>`deser-open-b` |
 | probe | `probe-syn`: syn without its grammar | `probe-compat`: the facade in `compat/`, which has no grammar |
 
 `args-syn` needs `full` because some attributes accept any expression.
 
-Open enums are off by default in the released deser derive, and need syn's
-`full` feature. The deser cases are built both ways from the same sources, with
-the same `open-enums` feature. Comparing one way with the other is not fair.
+The ports always have open enums, so `deser-syn` turns them on too, which needs
+syn's `full` feature. They are off by default in the released derive. The
+results do not compare with that smaller build, because it does less.
 
 The winnow-args cases stay on 0.6.5 until `args-a` and `args-b` have the
 features that 0.6.6 added. Comparing different features would not be fair.

@@ -9,7 +9,6 @@ pub(crate) mod derive_levels;
 pub(crate) mod deser_attrs;
 pub(crate) mod deser_rules;
 pub(crate) mod enums;
-#[cfg(feature = "open-enums")]
 pub(crate) mod open_enum;
 pub(crate) mod ser;
 
@@ -64,13 +63,11 @@ pub(crate) fn render_policy_diagnostics(
 // It is meant to be `include!`d at the root of a proc-macro crate.
 
 
-#[cfg(feature = "open-enums")]
 type Expand = fn(
     proc_macro2::TokenStream,
     proc_macro2::TokenStream,
 ) -> Result<proc_macro2::TokenStream, winnow_syn::SpanError>;
 
-#[cfg(feature = "open-enums")]
 fn expand(args: proc_macro::TokenStream, input: proc_macro::TokenStream, function: Expand) -> proc_macro::TokenStream {
     let args: proc_macro2::TokenStream = args.into();
     let input: proc_macro2::TokenStream = input.into();
@@ -85,14 +82,12 @@ fn expand(args: proc_macro::TokenStream, input: proc_macro::TokenStream, functio
 }
 
 /// `#[deser::open_enum]` on a trait.
-#[cfg(feature = "open-enums")]
 #[proc_macro_attribute]
 pub fn open_enum(args: proc_macro::TokenStream, input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand(args, input, crate::open_enum::expand_open_enum)
 }
 
 /// `#[deser::variant]` on an implementation of an open enum trait.
-#[cfg(feature = "open-enums")]
 #[proc_macro_attribute]
 pub fn variant(args: proc_macro::TokenStream, input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand(args, input, crate::open_enum::expand_variant)

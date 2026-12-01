@@ -6,8 +6,7 @@ from cases import CASES
 
 TITLES = {
     "args": "winnow-args derive",
-    "deser": "deser derive (default features, so no open enums)",
-    "deser-open": "deser derive with open enums",
+    "deser": "deser derive, with open enums",
     "probe": "facade probe (a small macro with no Rust grammar)",
 }
 
