@@ -40,6 +40,14 @@ enum Tagged {
     },
 }
 
+#[derive(Debug, derive_under_test::Serialize, derive_under_test::Deserialize)]
+enum Limit {
+    #[deser(rename = 18446744073709551615)]
+    Max,
+    #[deser(rename = -9223372036854775808)]
+    Min,
+}
+
 #[derive(Debug, derive_under_test::Deserialize)]
 struct Defaults {
     #[deser(default = (3, 4).1)]
@@ -60,6 +68,13 @@ fn main() {
         }
     }
     println!("{:?}", deser_json::from_str::<Defaults>("{}").unwrap());
+    println!("{}", deser_json::to_string(&[Limit::Max, Limit::Min]).unwrap());
+    for input in ["18446744073709551615", "-9223372036854775808", "9223372036854775807"] {
+        match deser_json::from_str::<Limit>(input) {
+            Ok(value) => println!("{value:?}"),
+            Err(error) => println!("error: {error}"),
+        }
+    }
 
     let envelope = Envelope {
         account: Account { account_id: 7, balance: 1.5, is_closed: true, internal: 9 },

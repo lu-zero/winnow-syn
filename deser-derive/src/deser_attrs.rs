@@ -1355,15 +1355,8 @@ pub fn discriminant_names(
             Some(tokens) => discriminant_value(tokens)?,
             None => next,
         };
-        let name = match u64::try_from(value) {
-            Ok(value) => VariantName::U64(value),
-            Err(_) => match i64::try_from(value) {
-                Ok(value) => VariantName::I64(value),
-                Err(_) => {
-                    return Err(SpanError::new(ident.span(), "discriminant is out of range"));
-                }
-            },
-        };
+        let name = VariantName::from_i128(value)
+            .ok_or_else(|| SpanError::new(ident.span(), "discriminant is out of range"))?;
         rv.push((ident.clone(), name));
         next = value + 1;
     }
@@ -1432,10 +1425,13 @@ pub fn parse_variant_name(tokens: &TokenStream) -> Result<VariantName> {
     match expr {
         Expr::Lit(Lit::Str(s)) => Ok(VariantName::Str(s)),
         Expr::Lit(Lit::Bool(b)) => Ok(VariantName::Bool(b)),
-        Expr::Lit(Lit::Int(_)) => discriminant_value(tokens).map(VariantName::from_i128),
-        Expr::Unary { op: '-', .. } => {
+        Expr::Lit(Lit::Int(_)) | Expr::Unary { op: '-', .. } => {
             let value = discriminant_value(tokens)?;
-            Ok(VariantName::from_i128(value))
+            VariantName::from_i128(value).ok_or_else(|| {
+                let number = tokens.clone().into_iter().last();
+                let span = number.map_or_else(Span::call_site, |tt| tt.span());
+                SpanError::new(span, "integer is out of range")
+            })
         }
         Expr::Path(_) | Expr::Macro { .. } => {
             reject_self(tokens)?;
@@ -1449,13 +1445,11 @@ pub fn parse_variant_name(tokens: &TokenStream) -> Result<VariantName> {
 }
 
 impl VariantName {
-    fn from_i128(value: i128) -> Self {
+    /// `None` if neither type has the value.
+    fn from_i128(value: i128) -> Option<Self> {
         match u64::try_from(value) {
-            Ok(value) => VariantName::U64(value),
-            Err(_) => match i64::try_from(value) {
-                Ok(value) => VariantName::I64(value),
-                Err(_) => VariantName::I64(i64::MAX),
-            },
+            Ok(value) => Some(VariantName::U64(value)),
+            Err(_) => i64::try_from(value).ok().map(VariantName::I64),
         }
     }
 }
