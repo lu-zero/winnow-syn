@@ -104,7 +104,7 @@ fn can_start_expr(input: &Input<'_>) -> bool {
 }
 
 /// Pratt parser: parse an expression whose operators bind at least `min_bp`.
-pub(crate) fn expr_prec(input: &mut Input<'_>, min_bp: u8) -> PResult<Expr> {
+pub(crate) fn expr_prec(input: &mut Input<'_>, min_bp: u8) -> Result<Expr> {
     // Leading `..x` / `..=x`.
     if RANGE_BP >= min_bp {
         if let Some((op, span, len)) = peek_range(input) {
@@ -173,12 +173,12 @@ pub(crate) fn expr_prec(input: &mut Input<'_>, min_bp: u8) -> PResult<Expr> {
 }
 
 /// Prefix operators bind tighter than `as`; `as` binds tighter than `*` etc.
-fn parse_prefix(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_prefix(input: &mut Input<'_>) -> Result<Expr> {
     let core = parse_prefix_unary(input)?;
     parse_cast_tail(core, input)
 }
 
-fn parse_prefix_unary(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_prefix_unary(input: &mut Input<'_>) -> Result<Expr> {
     if let Some(opaque) = parse_exotic_prefix(input)? {
         return Ok(opaque);
     }
@@ -224,7 +224,7 @@ fn parse_prefix_unary(input: &mut Input<'_>) -> PResult<Expr> {
 /// in `expr.rs`, which is outside this work package and whose public shape is
 /// These forms now have first-class `Expr` variants; the typed accessors are
 /// kept for callers that only need the keyword span, operand or block.
-fn parse_exotic_prefix(input: &mut Input<'_>) -> PResult<Option<Expr>> {
+fn parse_exotic_prefix(input: &mut Input<'_>) -> Result<Option<Expr>> {
     let Some(TokenTree::Ident(keyword)) = input.first() else {
         return Ok(None);
     };
@@ -318,7 +318,7 @@ impl Expr {
     }
 }
 
-fn parse_cast_tail(mut expr: Expr, input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_cast_tail(mut expr: Expr, input: &mut Input<'_>) -> Result<Expr> {
     while let Some(span) = eat_keyword(input, "as") {
         let mut probe = *input;
         let (_, ty) = cast_type(&mut probe)?;
@@ -337,7 +337,7 @@ fn parse_cast_tail(mut expr: Expr, input: &mut Input<'_>) -> PResult<Expr> {
 /// Parse the type after `as` into a [`crate::ty::Type`].  The raw tokens stay
 /// in `Expr::Cast::ty` for verbatim emission.
 #[cfg(feature = "types")]
-pub fn parse_cast_type(tokens: TokenStream) -> PResult<crate::ty::Type> {
+pub fn parse_cast_type(tokens: TokenStream) -> Result<crate::ty::Type> {
     parse_stream(tokens, crate::ty::ty)
 }
 
@@ -358,10 +358,10 @@ impl Expr {
 /// decides where the type ends, so `x as *const u8 + 1` leaves the `+ 1` for
 /// the operator parser.  Without it a token scanner keeps the raw tokens for
 /// a later parse.
-fn cast_type(input: &mut Input<'_>) -> PResult<(Span, TokenStream)> {
+fn cast_type(input: &mut Input<'_>) -> Result<(Span, TokenStream)> {
     let start = input
         .first()
-        .ok_or_else(|| ErrMode::Backtrack(SpanError::at(input, "cast type")))?;
+        .ok_or_else(|| SpanError::at(input, "cast type"))?;
     let span = start.span();
     #[cfg(feature = "types")]
     {
@@ -414,12 +414,12 @@ fn cast_type(input: &mut Input<'_>) -> PResult<(Span, TokenStream)> {
         *input = &input[1..];
     }
     if out.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(input, "cast type")));
+        return Err(SpanError::at(input, "cast type"));
     }
     Ok((span, out.into_iter().collect()))
 }
 
-fn parse_postfix(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_postfix(input: &mut Input<'_>) -> Result<Expr> {
     let mut expr = parse_atom(input)?;
     loop {
         if input.first().is_some_and(
@@ -502,10 +502,7 @@ fn parse_postfix(input: &mut Input<'_>) -> PResult<Expr> {
                     }
                 }
                 _ => {
-                    return Err(ErrMode::Backtrack(SpanError::at(
-                        &*input,
-                        "field, method or `await` after `.`",
-                    )));
+                    return Err(SpanError::at(&*input, "field, method or `await` after `.`"));
                 }
             };
             expr = Expr::Field {
@@ -520,16 +517,16 @@ fn parse_postfix(input: &mut Input<'_>) -> PResult<Expr> {
     Ok(expr)
 }
 
-fn tuple_index(text: &str, span: Span) -> PResult<Member> {
+fn tuple_index(text: &str, span: Span) -> Result<Member> {
     let index = text
         .parse::<usize>()
-        .map_err(|_| ErrMode::Backtrack(SpanError::new(span, "tuple index")))?;
+        .map_err(|_| SpanError::new(span, "tuple index"))?;
     let mut index = Literal::usize_unsuffixed(index);
     index.set_span(span);
     Ok(Member::Unnamed { index, span })
 }
 
-fn parse_atom(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_atom(input: &mut Input<'_>) -> Result<Expr> {
     if let Some(control) = expr_control::parse_control(input)? {
         return Ok(control);
     }
@@ -573,7 +570,7 @@ fn parse_atom(input: &mut Input<'_>) -> PResult<Expr> {
 /// A path is either a macro invocation, a struct literal, or a plain path.
 /// The lookahead is done on a copy so a plain path atom leaves non-path
 /// postfix tokens (`.`, `(`, `?`) for `parse_postfix`.
-fn path_atom(input: &mut Input<'_>) -> PResult<Expr> {
+fn path_atom(input: &mut Input<'_>) -> Result<Expr> {
     let mut probe = *input;
     let path = expr_path_type(&mut probe)?;
     if probe.first().is_some_and(|tt| is_punct(tt, '!'))
@@ -585,10 +582,7 @@ fn path_atom(input: &mut Input<'_>) -> PResult<Expr> {
         let bang = input[0].span();
         *input = &input[1..];
         let Some(TokenTree::Group(group)) = input.first() else {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &*input,
-                "macro arguments",
-            )));
+            return Err(SpanError::at(&*input, "macro arguments"));
         };
         let args = group.stream();
         *input = &input[1..];
@@ -605,7 +599,7 @@ fn path_atom(input: &mut Input<'_>) -> PResult<Expr> {
     }
 }
 
-fn struct_literal(path: PathType, input: &mut Input<'_>) -> PResult<Expr> {
+fn struct_literal(path: PathType, input: &mut Input<'_>) -> Result<Expr> {
     let (brace, inner) = eat_group(input, Delimiter::Brace)?;
     let mut fields = Vec::new();
     let mut dot2 = None;
@@ -652,7 +646,7 @@ fn struct_literal(path: PathType, input: &mut Input<'_>) -> PResult<Expr> {
     })
 }
 
-fn paren_or_tuple(input: &mut Input<'_>) -> PResult<Expr> {
+fn paren_or_tuple(input: &mut Input<'_>) -> Result<Expr> {
     let (span, inner) = eat_group(input, Delimiter::Parenthesis)?;
     let (mut elems, trailing_comma) = comma_exprs(&inner)?;
     if elems.len() == 1 && !trailing_comma {
@@ -665,7 +659,7 @@ fn paren_or_tuple(input: &mut Input<'_>) -> PResult<Expr> {
     }
 }
 
-fn array(input: &mut Input<'_>) -> PResult<Expr> {
+fn array(input: &mut Input<'_>) -> Result<Expr> {
     let (span, inner) = eat_group(input, Delimiter::Bracket)?;
     // `[expr; count]` is a repeat expression, not a list of two elements.
     let mut depth = 0usize;
@@ -700,7 +694,7 @@ fn array(input: &mut Input<'_>) -> PResult<Expr> {
 
 /// `<T as Trait>::Assoc`.  The qualified self type is kept verbatim; the
 /// `path.rs` agent may replace this with its qualified-path AST later.
-fn qpath(input: &mut Input<'_>) -> PResult<Expr> {
+fn qpath(input: &mut Input<'_>) -> Result<Expr> {
     // The shared path grammar owns `<...>`; fall back to the frozen helper in
     // builds that enable `expr` without the `paths` feature.
     #[cfg(feature = "paths")]
@@ -711,10 +705,7 @@ fn qpath(input: &mut Input<'_>) -> PResult<Expr> {
         (crate::angle_args(input)?, span)
     };
     if !(input.len() >= 2 && is_punct(&input[0], ':') && is_punct(&input[1], ':')) {
-        return Err(ErrMode::Backtrack(SpanError::at(
-            &*input,
-            "`::` after qualified self type",
-        )));
+        return Err(SpanError::at(&*input, "`::` after qualified self type"));
     }
     *input = &input[2..];
     let path = expr_path_type(input)?;

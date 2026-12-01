@@ -287,31 +287,28 @@ fn find_colon(tokens: &[TokenTree]) -> Option<usize> {
     None
 }
 
-fn parse_lifetime_list(inner: &[TokenTree]) -> PResult<Vec<Ident>> {
+fn parse_lifetime_list(inner: &[TokenTree]) -> Result<Vec<Ident>> {
     let mut out = Vec::new();
     for part in split_commas(inner) {
         if part.is_empty() {
             continue;
         }
         if !is_punct(&part[0], '\'') || part.len() < 2 {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &part.as_slice(),
-                "lifetime",
-            )));
+            return Err(SpanError::at(&part.as_slice(), "lifetime"));
         }
         let mut sub: Input<'_> = &part[1..];
         out.push(ident(&mut sub)?);
     }
     if out.is_empty() {
-        Err(ErrMode::Backtrack(SpanError::at(&inner, "lifetime")))
+        Err(SpanError::at(&inner, "lifetime"))
     } else {
         Ok(out)
     }
 }
 
-fn parse_bound(input: &mut Input<'_>) -> PResult<Bound> {
+fn parse_bound(input: &mut Input<'_>) -> Result<Bound> {
     if input.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "bound")));
+        return Err(SpanError::at(&*input, "bound"));
     }
     if is_punct(&input[0], '?') {
         let question = input[0].span();
@@ -331,10 +328,7 @@ fn parse_bound(input: &mut Input<'_>) -> PResult<Bound> {
         let lifetimes = parse_lifetime_list(&inner)?;
         let rest = take_until(input, &['+', ',', '=']);
         if rest.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &*input,
-                "higher-ranked bound",
-            )));
+            return Err(SpanError::at(&*input, "higher-ranked bound"));
         }
         let mut sub: Input<'_> = &token_vec(rest.clone());
         let bounds = vec![parse_bound(&mut sub)?];
@@ -354,13 +348,13 @@ fn parse_bound(input: &mut Input<'_>) -> PResult<Bound> {
     }
     let tokens = take_until(input, &['+', ',', '=']);
     if tokens.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "bound")));
+        return Err(SpanError::at(&*input, "bound"));
     }
     Ok(Bound::Trait(tokens))
 }
 
 /// `+`-separated bounds, including `?`, `for<'a>` and lifetime bounds.
-pub fn bounds_ext(input: &mut Input<'_>) -> PResult<Vec<Bound>> {
+pub fn bounds_ext(input: &mut Input<'_>) -> Result<Vec<Bound>> {
     let mut out = vec![parse_bound(input)?];
     while input.first().is_some_and(|tt| is_punct(tt, '+')) {
         *input = &input[1..];
@@ -372,17 +366,14 @@ pub fn bounds_ext(input: &mut Input<'_>) -> PResult<Vec<Bound>> {
     Ok(out)
 }
 
-pub fn parse_bounds_ext(tokens: TokenStream) -> PResult<Vec<Bound>> {
+pub fn parse_bounds_ext(tokens: TokenStream) -> Result<Vec<Bound>> {
     parse_stream(tokens, bounds_ext)
 }
 
-fn parse_param_ext(part: &[TokenTree]) -> PResult<GenericParamExt> {
+fn parse_param_ext(part: &[TokenTree]) -> Result<GenericParamExt> {
     let mut input: Input<'_> = part;
     if input.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(
-            &part,
-            "generic parameter",
-        )));
+        return Err(SpanError::at(&part, "generic parameter"));
     }
     if is_punct(&input[0], '\'') {
         input = &input[1..];
@@ -414,19 +405,13 @@ fn parse_param_ext(part: &[TokenTree]) -> PResult<GenericParamExt> {
         }
         let ty = take_until(&mut input, &['=', ',', ':']);
         if ty.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &part,
-                "const parameter type",
-            )));
+            return Err(SpanError::at(&part, "const parameter type"));
         }
         let default = if input.first().is_some_and(|tt| is_punct(tt, '=')) {
             input = &input[1..];
             let value = take_until(&mut input, &[',']);
             if value.is_empty() {
-                return Err(ErrMode::Backtrack(SpanError::at(
-                    &part,
-                    "const parameter default",
-                )));
+                return Err(SpanError::at(&part, "const parameter default"));
             }
             Some(value)
         } else {
@@ -456,10 +441,7 @@ fn parse_param_ext(part: &[TokenTree]) -> PResult<GenericParamExt> {
         input = &input[1..];
         let value = take_until(&mut input, &[',']);
         if value.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &part,
-                "type parameter default",
-            )));
+            return Err(SpanError::at(&part, "type parameter default"));
         }
         Some(value)
     } else {
@@ -474,7 +456,7 @@ fn parse_param_ext(part: &[TokenTree]) -> PResult<GenericParamExt> {
 
 /// Parse optional `<...>` and a following `where ...` clause, with the full
 /// bound grammar.
-pub fn generics_ext(input: &mut Input<'_>) -> PResult<GenericsExt> {
+pub fn generics_ext(input: &mut Input<'_>) -> Result<GenericsExt> {
     let mut rv = GenericsExt::default();
     if input.first().is_some_and(|tt| is_punct(tt, '<')) {
         let (inner, _) = angle_inner(input)?;
@@ -492,26 +474,23 @@ pub fn generics_ext(input: &mut Input<'_>) -> PResult<GenericsExt> {
     Ok(rv)
 }
 
-pub fn parse_generics_ext(tokens: TokenStream) -> PResult<GenericsExt> {
+pub fn parse_generics_ext(tokens: TokenStream) -> Result<GenericsExt> {
     parse_stream(tokens, generics_ext)
 }
 
 /// Parse a comma-separated list of where predicates with the full grammar.
-pub fn where_predicates_ext(input: &mut Input<'_>) -> PResult<Vec<PredicateExt>> {
+pub fn where_predicates_ext(input: &mut Input<'_>) -> Result<Vec<PredicateExt>> {
     let mut predicates = Vec::new();
     for part in split_commas(input) {
         if part.is_empty() {
             continue;
         }
         let Some(colon) = find_colon(&part) else {
-            return Err(ErrMode::Backtrack(SpanError::at(&part.as_slice(), "`:`")));
+            return Err(SpanError::at(&part.as_slice(), "`:`"));
         };
         let bounded = tokens_of(&part[..colon]);
         if bounded.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &part.as_slice(),
-                "bounded type",
-            )));
+            return Err(SpanError::at(&part.as_slice(), "bounded type"));
         }
         let mut right: Input<'_> = &part[colon + 1..];
         let bounds = bounds_ext(&mut right)?;
@@ -569,13 +548,13 @@ fn to_legacy(ext: &GenericsExt) -> Generics {
 }
 
 /// Parse optional `<...>` and a following `where ...` clause.
-pub fn generics(input: &mut Input<'_>) -> PResult<Generics> {
+pub fn generics(input: &mut Input<'_>) -> Result<Generics> {
     Ok(to_legacy(&generics_ext(input)?))
 }
 
 /// Parse a comma-separated list of where predicates.  Also used by
 /// `#[deser(bound(...))]`, which contains the same grammar in parentheses.
-pub fn where_predicates(input: &mut Input<'_>) -> PResult<Vec<WherePredicate>> {
+pub fn where_predicates(input: &mut Input<'_>) -> Result<Vec<WherePredicate>> {
     // In a derive input the `where` clause is followed by the item's `;`; that
     // semicolon is not a predicate and must not be rendered into `impl` headers.
     while input
@@ -595,7 +574,7 @@ pub fn where_predicates(input: &mut Input<'_>) -> PResult<Vec<WherePredicate>> {
 }
 
 /// Parse a standalone `<...> where ...` token stream.
-pub fn parse_generics(tokens: TokenStream) -> PResult<Generics> {
+pub fn parse_generics(tokens: TokenStream) -> Result<Generics> {
     parse_stream(tokens, generics)
 }
 

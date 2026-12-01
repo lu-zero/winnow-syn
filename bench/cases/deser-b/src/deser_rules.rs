@@ -5,7 +5,6 @@
 //! applied, adapters have had `_` rewritten with the original spans, and
 //! fields/variants that are skipped in this direction are marked.
 
-use winnow::error::ErrMode;
 use winnow_syn::Span;
 use winnow_syn::derive::{DeriveInput, Field, Variant};
 use winnow_syn::generics::WherePredicate;
@@ -72,12 +71,7 @@ impl<'a> ResolvedInput<'a> {
             match discriminant_names(&pairs) {
                 Ok(names) => Some(names),
                 Err(err) => {
-                    diagnostics.push_span_error(match err {
-                        ErrMode::Backtrack(e) | ErrMode::Cut(e) => e,
-                        ErrMode::Incomplete(_) => {
-                            Diagnostic::new(Span::call_site(), "more tokens").span_error()
-                        }
-                    });
+                    diagnostics.push_span_error(err);
                     None
                 }
             }

@@ -5,8 +5,6 @@ use std::fmt::{self, Debug, Display};
 use std::rc::Rc;
 
 use proc_macro2::{Delimiter, Group, Literal, Punct, Span, TokenStream, TokenTree};
-use winnow::error::ErrMode;
-use winnow::ModalParser;
 
 use crate::buffer::{
     self, enter_invisible, first_span, leave_invisible, skip_token, Entry, Input, TokenBuffer,
@@ -80,7 +78,10 @@ impl<'a> ParseBuffer<'a> {
     }
 
     /// Runs a winnow parser.  If it fails, the position does not change.
-    pub fn winnow<O>(&self, mut parser: impl ModalParser<Input<'a>, O, TokenError>) -> Result<O> {
+    pub fn winnow<O>(
+        &self,
+        mut parser: impl winnow::Parser<Input<'a>, O, TokenError>,
+    ) -> Result<O> {
         let mut input = self.rest();
         match parser.parse_next(&mut input) {
             Ok(value) => {
@@ -89,11 +90,10 @@ impl<'a> ParseBuffer<'a> {
                 self.position.set(self.tokens.len() - rest.len());
                 Ok(value)
             }
-            Err(ErrMode::Backtrack(error) | ErrMode::Cut(error)) => Err(match error.span {
+            Err(error) => Err(match error.span {
                 Some(span) => Error::new(span, error.message),
                 None => self.end_of_input(error.message),
             }),
-            Err(ErrMode::Incomplete(_)) => Err(self.error("unexpected token")),
         }
     }
 

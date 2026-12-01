@@ -17,8 +17,6 @@ use crate::*;
 // paths, generic args) is harmless here and keeps the path parser single-owned.
 pub use crate::path::{Path as PatPath, PathSegment as PatPathSegment};
 
-use winnow::error::ErrMode;
-
 // ---------------------------------------------------------------------------
 // Token helpers (all built on the frozen foundation)
 // ---------------------------------------------------------------------------
@@ -56,8 +54,8 @@ fn first_span(input: &Input<'_>) -> Span {
         .unwrap_or_else(Span::call_site)
 }
 
-fn err(input: &Input<'_>, expected: &'static str) -> ErrMode<SpanError> {
-    ErrMode::Backtrack(SpanError::at(input, expected))
+fn err(input: &Input<'_>, expected: &'static str) -> SpanError {
+    SpanError::at(input, expected)
 }
 
 fn tokens_to_stream(tokens: Vec<TokenTree>) -> TokenStream {
@@ -93,7 +91,7 @@ fn raw_until_arm(input: &mut Input<'_>) -> TokenStream {
     out
 }
 
-fn take_group(input: &mut Input<'_>, delim: Delimiter) -> PResult<Vec<TokenTree>> {
+fn take_group(input: &mut Input<'_>, delim: Delimiter) -> Result<Vec<TokenTree>> {
     match input.first() {
         Some(TokenTree::Group(g)) if g.delimiter() == delim => {
             let toks: Vec<TokenTree> = g.stream().into_iter().collect();
@@ -104,7 +102,7 @@ fn take_group(input: &mut Input<'_>, delim: Delimiter) -> PResult<Vec<TokenTree>
     }
 }
 
-fn take_any_group(input: &mut Input<'_>) -> PResult<TokenStream> {
+fn take_any_group(input: &mut Input<'_>) -> Result<TokenStream> {
     match input.first() {
         Some(TokenTree::Group(g)) => {
             let stream = g.stream();
@@ -456,7 +454,7 @@ impl PatWithGuard {
 // ---------------------------------------------------------------------------
 
 /// Parse a single pattern, including top-level `|` alternatives.
-pub fn pat(input: &mut Input<'_>) -> PResult<Pat> {
+pub fn pat(input: &mut Input<'_>) -> Result<Pat> {
     let first = pat_alt(input)?;
     let mut alts = Vec::new();
     while peek_punct(input, '|') {
@@ -478,12 +476,12 @@ pub fn pat(input: &mut Input<'_>) -> PResult<Pat> {
 }
 
 /// Parse a whole `TokenStream` as one pattern.
-pub fn parse_pattern(tokens: TokenStream) -> PResult<Pat> {
+pub fn parse_pattern(tokens: TokenStream) -> Result<Pat> {
     parse_stream(tokens, pat)
 }
 
 /// Parse a pattern followed by an optional `if` guard (match arms, `if let`).
-pub fn pat_with_guard(input: &mut Input<'_>) -> PResult<PatWithGuard> {
+pub fn pat_with_guard(input: &mut Input<'_>) -> Result<PatWithGuard> {
     let span = first_span(input);
     let pattern = pat(input)?;
     let guard = if peek_ident(input, "if") {
@@ -511,7 +509,7 @@ pub fn pat_with_guard(input: &mut Input<'_>) -> PResult<PatWithGuard> {
 }
 
 /// Parse a whole `TokenStream` as a pattern with an optional guard.
-pub fn parse_pattern_with_guard(tokens: TokenStream) -> PResult<PatWithGuard> {
+pub fn parse_pattern_with_guard(tokens: TokenStream) -> Result<PatWithGuard> {
     parse_stream(tokens, pat_with_guard)
 }
 
@@ -519,12 +517,12 @@ pub fn parse_pattern_with_guard(tokens: TokenStream) -> PResult<PatWithGuard> {
 // Core grammar
 // ---------------------------------------------------------------------------
 
-fn pat_alt(input: &mut Input<'_>) -> PResult<Pat> {
+fn pat_alt(input: &mut Input<'_>) -> Result<Pat> {
     let pattern = pat_no_top_alt(input)?;
     maybe_range(input, pattern)
 }
 
-fn pat_no_top_alt(input: &mut Input<'_>) -> PResult<Pat> {
+fn pat_no_top_alt(input: &mut Input<'_>) -> Result<Pat> {
     let span = first_span(input);
     match input.first() {
         None => Err(err(input, "pattern")),
@@ -583,7 +581,7 @@ fn pat_no_top_alt(input: &mut Input<'_>) -> PResult<Pat> {
     }
 }
 
-fn literal_pat(input: &mut Input<'_>) -> PResult<Pat> {
+fn literal_pat(input: &mut Input<'_>) -> Result<Pat> {
     let save = *input;
     let span = first_span(input);
     let minus = eat_punct(input, '-');
@@ -607,7 +605,7 @@ fn literal_pat(input: &mut Input<'_>) -> PResult<Pat> {
 
 /// A plain identifier is a binding unless it starts a path, macro call,
 /// tuple-struct or struct pattern.
-fn ident_pat(input: &mut Input<'_>) -> PResult<Pat> {
+fn ident_pat(input: &mut Input<'_>) -> Result<Pat> {
     let save = *input;
     let _first = ident(input)?;
     let path_like = peek_puncts(input, &[':', ':'])
@@ -625,7 +623,7 @@ fn ident_pat(input: &mut Input<'_>) -> PResult<Pat> {
     }
 }
 
-fn binding_pat(input: &mut Input<'_>) -> PResult<Pat> {
+fn binding_pat(input: &mut Input<'_>) -> Result<Pat> {
     let save = *input;
     let span = first_span(input);
     let ref_span = if peek_ident(input, "ref") {
@@ -676,7 +674,7 @@ fn binding_pat(input: &mut Input<'_>) -> PResult<Pat> {
     })
 }
 
-fn ref_pat(input: &mut Input<'_>) -> PResult<Pat> {
+fn ref_pat(input: &mut Input<'_>) -> Result<Pat> {
     let save = *input;
     let span = first_span(input);
     let mut amp_count = 0usize;
@@ -715,12 +713,12 @@ fn ref_pat(input: &mut Input<'_>) -> PResult<Pat> {
     })
 }
 
-fn pat_path(input: &mut Input<'_>) -> PResult<PatPath> {
+fn pat_path(input: &mut Input<'_>) -> Result<PatPath> {
     crate::path::path(input)
 }
 
 /// An identifier followed by `::`, `!`, `(...)` or `{...}`, or a leading `::`.
-fn path_like_pat(input: &mut Input<'_>) -> PResult<Pat> {
+fn path_like_pat(input: &mut Input<'_>) -> Result<Pat> {
     let save = *input;
     let span = first_span(input);
     let path = match pat_path(input) {
@@ -794,7 +792,7 @@ fn path_like_pat(input: &mut Input<'_>) -> PResult<Pat> {
     }
 }
 
-fn tuple_or_group_pat(input: &mut Input<'_>, span: Span) -> PResult<Pat> {
+fn tuple_or_group_pat(input: &mut Input<'_>, span: Span) -> Result<Pat> {
     let toks = take_group(input, Delimiter::Parenthesis)?;
     let parts = split_commas(&toks);
     let trailing = parts.last().is_some_and(|p| p.is_empty());
@@ -813,7 +811,7 @@ fn tuple_or_group_pat(input: &mut Input<'_>, span: Span) -> PResult<Pat> {
     }
 }
 
-fn slice_pat(input: &mut Input<'_>, span: Span) -> PResult<Pat> {
+fn slice_pat(input: &mut Input<'_>, span: Span) -> Result<Pat> {
     let toks = take_group(input, Delimiter::Bracket)?;
     let pats = parse_comma_pats(toks, "slice element")?;
     Ok(Pat {
@@ -822,7 +820,7 @@ fn slice_pat(input: &mut Input<'_>, span: Span) -> PResult<Pat> {
     })
 }
 
-fn parse_comma_pats(tokens: Vec<TokenTree>, what: &'static str) -> PResult<Vec<Pat>> {
+fn parse_comma_pats(tokens: Vec<TokenTree>, what: &'static str) -> Result<Vec<Pat>> {
     let parts = split_commas(&tokens);
     let mut out = Vec::new();
     for (i, part) in parts.iter().enumerate() {
@@ -842,7 +840,7 @@ fn is_rest_tokens(tokens: &[TokenTree]) -> bool {
     tokens.len() == 2 && is_punct(&tokens[0], '.') && is_punct(&tokens[1], '.')
 }
 
-fn parse_struct_body(tokens: Vec<TokenTree>, path: PatPath, span: Span) -> PResult<Pat> {
+fn parse_struct_body(tokens: Vec<TokenTree>, path: PatPath, span: Span) -> Result<Pat> {
     let parts = split_commas(&tokens);
     let mut fields = Vec::new();
     let mut rest = None;
@@ -871,7 +869,7 @@ fn parse_struct_body(tokens: Vec<TokenTree>, path: PatPath, span: Span) -> PResu
     })
 }
 
-fn struct_field(input: &mut Input<'_>) -> PResult<StructField> {
+fn struct_field(input: &mut Input<'_>) -> Result<StructField> {
     let save = *input;
     let span = first_span(input);
     let ref_span = if peek_ident(input, "ref") {
@@ -923,7 +921,7 @@ fn struct_field(input: &mut Input<'_>) -> PResult<StructField> {
     }
 }
 
-fn maybe_range(input: &mut Input<'_>, pattern: Pat) -> PResult<Pat> {
+fn maybe_range(input: &mut Input<'_>, pattern: Pat) -> Result<Pat> {
     if !peek_puncts(input, &['.', '.', '=']) {
         return Ok(pattern);
     }
@@ -962,7 +960,7 @@ fn maybe_range(input: &mut Input<'_>, pattern: Pat) -> PResult<Pat> {
     })
 }
 
-fn range_bound(input: &mut Input<'_>) -> PResult<Pat> {
+fn range_bound(input: &mut Input<'_>) -> Result<Pat> {
     match input.first() {
         Some(TokenTree::Literal(_)) => literal_pat(input),
         Some(TokenTree::Punct(p)) if p.as_char() == '-' => literal_pat(input),

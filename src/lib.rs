@@ -18,12 +18,12 @@ pub use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, Token
 /// Owned-or-borrowed string storage for AST nodes.  Borrowed variants are
 /// used for static names (styles, keywords); user literals are owned.
 pub type SharedStr = std::borrow::Cow<'static, str>;
-use winnow::error::{ErrMode, ParserError};
+use winnow::error::ParserError;
 use winnow::token::any;
-use winnow::{ModalParser, Parser};
+use winnow::Parser;
 
 pub type Input<'a> = &'a [TokenTree];
-pub type PResult<T> = winnow::ModalResult<T, SpanError>;
+pub type Result<T, E = SpanError> = winnow::Result<T, E>;
 
 /// A span-aware error.  `syn::Error`-like, but without the full grammar.
 ///
@@ -90,7 +90,7 @@ impl ParserError<Input<'_>> for SpanError {
 }
 
 /// Parse a single identifier.
-pub fn ident(input: &mut Input<'_>) -> PResult<Ident> {
+pub fn ident(input: &mut Input<'_>) -> Result<Ident> {
     any.verify_map(|tt: TokenTree| match tt {
         TokenTree::Ident(i) => Some(i),
         _ => None,
@@ -99,7 +99,7 @@ pub fn ident(input: &mut Input<'_>) -> PResult<Ident> {
 }
 
 /// Parse a single punctuation character (spacing ignored).
-pub fn punct<'a>(c: char) -> impl ModalParser<Input<'a>, (), SpanError> + Clone {
+pub fn punct<'a>(c: char) -> impl Parser<Input<'a>, (), SpanError> + Clone {
     move |input: &mut Input<'_>| {
         any.verify_map(move |tt: TokenTree| match tt {
             TokenTree::Punct(p) if p.as_char() == c => Some(()),
@@ -110,7 +110,7 @@ pub fn punct<'a>(c: char) -> impl ModalParser<Input<'a>, (), SpanError> + Clone 
 }
 
 /// Parse a literal.
-pub fn literal(input: &mut Input<'_>) -> PResult<Literal> {
+pub fn literal(input: &mut Input<'_>) -> Result<Literal> {
     any.verify_map(|tt: TokenTree| match tt {
         TokenTree::Literal(l) => Some(l),
         _ => None,
@@ -119,7 +119,7 @@ pub fn literal(input: &mut Input<'_>) -> PResult<Literal> {
 }
 
 /// Match a keyword identifier.
-pub fn keyword<'a>(kw: &'static str) -> impl ModalParser<Input<'a>, Ident, SpanError> + Clone {
+pub fn keyword<'a>(kw: &'static str) -> impl Parser<Input<'a>, Ident, SpanError> + Clone {
     move |input: &mut Input<'_>| {
         ident
             .verify_map(move |i: Ident| (i == kw).then_some(i))
@@ -130,8 +130,8 @@ pub fn keyword<'a>(kw: &'static str) -> impl ModalParser<Input<'a>, Ident, SpanE
 /// Parse a delimited group and parse its *entire* contents with `inner`.
 pub fn group_with<O>(
     delim: Delimiter,
-    mut inner: impl FnMut(&mut Input<'_>) -> PResult<O>,
-) -> impl FnMut(&mut Input<'_>) -> PResult<O> {
+    mut inner: impl FnMut(&mut Input<'_>) -> Result<O>,
+) -> impl FnMut(&mut Input<'_>) -> Result<O> {
     move |input: &mut Input<'_>| {
         let group: Group = any
             .verify_map(|tt: TokenTree| match tt {
@@ -143,7 +143,7 @@ pub fn group_with<O>(
         let mut sub: Input<'_> = &tokens;
         let out = inner(&mut sub)?;
         if !sub.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&sub, "end of group")));
+            return Err(SpanError::at(&sub, "end of group"));
         }
         Ok(out)
     }
@@ -199,7 +199,7 @@ fn is_comma(tt: &TokenTree) -> bool {
 
 /// Consume a raw token stream up to a top-level comma or end of input.
 /// Angle brackets and groups are tracked so generic arguments stay intact.
-pub fn raw_until_comma(input: &mut Input<'_>) -> PResult<TokenStream> {
+pub fn raw_until_comma(input: &mut Input<'_>) -> Result<TokenStream> {
     let mut out = TokenStream::new();
     let mut angles = Angles::default();
     while let Some(tt) = input.first() {
@@ -233,7 +233,7 @@ pub fn split_commas(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
 }
 
 /// Consume a balanced `< ... >` sequence, returning its inner tokens.
-pub fn angle_args(input: &mut Input<'_>) -> PResult<Vec<TokenTree>> {
+pub fn angle_args(input: &mut Input<'_>) -> Result<Vec<TokenTree>> {
     let tokens = *input;
     punct('<').parse_next(input)?;
     let mut angles = Angles::default();
@@ -247,7 +247,7 @@ pub fn angle_args(input: &mut Input<'_>) -> PResult<Vec<TokenTree>> {
         }
         out.push(tt.clone());
     }
-    Err(ErrMode::Backtrack(SpanError::at(&*input, "`>`")))
+    Err(SpanError::at(&*input, "`>`"))
 }
 
 /// Collect a `TokenStream` into the slice winnow parses.
@@ -258,13 +258,13 @@ pub fn token_vec(tokens: TokenStream) -> Vec<TokenTree> {
 /// Convenience: parse a `TokenStream` with any function parser.
 pub fn parse_stream<T>(
     tokens: TokenStream,
-    parser: impl FnOnce(&mut Input<'_>) -> PResult<T>,
-) -> PResult<T> {
+    parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
+) -> Result<T> {
     let all: Vec<TokenTree> = tokens.into_iter().collect();
     let mut input: Input<'_> = &all;
     let out = parser(&mut input)?;
     if !input.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(&input, "end of input")));
+        return Err(SpanError::at(&input, "end of input"));
     }
     Ok(out)
 }

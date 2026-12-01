@@ -13,7 +13,7 @@ use quote::{quote, ToTokens};
 use syn::visit::{self, Visit};
 use syn::visit_mut::{self, VisitMut};
 use winnow_syn::derive::{self, derive_input, derive_input_with_helpers};
-use winnow_syn::{emit, expr, item, pat, ty, PResult};
+use winnow_syn::{emit, expr, item, pat, ty, Result};
 
 const MAX_EXAMPLES: usize = 10;
 const MAX_EXAMPLE_LEN: usize = 400;
@@ -112,7 +112,7 @@ enum Outcome {
 }
 
 impl Outcome {
-    fn emitted<T>(parsed: PResult<T>, emit: impl FnOnce(&T) -> String) -> Self {
+    fn emitted<T>(parsed: Result<T>, emit: impl FnOnce(&T) -> String) -> Self {
         parsed.map_or(Self::Rejected, |node| Self::Emitted(emit(&node)))
     }
 

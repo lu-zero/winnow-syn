@@ -26,11 +26,7 @@ pub fn value_enum(input: TokenStream) -> TokenStream {
             Ok(tokens) => tokens.into(),
             Err(err) => compile_error(err.span, err.message()).into(),
         },
-        Err(mode) => {
-            let err = match mode.into_inner() {
-                Ok(err) => err,
-                Err(_) => SpanError::new(Span::call_site(), "incomplete derive input"),
-            };
+        Err(err) => {
             compile_error(err.span, err.message()).into()
         }
     }

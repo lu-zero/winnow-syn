@@ -68,12 +68,7 @@ impl<'a> ResolvedInput<'a> {
             match discriminant_names(&pairs) {
                 Ok(names) => Some(names),
                 Err(err) => {
-                    diagnostics.push_span_error(match err {
-                        ErrMode::Backtrack(e) | ErrMode::Cut(e) => e,
-                        ErrMode::Incomplete(_) => {
-                            Diagnostic::new(Span::call_site(), "more tokens").span_error()
-                        }
-                    });
+                    diagnostics.push_span_error(err);
                     None
                 }
             }

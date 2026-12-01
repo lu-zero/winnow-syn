@@ -65,7 +65,7 @@ impl MetaValue {
 
     /// Parse the value into typed atoms (strings, chars, ints, bools, paths and
     /// expression tokens), accepting a trailing comma.
-    pub fn atoms(&self) -> PResult<Vec<MetaAtom>> {
+    pub fn atoms(&self) -> Result<Vec<MetaAtom>> {
         MetaValueCursor::from_value(self).parse_terminated(MetaValueCursor::next_atom)
     }
 
@@ -206,13 +206,13 @@ impl MetaValueCursor {
         self.try_atom().ok().map(|(atom, _)| atom)
     }
 
-    pub fn next_atom(&mut self) -> PResult<MetaAtom> {
+    pub fn next_atom(&mut self) -> Result<MetaAtom> {
         let (atom, used) = self.try_atom()?;
         self.pos += used;
         Ok(atom)
     }
 
-    pub fn next_str(&mut self) -> PResult<SharedStr> {
+    pub fn next_str(&mut self) -> Result<SharedStr> {
         let (atom, used) = self.try_atom()?;
         match atom {
             MetaAtom::Str(s) => {
@@ -223,7 +223,7 @@ impl MetaValueCursor {
         }
     }
 
-    pub fn next_char(&mut self) -> PResult<char> {
+    pub fn next_char(&mut self) -> Result<char> {
         let (atom, used) = self.try_atom()?;
         match atom {
             MetaAtom::Char(c) => {
@@ -234,7 +234,7 @@ impl MetaValueCursor {
         }
     }
 
-    pub fn next_int(&mut self) -> PResult<String> {
+    pub fn next_int(&mut self) -> Result<String> {
         let (atom, used) = self.try_atom()?;
         match atom {
             MetaAtom::Int(text) => {
@@ -245,7 +245,7 @@ impl MetaValueCursor {
         }
     }
 
-    pub fn next_bool(&mut self) -> PResult<bool> {
+    pub fn next_bool(&mut self) -> Result<bool> {
         let (atom, used) = self.try_atom()?;
         match atom {
             MetaAtom::Bool(value) => {
@@ -256,7 +256,7 @@ impl MetaValueCursor {
         }
     }
 
-    pub fn next_path(&mut self) -> PResult<String> {
+    pub fn next_path(&mut self) -> Result<String> {
         let (atom, used) = self.try_atom()?;
         match atom {
             MetaAtom::Path(path) => {
@@ -267,7 +267,7 @@ impl MetaValueCursor {
         }
     }
 
-    pub fn next_expr(&mut self) -> PResult<TokenStream> {
+    pub fn next_expr(&mut self) -> Result<TokenStream> {
         let (atom, used) = self.try_atom()?;
         match atom {
             MetaAtom::Expr(tokens) => {
@@ -281,8 +281,8 @@ impl MetaValueCursor {
     /// Parse one element and consume its trailing comma, when present.
     pub fn next_terminated<T>(
         &mut self,
-        mut parse: impl FnMut(&mut Self) -> PResult<T>,
-    ) -> PResult<T> {
+        mut parse: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         let value = parse(self)?;
         if self.peek().is_some_and(|tt| is_punct(tt, ',')) {
             self.pos += 1;
@@ -294,8 +294,8 @@ impl MetaValueCursor {
     /// is unwrapped, so `alias("a", "b")` yields two atoms.
     pub fn parse_terminated<T>(
         &mut self,
-        mut parse: impl FnMut(&mut Self) -> PResult<T>,
-    ) -> PResult<Vec<T>> {
+        mut parse: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Vec<T>> {
         let mut out = Vec::new();
         for mut element in self.take_elements() {
             if !element.is_empty() {
@@ -305,7 +305,7 @@ impl MetaValueCursor {
         Ok(out)
     }
 
-    fn try_atom(&self) -> PResult<(MetaAtom, usize)> {
+    fn try_atom(&self) -> Result<(MetaAtom, usize)> {
         parse_meta_atom(self.remaining())
     }
 
@@ -345,8 +345,8 @@ impl MetaValueCursor {
     }
 }
 
-fn value_error(input: &[TokenTree], expected: &'static str) -> ErrMode<SpanError> {
-    ErrMode::Backtrack(SpanError::at(&input, expected))
+fn value_error(input: &[TokenTree], expected: &'static str) -> SpanError {
+    SpanError::at(&input, expected)
 }
 
 /// Consume one value's tokens up to a top-level comma.  Closure parameter
@@ -384,7 +384,7 @@ fn path_text(tokens: &[TokenTree]) -> Option<String> {
 
 /// Parse one typed atom from the start of `input`, returning it and the number
 /// of tokens consumed.
-fn parse_meta_atom(input: &[TokenTree]) -> PResult<(MetaAtom, usize)> {
+fn parse_meta_atom(input: &[TokenTree]) -> Result<(MetaAtom, usize)> {
     if input.is_empty() {
         return Err(value_error(input, "value"));
     }
@@ -547,7 +547,7 @@ impl NestedMeta {
 }
 
 /// Parse one nested meta entry.
-pub fn nested_meta(input: &mut Input<'_>) -> PResult<NestedMeta> {
+pub fn nested_meta(input: &mut Input<'_>) -> Result<NestedMeta> {
     let start = *input;
     let span = span_of(input);
     let path = attr_path(input)?;
@@ -626,28 +626,28 @@ fn nested_meta_list_kind(inner: &[TokenTree], group: &Group) -> NestedMetaKind {
 }
 
 /// Parse a comma-separated nested meta list (trailing comma allowed).
-pub fn nested_meta_list(input: &mut Input<'_>) -> PResult<Vec<NestedMeta>> {
+pub fn nested_meta_list(input: &mut Input<'_>) -> Result<Vec<NestedMeta>> {
     let mut out = Vec::new();
     while !input.is_empty() {
         out.push(nested_meta(input)?);
         if first_is(input, ',') {
             *input = &input[1..];
         } else if !input.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&*input, "`,")));
+            return Err(SpanError::at(&*input, "`,"));
         }
     }
     Ok(out)
 }
 
 /// Parse a standalone nested meta list from a token stream.
-pub fn parse_nested_meta(tokens: TokenStream) -> PResult<Vec<NestedMeta>> {
+pub fn parse_nested_meta(tokens: TokenStream) -> Result<Vec<NestedMeta>> {
     parse_stream(tokens, nested_meta_list)
 }
 
 /// Parse a value up to the next top-level comma, deriving a typed view from
 /// the original tokens.  An `expr` failure is never fatal: the raw tokens are
 /// kept as `Opaque` so codegen can still emit them.
-fn meta_value(input: &mut Input<'_>) -> PResult<MetaValue> {
+fn meta_value(input: &mut Input<'_>) -> Result<MetaValue> {
     let tokens = raw_until_comma_closure(input);
     let flat = token_vec(tokens.clone());
     let kind = if let [TokenTree::Literal(lit)] = flat.as_slice() {
@@ -798,7 +798,7 @@ impl CfgPredicate {
 /// `not(pred)`.  Unknown forms are returned as [`CfgPredicateKind::Opaque`]
 /// with their tokens intact rather than rejected, matching the crate's
 /// subset philosophy.
-pub fn cfg_predicate(input: &mut Input<'_>) -> PResult<CfgPredicate> {
+pub fn cfg_predicate(input: &mut Input<'_>) -> Result<CfgPredicate> {
     let start = *input;
     let span = span_of(input);
     if let Some(TokenTree::Ident(i)) = input.first() {
@@ -818,18 +818,15 @@ pub fn cfg_predicate(input: &mut Input<'_>) -> PResult<CfgPredicate> {
                         let mut sub: Input<'_> = &part;
                         let pred = cfg_predicate(&mut sub)?;
                         if !sub.is_empty() {
-                            return Err(ErrMode::Backtrack(SpanError::at(
-                                &sub,
-                                "end of cfg predicate",
-                            )));
+                            return Err(SpanError::at(&sub, "end of cfg predicate"));
                         }
                         predicates.push(pred);
                     }
                     if keyword == "not" && predicates.len() != 1 {
-                        return Err(ErrMode::Backtrack(SpanError::at(
+                        return Err(SpanError::at(
                             &inner.as_slice(),
                             "one predicate in `not(...)`",
-                        )));
+                        ));
                     }
                     *input = &probe[1..];
                     let kind = match keyword.as_str() {
@@ -961,13 +958,13 @@ impl Attr {
 
 /// Parse one attribute, marking first path segments in `helpers` as derive
 /// helper attributes.
-pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Attr> {
+pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr> {
     let start = *input;
     let Some(TokenTree::Punct(hash)) = input.first() else {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "`#[...]`")));
+        return Err(SpanError::at(&*input, "`#[...]`"));
     };
     if hash.as_char() != '#' {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "`#[...]`")));
+        return Err(SpanError::at(&*input, "`#[...]`"));
     }
     let span = hash.span();
     *input = &input[1..];
@@ -995,17 +992,14 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Att
         // group's *contents* on top-level commas.
         let TokenTree::Group(args) = sub
             .first()
-            .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&sub, "`cfg_attr(...)`")))?
+            .ok_or_else(|| SpanError::at(&sub, "`cfg_attr(...)`"))?
         else {
-            return Err(ErrMode::Backtrack(SpanError::at(&sub, "`cfg_attr(...)`")));
+            return Err(SpanError::at(&sub, "`cfg_attr(...)`"));
         };
         let args = token_vec(args.stream());
         let parts = split_commas(&args);
         let Some((predicate, nested)) = parts.split_first() else {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &args.as_slice(),
-                "`cfg_attr` predicate",
-            )));
+            return Err(SpanError::at(&args.as_slice(), "`cfg_attr` predicate"));
         };
         sub = &[];
         let predicate: TokenStream = predicate.iter().cloned().collect();
@@ -1035,7 +1029,7 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Att
             .segments
             .last()
             .cloned()
-            .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&*input, "attribute name")))?;
+            .ok_or_else(|| SpanError::at(&*input, "attribute name"))?;
         sub = &sub[1..];
         let value = meta_value(&mut sub)?;
         meta.push(NestedMeta {
@@ -1058,14 +1052,14 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Att
         let mut sub2: Input<'_> = &inner2;
         meta = nested_meta_list(&mut sub2)?;
         if !sub2.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&sub2, "end of attribute")));
+            return Err(SpanError::at(&sub2, "end of attribute"));
         }
     } else if !sub.is_empty() {
         meta = nested_meta_list(&mut sub)?;
     }
 
     if !sub.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(&sub, "end of attribute")));
+        return Err(SpanError::at(&sub, "end of attribute"));
     }
 
     if matches!(form, AttrForm::Normal) {
@@ -1083,13 +1077,13 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Att
 }
 
 /// Parse one attribute without a declared helper list.
-pub fn attr(input: &mut Input<'_>) -> PResult<Attr> {
+pub fn attr(input: &mut Input<'_>) -> Result<Attr> {
     attr_with_helpers(input, &[])
 }
 
 /// Parse all leading attributes, threading a declared helper-name list through
 /// nested `cfg_attr` attributes as well.
-pub fn attrs_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Vec<Attr>> {
+pub fn attrs_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Vec<Attr>> {
     let mut out = Vec::new();
     while input.first().is_some_and(|tt| is_punct(tt, '#')) {
         out.push(attr_with_helpers(input, helpers)?);
@@ -1098,17 +1092,17 @@ pub fn attrs_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Ve
 }
 
 /// Parse all leading attributes.
-pub fn attrs(input: &mut Input<'_>) -> PResult<Vec<Attr>> {
+pub fn attrs(input: &mut Input<'_>) -> Result<Vec<Attr>> {
     attrs_with_helpers(input, &[])
 }
 
 /// Parse a standalone attribute token stream.
-pub fn parse_attr(tokens: TokenStream) -> PResult<Attr> {
+pub fn parse_attr(tokens: TokenStream) -> Result<Attr> {
     parse_stream(tokens, attr)
 }
 
 /// Parse a standalone list of attributes.
-pub fn parse_attrs(tokens: TokenStream) -> PResult<Vec<Attr>> {
+pub fn parse_attrs(tokens: TokenStream) -> Result<Vec<Attr>> {
     parse_stream(tokens, attrs)
 }
 

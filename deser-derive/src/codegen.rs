@@ -48,7 +48,7 @@ fn fail<T>(span: Span, expected: &'static str) -> CodegenResult<T> {
 
 /// Expand `Serialize` for a parsed derive input.
 pub fn expand_serialize(input: &DeriveInput) -> CodegenResult<TokenStream> {
-    let mut attrs = container_attrs(&input.attrs, input.span)?;
+    let mut attrs = container_attrs(&input.attrs)?;
     finalize_container(input, &mut attrs)?;
     reject_rejected(&attrs, input.span)?;
     let output = crate::ser::derive_serialize(input, &mut attrs)?;
@@ -57,7 +57,7 @@ pub fn expand_serialize(input: &DeriveInput) -> CodegenResult<TokenStream> {
 
 /// Expand `Deserialize` for a parsed derive input.
 pub fn expand_deserialize(input: &DeriveInput) -> CodegenResult<TokenStream> {
-    let mut attrs = container_attrs(&input.attrs, input.span)?;
+    let mut attrs = container_attrs(&input.attrs)?;
     finalize_container(input, &mut attrs)?;
     reject_rejected(&attrs, input.span)?;
     let output = crate::de::derive_deserialize(input, &mut attrs)?;
@@ -72,16 +72,13 @@ pub fn expand_both(input: &DeriveInput) -> CodegenResult<TokenStream> {
 }
 
 /// The `#[deser(...)]` attributes of one item.
-pub(crate) fn attrs_at(attrs: &[Attribute], level: Level, span: Span) -> CodegenResult<DeserAttrs> {
-    DeserAttrs::from_attrs(attrs, level).map_err(|mode| match mode.into_inner() {
-        Ok(err) => err,
-        Err(_) => SpanError::new(span, "incomplete deser attribute"),
-    })
+pub(crate) fn attrs_at(attrs: &[Attribute], level: Level) -> CodegenResult<DeserAttrs> {
+    DeserAttrs::from_attrs(attrs, level)
 }
 
 /// Container attributes, parsed at container level.
-pub(crate) fn container_attrs(attrs: &[Attribute], span: Span) -> CodegenResult<DeserAttrs> {
-    attrs_at(attrs, Level::Container, span)
+pub(crate) fn container_attrs(attrs: &[Attribute]) -> CodegenResult<DeserAttrs> {
+    attrs_at(attrs, Level::Container)
 }
 
 /// Resolve container adapters now that the type name is known (so `_` can
@@ -102,11 +99,11 @@ pub(crate) fn field_attrs(field: &Field) -> CodegenResult<DeserAttrs> {
     } else {
         Level::UnnamedField
     };
-    attrs_at(&field.attrs, level, field.span)
+    attrs_at(&field.attrs, level)
 }
 
 pub(crate) fn variant_attrs(variant: &Variant) -> CodegenResult<DeserAttrs> {
-    attrs_at(&variant.attrs, Level::Variant, variant.span)
+    attrs_at(&variant.attrs, Level::Variant)
 }
 
 /// Attributes deser rejects with a hint are rejected by the derive too.

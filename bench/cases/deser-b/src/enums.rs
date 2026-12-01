@@ -1889,7 +1889,7 @@ mod tests {
 
     fn derive(src: &str, ser: bool) -> TokenStream {
         let input = derive_input(src.parse().unwrap()).unwrap();
-        let attrs = container_attrs(&input.attrs, input.span).unwrap();
+        let attrs = container_attrs(&input.attrs).unwrap();
         let winnow_syn::derive::Data::Enum(variants) = &input.data else {
             panic!()
         };
@@ -1908,7 +1908,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let attrs = container_attrs(&input.attrs, input.span).unwrap();
+        let attrs = container_attrs(&input.attrs).unwrap();
         let winnow_syn::derive::Data::Enum(variants) = &input.data else {
             panic!()
         };
@@ -2009,7 +2009,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let attrs = container_attrs(&input.attrs, input.span).unwrap();
+        let attrs = container_attrs(&input.attrs).unwrap();
         let winnow_syn::derive::Data::Enum(variants) = &input.data else {
             panic!()
         };

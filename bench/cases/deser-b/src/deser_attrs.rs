@@ -10,13 +10,12 @@
 use std::collections::HashSet;
 
 use quote::quote_spanned;
-use winnow::error::ErrMode;
 use winnow_syn::attrs::{Attribute, MetaItem, MetaKind, meta_list};
 use winnow_syn::expr::{Expr, Lit, expr};
 use winnow_syn::generics::{WherePredicate, where_predicates};
 use winnow_syn::ty::{PathType, Type, path_type, ty};
 use winnow_syn::{
-    Delimiter, Group, Ident, Input, PResult, SharedStr, Span, SpanError, TokenStream, TokenTree,
+    Delimiter, Group, Ident, Input, Result, SharedStr, Span, SpanError, TokenStream, TokenTree,
     token_vec,
 };
 
@@ -435,12 +434,12 @@ pub struct DeserAttrs {
 
 impl DeserAttrs {
     /// Parse a `#[deser(...)]` inner token stream at the given level.
-    pub fn parse(tokens: TokenStream, level: Level) -> PResult<Self> {
+    pub fn parse(tokens: TokenStream, level: Level) -> Result<Self> {
         let all = token_vec(tokens);
         let mut input: Input<'_> = &all;
         let items = meta_list(&mut input)?;
         if !input.is_empty() {
-            return Err(ErrMode::Backtrack(err_at(&input, "end of attribute")));
+            return Err(err_at(&input, "end of attribute"));
         }
         let mut parser = AttrParser::default();
         for item in items {
@@ -451,7 +450,7 @@ impl DeserAttrs {
 
     /// Parse every `#[deser(...)]` attribute of an item, up to the first error.
     /// Duplicates are found across all of them.
-    pub fn from_attrs(attrs: &[Attribute], level: Level) -> PResult<Self> {
+    pub fn from_attrs(attrs: &[Attribute], level: Level) -> Result<Self> {
         let mut parser = AttrParser::default();
         for item in deser_items(attrs) {
             parser.apply(item.clone(), level)?;
@@ -466,7 +465,7 @@ impl DeserAttrs {
         let mut diagnostics = Diagnostics::new();
         for item in deser_items(attrs) {
             if let Err(err) = parser.apply(item.clone(), level) {
-                diagnostics.push_span_error(err_into(err));
+                diagnostics.push_span_error(err);
             }
         }
         (parser.attrs, diagnostics)
@@ -486,7 +485,7 @@ impl DeserAttrs {
             if let Some(raw) = raw {
                 match rewrite_container_adapter(&raw, ident) {
                     Ok(tokens) => *slot = Some(tokens),
-                    Err(err) => diagnostics.push_span_error(err_into(err)),
+                    Err(err) => diagnostics.push_span_error(err),
                 }
             }
         }
@@ -714,7 +713,7 @@ struct AttrParser {
 }
 
 impl AttrParser {
-    fn apply(&mut self, item: MetaItem, level: Level) -> PResult<()> {
+    fn apply(&mut self, item: MetaItem, level: Level) -> Result<()> {
         let attrs = &mut self.attrs;
         let name = item.path.to_string();
         let span = item.path.span;
@@ -838,10 +837,10 @@ impl AttrParser {
                 attrs.skip_serializing_if_raw = item.value().cloned();
             }
             _ => {
-                return Err(ErrMode::Backtrack(SpanError::new(
+                return Err(SpanError::new(
                     span,
                     "unsupported deser attribute",
-                )));
+                ));
             }
         }
         let _ = level;
@@ -849,48 +848,37 @@ impl AttrParser {
     }
 }
 
-fn set_once(seen: &mut HashSet<String>, name: &str, span: Span) -> PResult<()> {
+fn set_once(seen: &mut HashSet<String>, name: &str, span: Span) -> Result<()> {
     if !seen.insert(name.to_string()) {
-        return Err(ErrMode::Backtrack(SpanError::new(
+        return Err(SpanError::new(
             span,
             "duplicate attribute",
-        )));
+        ));
     }
     Ok(())
 }
 
-fn flag(item: &MetaItem, slot: &mut bool) -> PResult<()> {
+fn flag(item: &MetaItem, slot: &mut bool) -> Result<()> {
     if !matches!(item.kind, MetaKind::Flag) {
-        return Err(ErrMode::Backtrack(SpanError::new(
+        return Err(SpanError::new(
             item.path.span,
             "unexpected value",
-        )));
+        ));
     }
     *slot = true;
     Ok(())
 }
 
-fn value(item: &MetaItem) -> PResult<&TokenStream> {
+fn value(item: &MetaItem) -> Result<&TokenStream> {
     item.value()
-        .ok_or_else(|| ErrMode::Backtrack(SpanError::new(item.path.span, "expected a value")))
-}
-
-fn into_error(err: ErrMode<SpanError>) -> SpanError {
-    match err {
-        ErrMode::Backtrack(e) | ErrMode::Cut(e) => e,
-        ErrMode::Incomplete(_) => SpanError::new(Span::call_site(), "more tokens"),
-    }
-}
-
-fn err_into(err: ErrMode<SpanError>) -> SpanError {
-    into_error(err)
+        .ok_or_else(|| SpanError::new(item.path.span, "expected a value"))
 }
 
 /// Parse a value shared by both directions or split into
 /// `serialize = ...` / `deserialize = ...`.
-fn parse_directional<T: Clone, F>(item: &MetaItem, parse_value: F) -> PResult<Directional<T>>
+fn parse_directional<T: Clone, F>(item: &MetaItem, parse_value: F) -> Result<Directional<T>>
 where
-    F: Fn(&TokenStream) -> PResult<T> + Copy,
+    F: Fn(&TokenStream) -> Result<T> + Copy,
 {
     if let MetaKind::List(group) = &item.kind {
         let inner = token_vec(group.stream());
@@ -902,16 +890,16 @@ where
                 "serialize" if rv.ser.is_none() => rv.ser = Some(parse_value(tokens)?),
                 "deserialize" if rv.de.is_none() => rv.de = Some(parse_value(tokens)?),
                 "serialize" | "deserialize" => {
-                    return Err(ErrMode::Backtrack(SpanError::new(
+                    return Err(SpanError::new(
                         entry.path.span,
                         "duplicate directional attribute",
-                    )));
+                    ));
                 }
                 _ => {
-                    return Err(ErrMode::Backtrack(SpanError::new(
+                    return Err(SpanError::new(
                         entry.path.span,
                         "expected `serialize` or `deserialize`",
-                    )));
+                    ));
                 }
             }
         }
@@ -924,17 +912,17 @@ where
     })
 }
 
-fn parse_expr_tokens(tokens: &TokenStream) -> PResult<Expr> {
+fn parse_expr_tokens(tokens: &TokenStream) -> Result<Expr> {
     let all = token_vec(tokens.clone());
     let mut input: Input<'_> = &all;
     let out = expr(&mut input)?;
     if !input.is_empty() {
-        return Err(ErrMode::Backtrack(err_at(&input, "end of expression")));
+        return Err(err_at(&input, "end of expression"));
     }
     Ok(out)
 }
 
-fn parse_name_item(tokens: &TokenStream) -> PResult<Name> {
+fn parse_name_item(tokens: &TokenStream) -> Result<Name> {
     let parsed = parse_expr_tokens(tokens)?;
     match parsed {
         Expr::Lit(Lit::Str(s)) => Ok(Name::Lit(s)),
@@ -942,60 +930,60 @@ fn parse_name_item(tokens: &TokenStream) -> PResult<Name> {
             reject_self(tokens)?;
             Ok(Name::Expr(parsed))
         }
-        _ => Err(ErrMode::Backtrack(SpanError::new(
+        _ => Err(SpanError::new(
             parsed.span(),
             "expected a string, a path or a macro invocation",
-        ))),
+        )),
     }
 }
 
-fn parse_style_item(tokens: &TokenStream) -> PResult<SharedStr> {
+fn parse_style_item(tokens: &TokenStream) -> Result<SharedStr> {
     let parsed = parse_expr_tokens(tokens)?;
     match parsed {
         Expr::Lit(Lit::Str(s)) if RenameAll::from_str(&s).is_some() => Ok(s),
-        _ => Err(ErrMode::Backtrack(SpanError::new(
+        _ => Err(SpanError::new(
             parsed.span(),
             "unknown rename_all style",
-        ))),
+        )),
     }
 }
 
-fn parse_string_item(tokens: &TokenStream) -> PResult<SharedStr> {
+fn parse_string_item(tokens: &TokenStream) -> Result<SharedStr> {
     match parse_expr_tokens(tokens)? {
         Expr::Lit(Lit::Str(s)) => Ok(s),
-        other => Err(ErrMode::Backtrack(SpanError::new(
+        other => Err(SpanError::new(
             other.span(),
             "expected a string",
-        ))),
+        )),
     }
 }
 
-fn parse_type_tokens(tokens: &TokenStream) -> PResult<Type> {
+fn parse_type_tokens(tokens: &TokenStream) -> Result<Type> {
     let all = token_vec(tokens.clone());
     let mut input: Input<'_> = &all;
     let out = ty(&mut input)?;
     if !input.is_empty() {
-        return Err(ErrMode::Backtrack(err_at(&input, "end of adapter type")));
+        return Err(err_at(&input, "end of adapter type"));
     }
     Ok(out)
 }
 
-fn parse_path_item(item: &MetaItem) -> PResult<PathType> {
+fn parse_path_item(item: &MetaItem) -> Result<PathType> {
     let tokens = value(item)?;
     reject_self(tokens)?;
     let all = token_vec(tokens.clone());
     let mut input: Input<'_> = &all;
     let path = path_type(&mut input)?;
     if !input.is_empty() {
-        return Err(ErrMode::Backtrack(err_at(&input, "end of path")));
+        return Err(err_at(&input, "end of path"));
     }
     Ok(path)
 }
 
-fn parse_bound_item(item: &MetaItem) -> PResult<Vec<WherePredicate>> {
+fn parse_bound_item(item: &MetaItem) -> Result<Vec<WherePredicate>> {
     let MetaKind::List(group) = &item.kind else {
         let all = token_vec(value(item)?.clone());
-        return Err(ErrMode::Backtrack(err_at(&all, "expected a bound list")));
+        return Err(err_at(&all, "expected a bound list"));
     };
     reject_self(&group.stream())?;
     let inner = token_vec(group.stream());
@@ -1005,7 +993,7 @@ fn parse_bound_item(item: &MetaItem) -> PResult<Vec<WherePredicate>> {
 
 /// `default` with no value is implicit; a string literal is converted with
 /// `Into::into` so it can be the default of `String` and friends.
-fn parse_default_item(item: &MetaItem) -> PResult<(TypeDefault, Option<TokenStream>)> {
+fn parse_default_item(item: &MetaItem) -> Result<(TypeDefault, Option<TokenStream>)> {
     if let MetaKind::Flag = item.kind {
         return Ok((TypeDefault::Implicit, None));
     }
@@ -1077,7 +1065,7 @@ pub fn contains_self(tokens: &TokenStream) -> bool {
     })
 }
 
-pub fn reject_self(tokens: &TokenStream) -> PResult<()> {
+pub fn reject_self(tokens: &TokenStream) -> Result<()> {
     if contains_self(tokens) {
         let span = tokens
             .clone()
@@ -1088,10 +1076,10 @@ pub fn reject_self(tokens: &TokenStream) -> PResult<()> {
                 _ => None,
             })
             .unwrap_or_else(Span::call_site);
-        return Err(ErrMode::Backtrack(SpanError::new(
+        return Err(SpanError::new(
             span,
             "`Self` is not supported in deser attributes",
-        )));
+        ));
     }
     Ok(())
 }
@@ -1194,7 +1182,7 @@ fn rewrite_infer(tokens: &[TokenTree]) -> TokenStream {
 /// the derived implementation (`Derived`); deeper uses remain `Same`.
 /// `Same`, the type itself and `FromInto<Self>` would recurse forever and are
 /// rejected.
-pub fn rewrite_container_adapter(value: &TokenStream, ident: &Ident) -> PResult<TokenStream> {
+pub fn rewrite_container_adapter(value: &TokenStream, ident: &Ident) -> Result<TokenStream> {
     reject_self(value)?;
     let tokens: Vec<TokenTree> = value.clone().into_iter().collect();
     // Parenthesised adapters are transparent to the cycle check and to the
@@ -1216,10 +1204,10 @@ pub fn rewrite_container_adapter(value: &TokenStream, ident: &Ident) -> PResult<
                 .first()
                 .map(TokenTree::span)
                 .unwrap_or_else(Span::call_site);
-            return Err(ErrMode::Backtrack(SpanError::new(
+            return Err(SpanError::new(
                 span,
                 "adapter refers to the implementation of the type it forwards from",
-            )));
+            ));
         }
     }
     let mut derived_flags = vec![false; tokens.len()];
@@ -1368,7 +1356,7 @@ fn direct_generic_args(tokens: &[TokenTree]) -> Vec<(usize, usize)> {
 /// Rust's rule that an omitted discriminant is the previous one plus one.
 pub fn discriminant_names(
     variants: &[(Ident, Option<TokenStream>)],
-) -> PResult<Vec<(Ident, VariantName)>> {
+) -> Result<Vec<(Ident, VariantName)>> {
     let mut rv = Vec::new();
     let mut next = 0i128;
     for (ident, discriminant) in variants {
@@ -1381,10 +1369,10 @@ pub fn discriminant_names(
             Err(_) => match i64::try_from(value) {
                 Ok(value) => VariantName::I64(value),
                 Err(_) => {
-                    return Err(ErrMode::Backtrack(SpanError::new(
+                    return Err(SpanError::new(
                         ident.span(),
                         "discriminant is out of range",
-                    )));
+                    ));
                 }
             },
         };
@@ -1394,7 +1382,7 @@ pub fn discriminant_names(
     Ok(rv)
 }
 
-fn discriminant_value(tokens: &TokenStream) -> PResult<i128> {
+fn discriminant_value(tokens: &TokenStream) -> Result<i128> {
     let all: Vec<TokenTree> = tokens.clone().into_iter().collect();
     let (negative, all) = match all.as_slice() {
         [TokenTree::Punct(p), rest @ ..] if p.as_char() == '-' => (true, rest.to_vec()),
@@ -1410,10 +1398,10 @@ fn discriminant_value(tokens: &TokenStream) -> PResult<i128> {
         }
         [TokenTree::Literal(lit)] => lit.clone(),
         _ => {
-            return Err(ErrMode::Backtrack(err_at(
+            return Err(err_at(
                 &all.as_slice(),
                 "repr requires integer literals as discriminants",
-            )));
+            ));
         }
     };
     let text = literal.to_string().replace('_', "");
@@ -1428,23 +1416,23 @@ fn discriminant_value(tokens: &TokenStream) -> PResult<i128> {
     };
     let digits: String = digits.chars().take_while(|c| c.is_digit(radix)).collect();
     if digits.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::new(
+        return Err(SpanError::new(
             literal.span(),
             "repr requires integer literals as discriminants",
-        )));
+        ));
     }
     let value = i128::from_str_radix(&digits, radix).map_err(|_| {
-        ErrMode::Backtrack(SpanError::new(
+        SpanError::new(
             literal.span(),
             "discriminant is out of range",
-        ))
+        )
     })?;
     Ok(if negative { -value } else { value })
 }
 
 /// Keep the grammar-level `Name` view for string/expression variant names.
 /// Integer and boolean names live only in `VariantName`.
-fn variant_to_name(name: Option<&VariantName>) -> PResult<Option<Name>> {
+fn variant_to_name(name: Option<&VariantName>) -> Result<Option<Name>> {
     match name {
         None => Ok(None),
         Some(VariantName::Str(s)) => Ok(Some(Name::Lit(s.clone()))),
@@ -1455,7 +1443,7 @@ fn variant_to_name(name: Option<&VariantName>) -> PResult<Option<Name>> {
 
 /// Parse the `rename = ...` / `alias = ...` of a variant.  Variants can be
 /// named by strings, integers, booleans and constant expressions.
-pub fn parse_variant_name(tokens: &TokenStream) -> PResult<VariantName> {
+pub fn parse_variant_name(tokens: &TokenStream) -> Result<VariantName> {
     let expr = parse_expr_tokens(tokens)?;
     match expr {
         Expr::Lit(Lit::Str(s)) => Ok(VariantName::Str(s)),
@@ -1469,10 +1457,10 @@ pub fn parse_variant_name(tokens: &TokenStream) -> PResult<VariantName> {
             reject_self(tokens)?;
             Ok(VariantName::Expr(tokens.clone()))
         }
-        other => Err(ErrMode::Backtrack(SpanError::new(
+        other => Err(SpanError::new(
             other.span(),
             "expected a string, an integer or a boolean as name of the variant",
-        ))),
+        )),
     }
 }
 

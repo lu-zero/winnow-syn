@@ -1884,7 +1884,7 @@ mod tests {
 
     fn derive(src: &str) -> TokenStream {
         let input = derive_input(src.parse().unwrap()).unwrap();
-        let mut attrs = container_attrs(&input.attrs, input.span).unwrap();
+        let mut attrs = container_attrs(&input.attrs).unwrap();
         derive_deserialize(&input, &mut attrs).unwrap()
     }
 

@@ -292,9 +292,9 @@ impl ArrayLen {
 }
 
 /// Lifetime tokens are `'` + ident in proc-macro2.
-fn lifetime(input: &mut Input<'_>) -> PResult<Ident> {
+fn lifetime(input: &mut Input<'_>) -> Result<Ident> {
     if !matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '\'') {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "lifetime")));
+        return Err(SpanError::at(&*input, "lifetime"));
     }
     *input = &input[1..];
     ident(input)
@@ -328,7 +328,7 @@ fn collect_path_idents(path: &PathType, out: &mut Vec<Ident>) {
     }
 }
 
-fn comma_separated_types(input: &mut Input<'_>) -> PResult<Vec<Type>> {
+fn comma_separated_types(input: &mut Input<'_>) -> Result<Vec<Type>> {
     let mut out = Vec::new();
     for part in split_commas(input) {
         if part.is_empty() {
@@ -337,7 +337,7 @@ fn comma_separated_types(input: &mut Input<'_>) -> PResult<Vec<Type>> {
         let mut part: Input<'_> = &part;
         out.push(ty(&mut part)?);
         if !part.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&part, "`,`")));
+            return Err(SpanError::at(&part, "`,`"));
         }
     }
     // The list parser consumes the whole slice it was handed.
@@ -346,7 +346,7 @@ fn comma_separated_types(input: &mut Input<'_>) -> PResult<Vec<Type>> {
 }
 
 /// The parameters of a fn pointer; each may be named (`x: u8`).
-fn bare_fn_params(input: &mut Input<'_>) -> PResult<Vec<Type>> {
+fn bare_fn_params(input: &mut Input<'_>) -> Result<Vec<Type>> {
     let mut out = Vec::new();
     for part in split_commas(input) {
         if part.is_empty() {
@@ -362,7 +362,7 @@ fn bare_fn_params(input: &mut Input<'_>) -> PResult<Vec<Type>> {
         }
         out.push(ty(&mut part)?);
         if !part.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&part, "`,`")));
+            return Err(SpanError::at(&part, "`,`"));
         }
     }
     *input = &[];
@@ -370,7 +370,7 @@ fn bare_fn_params(input: &mut Input<'_>) -> PResult<Vec<Type>> {
 }
 
 /// `(A, B) -> C`, after `fn`.
-fn bare_fn(input: &mut Input<'_>) -> PResult<Type> {
+fn bare_fn(input: &mut Input<'_>) -> Result<Type> {
     let unsafety = input.first().is_some_and(|tt| is_kw(tt, "unsafe"));
     if unsafety {
         *input = &input[1..];
@@ -399,7 +399,7 @@ fn bare_fn(input: &mut Input<'_>) -> PResult<Type> {
 }
 
 /// An optional `-> T`.
-pub(crate) fn return_type(input: &mut Input<'_>) -> PResult<Option<Box<Type>>> {
+pub(crate) fn return_type(input: &mut Input<'_>) -> Result<Option<Box<Type>>> {
     if input.len() >= 2 && is_punct(&input[0], '-') && is_punct(&input[1], '>') {
         *input = &input[2..];
         Ok(Some(Box::new(ty(input)?)))
@@ -409,7 +409,7 @@ pub(crate) fn return_type(input: &mut Input<'_>) -> PResult<Option<Box<Type>>> {
 }
 
 #[cfg(not(feature = "paths"))]
-fn path_segment(input: &mut Input<'_>) -> PResult<PathSegment> {
+fn path_segment(input: &mut Input<'_>) -> Result<PathSegment> {
     let name = ident(input)?;
     let args = if input.first().is_some_and(|tt| is_punct(tt, '<')) {
         let inner = angle_args(input)?;
@@ -425,7 +425,7 @@ fn path_segment(input: &mut Input<'_>) -> PResult<PathSegment> {
 /// `Item = u8` are first-class `Type::AssocBinding` values; other argument
 /// kinds fall back to their type or opaque representation.
 #[cfg(not(feature = "paths"))]
-fn parse_type_args(tokens: &[TokenTree]) -> PResult<Vec<Type>> {
+fn parse_type_args(tokens: &[TokenTree]) -> Result<Vec<Type>> {
     let mut out = Vec::new();
     for part in split_commas(tokens) {
         if part.is_empty() {
@@ -471,7 +471,7 @@ fn parse_type_args(tokens: &[TokenTree]) -> PResult<Vec<Type>> {
 }
 
 #[cfg(not(feature = "paths"))]
-pub fn path_type(input: &mut Input<'_>) -> PResult<PathType> {
+pub fn path_type(input: &mut Input<'_>) -> Result<PathType> {
     let leading_colon = input.len() >= 2 && is_punct(&input[0], ':') && is_punct(&input[1], ':');
     if leading_colon {
         *input = &input[2..];
@@ -488,7 +488,7 @@ pub fn path_type(input: &mut Input<'_>) -> PResult<PathType> {
 }
 
 /// Parse a type argument's tokens with `ty`, keeping unknown syntax opaque.
-fn arg_to_type(tokens: &TokenStream) -> PResult<Type> {
+fn arg_to_type(tokens: &TokenStream) -> Result<Type> {
     match parse_stream(tokens.clone(), ty) {
         Ok(t) => Ok(t),
         Err(_) => Ok(Type::Opaque(tokens.clone())),
@@ -526,7 +526,7 @@ fn mapped_to_type(arg: crate::path::MappedArg<Type>) -> Type {
 }
 
 #[cfg(feature = "paths")]
-fn convert_segment(seg: &crate::path::PathSegment) -> PResult<PathSegment> {
+fn convert_segment(seg: &crate::path::PathSegment) -> Result<PathSegment> {
     let args = seg
         .args
         .map_types(arg_to_type)?
@@ -540,7 +540,7 @@ fn convert_segment(seg: &crate::path::PathSegment) -> PResult<PathSegment> {
 }
 
 #[cfg(feature = "paths")]
-fn convert_path(path: &crate::path::Path) -> PResult<PathType> {
+fn convert_path(path: &crate::path::Path) -> Result<PathType> {
     // For a qualified path the trait segments are also present in `segments`;
     // callers of `path_type` only see the part after `<..>`.
     let skip = path.qself.as_ref().map_or(0, |q| q.position);
@@ -549,7 +549,7 @@ fn convert_path(path: &crate::path::Path) -> PResult<PathType> {
         .iter()
         .skip(skip)
         .map(convert_segment)
-        .collect::<PResult<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()?;
     Ok(PathType {
         leading_colon: path.leading_colon,
         segments,
@@ -558,15 +558,15 @@ fn convert_path(path: &crate::path::Path) -> PResult<PathType> {
 
 /// `path_type` backed by the shared path grammar (full-feature builds).
 #[cfg(feature = "paths")]
-pub fn path_type(input: &mut Input<'_>) -> PResult<PathType> {
+pub fn path_type(input: &mut Input<'_>) -> Result<PathType> {
     convert_path(&crate::path::path(input)?)
 }
 
 #[cfg(feature = "paths")]
-fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
+fn qualified_type(input: &mut Input<'_>) -> Result<Type> {
     let path = crate::path::path(input)?;
     let Some(q) = &path.qself else {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "qualified path")));
+        return Err(SpanError::at(&*input, "qualified path"));
     };
     let qself = arg_to_type(&q.ty).unwrap_or_else(|_| Type::Opaque(q.ty.clone()));
     let trait_path = if q.trait_path.is_empty() {
@@ -576,7 +576,7 @@ fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
             .trait_path
             .iter()
             .map(convert_segment)
-            .collect::<PResult<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()?;
         Some(PathType {
             leading_colon: q.trait_leading_colon,
             segments,
@@ -587,7 +587,7 @@ fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
         .iter()
         .skip(q.position)
         .map(convert_segment)
-        .collect::<PResult<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()?;
     Ok(Type::Qualified {
         leading_colon: path.leading_colon,
         qself: Box::new(qself),
@@ -601,13 +601,10 @@ fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
 
 /// `types`-only builds get a small local qualified-path parser.
 #[cfg(not(feature = "paths"))]
-fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
+fn qualified_type(input: &mut Input<'_>) -> Result<Type> {
     let inner = angle_args(input)?;
     if input.len() < 2 || !is_punct(&input[0], ':') || !is_punct(&input[1], ':') {
-        return Err(ErrMode::Backtrack(SpanError::at(
-            &*input,
-            "`::` after qualified path",
-        )));
+        return Err(SpanError::at(&*input, "`::` after qualified path"));
     }
     *input = &input[2..];
     let mut as_pos = None;
@@ -650,12 +647,12 @@ fn qualified_type(input: &mut Input<'_>) -> PResult<Type> {
 }
 
 /// Parse an array-length expression into a small AST.
-pub fn parse_array_len(tokens: TokenStream) -> PResult<ArrayLen> {
+pub fn parse_array_len(tokens: TokenStream) -> Result<ArrayLen> {
     let parts: Vec<TokenTree> = tokens.into_iter().collect();
     array_len_from_slice(&parts)
 }
 
-fn array_len_from_slice(parts: &[TokenTree]) -> PResult<ArrayLen> {
+fn array_len_from_slice(parts: &[TokenTree]) -> Result<ArrayLen> {
     if parts.is_empty() {
         return Ok(ArrayLen::Opaque(TokenStream::new()));
     }
@@ -730,7 +727,7 @@ fn find_binop(parts: &[TokenTree]) -> Option<(usize, char)> {
 }
 
 /// Parse one bound: a lifetime, an optional `?` trait, or an ordinary type.
-fn one_bound(input: &mut Input<'_>) -> PResult<Type> {
+fn one_bound(input: &mut Input<'_>) -> Result<Type> {
     if input.first().is_some_and(|tt| is_punct(tt, '\'')) {
         return Ok(Type::Lifetime(lifetime(input)?));
     }
@@ -742,7 +739,7 @@ fn one_bound(input: &mut Input<'_>) -> PResult<Type> {
 }
 
 /// Parse a `+`-separated bound list; lifetimes may appear anywhere in it.
-pub fn bounds(input: &mut Input<'_>) -> PResult<Vec<Type>> {
+pub fn bounds(input: &mut Input<'_>) -> Result<Vec<Type>> {
     let mut out = vec![one_bound(input)?];
     while input.first().is_some_and(|tt| is_punct(tt, '+')) {
         *input = &input[1..];
@@ -760,22 +757,16 @@ pub fn bounds(input: &mut Input<'_>) -> PResult<Vec<Type>> {
 }
 
 /// Parse `for<'a, 'b> T` in type position.
-fn for_type(input: &mut Input<'_>) -> PResult<Type> {
+fn for_type(input: &mut Input<'_>) -> Result<Type> {
     *input = &input[1..]; // `for`
     if !input.first().is_some_and(|tt| is_punct(tt, '<')) {
-        return Err(ErrMode::Backtrack(SpanError::at(
-            &*input,
-            "`<` after `for`",
-        )));
+        return Err(SpanError::at(&*input, "`<` after `for`"));
     }
     let inner = angle_args(input)?;
     let mut lifetimes = Vec::new();
     for part in split_commas(&inner) {
         if part.len() < 2 || !is_punct(&part[0], '\'') {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &part.as_slice(),
-                "lifetime parameter",
-            )));
+            return Err(SpanError::at(&part.as_slice(), "lifetime parameter"));
         }
         let mut sub: Input<'_> = &part[1..];
         lifetimes.push(ident(&mut sub)?);
@@ -787,7 +778,7 @@ fn for_type(input: &mut Input<'_>) -> PResult<Type> {
 }
 
 /// Parse a path in type position, promoting a trailing `!` group to `Macro`.
-fn path_or_macro_type(input: &mut Input<'_>) -> PResult<Type> {
+fn path_or_macro_type(input: &mut Input<'_>) -> Result<Type> {
     // Bare `Self` is a first-class type; `Self::Assoc` stays a path.
     if input.first().is_some_and(|tt| is_kw(tt, "Self"))
         && !input.get(1).is_some_and(|tt| is_punct(tt, ':'))
@@ -800,10 +791,7 @@ fn path_or_macro_type(input: &mut Input<'_>) -> PResult<Type> {
         let bang = input[0].span();
         *input = &input[1..];
         let Some(TokenTree::Group(group)) = input.first() else {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &*input,
-                "macro arguments",
-            )));
+            return Err(SpanError::at(&*input, "macro arguments"));
         };
         let args = group.stream();
         *input = &input[1..];
@@ -827,7 +815,7 @@ fn path_or_macro_type(input: &mut Input<'_>) -> PResult<Type> {
 }
 
 /// Parse one type from the subset.
-pub fn ty(input: &mut Input<'_>) -> PResult<Type> {
+pub fn ty(input: &mut Input<'_>) -> Result<Type> {
     match input.first() {
         Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
             *input = &input[1..];
@@ -862,12 +850,7 @@ pub fn ty(input: &mut Input<'_>) -> PResult<Type> {
                     *input = &input[1..];
                     false
                 }
-                _ => {
-                    return Err(ErrMode::Backtrack(SpanError::at(
-                        &*input,
-                        "`const` or `mut` after `*`",
-                    )))
-                }
+                _ => return Err(SpanError::at(&*input, "`const` or `mut` after `*`")),
             };
             Ok(Type::Ptr {
                 mutable,
@@ -942,7 +925,7 @@ pub fn ty(input: &mut Input<'_>) -> PResult<Type> {
 }
 
 /// Parse a standalone type token stream.
-pub fn parse_type(tokens: TokenStream) -> PResult<Type> {
+pub fn parse_type(tokens: TokenStream) -> Result<Type> {
     parse_stream(tokens, ty)
 }
 

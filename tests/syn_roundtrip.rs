@@ -5,7 +5,7 @@ use quote::ToTokens;
 use winnow_syn::derive::{derive_input, derive_input_with_helpers, Data, DeriveInput, Fields};
 use winnow_syn::expr::{parse_expr, Expr, Lit};
 use winnow_syn::ty::parse_type;
-use winnow_syn::{emit, PResult};
+use winnow_syn::{emit, Result};
 
 fn tokens(source: &str) -> TokenStream {
     source.parse().unwrap()
@@ -267,7 +267,7 @@ fn macro_fragments_arrive_in_invisible_groups() {
     assert!(parsed.attrs[0].meta[0].path.is("rename"));
 }
 
-fn with_deser(source: &str) -> PResult<DeriveInput> {
+fn with_deser(source: &str) -> Result<DeriveInput> {
     derive_input_with_helpers(tokens(source), &["deser"])
 }
 

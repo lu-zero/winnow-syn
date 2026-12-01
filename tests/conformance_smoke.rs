@@ -68,7 +68,7 @@ fn rejected_real_spelling_renders_with_span_and_expected() {
     // deser rejects unknown rename styles; so do we, with a pinned expected.
     let tokens: TokenStream = r#"rename_all = "nope""#.parse().unwrap();
     let failure = DeserAttrs::parse(tokens.clone(), Level::Container).unwrap_err();
-    let error = winnow_syn::error::error_of(&failure).unwrap();
+    let error = &failure;
     assert_eq!(error.expected, "unknown rename_all style");
     let rendered = render(error).with_note("use one of the eight deser styles");
     assert!(rendered.message().contains("unknown rename_all style"));

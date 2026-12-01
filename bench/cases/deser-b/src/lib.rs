@@ -101,10 +101,7 @@ fn expand_derive(input: proc_macro::TokenStream, which: codegen::Direction) -> p
     let tokens: proc_macro2::TokenStream = input.into();
     let input = match derive_input_with_helpers(tokens, &["deser"]) {
         Ok(input) => input,
-        Err(mode) => {
-            let err = mode.into_inner().unwrap_or_else(|_| {
-                winnow_syn::SpanError::new(winnow_syn::Span::call_site(), "incomplete input")
-            });
+        Err(err) => {
             let msg = format!("deser derive: expected {}", err.expected);
             let span = err.span;
             return quote_spanned! { span=> compile_error!(#msg); }.into();

@@ -6,14 +6,13 @@
 
 // Keep the moved modules' `crate::attrs` / `crate::ty` imports working; the
 // generic syntax lives in winnow-syn.
-pub(crate) use winnow::error::ErrMode;
 pub(crate) use winnow_syn::{
     angle_args, group_with, ident, keyword, literal, parse_stream, punct, raw_until_comma,
     split_commas, token_vec,
 };
 pub(crate) use winnow_syn::{
     attrs, derive, emit, error, expr, generics, item, meta, pat, path, ty, Delimiter, Group, Ident,
-    Input, Literal, PResult, SharedStr, Span, SpanError, TokenStream, TokenTree,
+    Input, Literal, Result, SharedStr, Span, SpanError, TokenStream, TokenTree,
 };
 
 pub(crate) mod codegen;
@@ -104,11 +103,6 @@ fn expand_derive(
 ) -> proc_macro::TokenStream {
     let tokens: proc_macro2::TokenStream = input.into();
     let result = derive_input_with_helpers(tokens, &["deser"])
-        .map_err(|err| {
-            err.into_inner().unwrap_or_else(|_| {
-                winnow_syn::SpanError::new(winnow_syn::Span::call_site(), "incomplete input")
-            })
-        })
         .and_then(|input| match which {
             codegen::Direction::Serialize => codegen::expand_serialize(&input),
             codegen::Direction::Deserialize => codegen::expand_deserialize(&input),

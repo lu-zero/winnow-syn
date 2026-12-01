@@ -17,11 +17,7 @@ fn parse(
     input: TokenStream,
 ) -> std::result::Result<winnow_syn::derive::DeriveInput, common::Error> {
     let tokens: TokenStream2 = input.into();
-    winnow_syn::derive::derive_input_with_helpers(tokens, HELPERS).map_err(|mode| {
-        let err = match mode.into_inner() {
-            Ok(err) => err,
-            Err(_) => SpanError::new(proc_macro2::Span::call_site(), "incomplete derive input"),
-        };
+    winnow_syn::derive::derive_input_with_helpers(tokens, HELPERS).map_err(|err| {
         common::Error::new(err.span, err.message().to_string())
     })
 }

@@ -13,7 +13,6 @@
 //! so spans and everything the subset does not model survive into the output.
 use proc_macro2::{Delimiter, Group, Literal, Punct, Spacing, TokenTree};
 use quote::{quote, quote_spanned};
-use winnow::error::ErrMode;
 
 use winnow_syn::attrs::{MetaItem, MetaKind, deser_meta};
 use winnow_syn::expr::{self, Expr, Lit};
@@ -24,11 +23,6 @@ use crate::deser_attrs::{self, Name, RenameAll, VariantName};
 
 /// The hidden method injected into the trait and implemented by variants.
 const METHOD: &str = "__deser_variant";
-
-fn to_error(err: ErrMode<SpanError>) -> SpanError {
-    err.into_inner()
-        .unwrap_or_else(|_| SpanError::new(Span::call_site(), "incomplete attribute"))
-}
 
 fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
     SpanError::new(
@@ -129,11 +123,11 @@ fn set_flag(slot: &mut bool, item: &MetaItem) -> Result<(), SpanError> {
 }
 
 fn parse_name(tokens: TokenStream) -> Result<NameValue, SpanError> {
-    let expr = expr::parse_expr(tokens.clone()).map_err(to_error)?;
+    let expr = expr::parse_expr(tokens.clone())?;
     let value = match &expr {
         Expr::Lit(Lit::Str(s)) => Name::Lit(s.clone()),
         Expr::Path(_) | Expr::Macro { .. } => {
-            deser_attrs::reject_self(&tokens).map_err(to_error)?;
+            deser_attrs::reject_self(&tokens)?;
             Name::Expr(expr.clone())
         }
         other => {
@@ -147,7 +141,7 @@ fn parse_name(tokens: TokenStream) -> Result<NameValue, SpanError> {
 }
 
 fn parse_style(tokens: TokenStream) -> Result<RenameAll, SpanError> {
-    let expr = expr::parse_expr(tokens).map_err(to_error)?;
+    let expr = expr::parse_expr(tokens)?;
     match &expr {
         Expr::Lit(Lit::Str(s)) => RenameAll::from_str(s)
             .ok_or_else(|| SpanError::new(expr.span(), "unknown rename_all style")),
@@ -158,7 +152,7 @@ fn parse_style(tokens: TokenStream) -> Result<RenameAll, SpanError> {
 fn parse_crate_path(tokens: TokenStream) -> Result<TokenStream, SpanError> {
     let all = token_vec(tokens.clone());
     let mut input: Input<'_> = &all;
-    ty::path_type(&mut input).map_err(to_error)?;
+    ty::path_type(&mut input)?;
     if !input.is_empty() {
         return Err(SpanError::at(&input, "end of path"));
     }
@@ -166,7 +160,7 @@ fn parse_crate_path(tokens: TokenStream) -> Result<TokenStream, SpanError> {
 }
 
 fn parse_variant_name(tokens: TokenStream) -> Result<VariantNameValue, SpanError> {
-    let value = deser_attrs::parse_variant_name(&tokens).map_err(to_error)?;
+    let value = deser_attrs::parse_variant_name(&tokens)?;
     Ok(VariantNameValue { value, tokens })
 }
 
@@ -184,7 +178,7 @@ pub fn parse_open_enum_args(args: TokenStream) -> Result<OpenEnumArgs, SpanError
         untagged: false,
         crate_path: None,
     };
-    for item in deser_meta(args).map_err(to_error)? {
+    for item in deser_meta(args)? {
         let name = item.path.to_string();
         let span = item.path.span;
         match name.as_str() {
@@ -278,7 +272,7 @@ pub fn parse_variant_args(args: TokenStream) -> Result<VariantArgs, SpanError> {
         aliases: Vec::new(),
         crate_path: None,
     };
-    for item in deser_meta(args).map_err(to_error)? {
+    for item in deser_meta(args)? {
         let name = item.path.to_string();
         let span = item.path.span;
         match name.as_str() {
@@ -385,7 +379,7 @@ fn parse_trait_head(head: &[TokenTree]) -> Result<TraitHead<'_>, SpanError> {
             .unwrap_or(head.len());
         let sub = &head[index..end];
         let mut input: Input<'_> = sub;
-        supertraits = ty::bounds(&mut input).map_err(to_error)?;
+        supertraits = ty::bounds(&mut input)?;
         if !input.is_empty() {
             return Err(SpanError::at(&input, "end of supertraits"));
         }
@@ -431,7 +425,7 @@ fn parse_impl_head(head: &[TokenTree]) -> Result<ImplHead, SpanError> {
         return Err(err_at(after, "generic implementations cannot be variants"));
     }
     let mut trait_input: Input<'_> = trait_tokens;
-    let trait_ty = ty::ty(&mut trait_input).map_err(to_error)?;
+    let trait_ty = ty::ty(&mut trait_input)?;
     if !trait_input.is_empty() {
         return Err(SpanError::at(&trait_input, "end of trait path"));
     }
@@ -453,7 +447,7 @@ fn parse_impl_head(head: &[TokenTree]) -> Result<ImplHead, SpanError> {
         }
     }
     let mut self_input: Input<'_> = after;
-    let self_ty = ty::ty(&mut self_input).map_err(to_error)?;
+    let self_ty = ty::ty(&mut self_input)?;
     if !self_input.is_empty() {
         return Err(SpanError::at(&self_input, "end of self type"));
     }

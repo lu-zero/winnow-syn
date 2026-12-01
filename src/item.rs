@@ -275,7 +275,7 @@ impl ConstItem {
     /// initializer tokens remain in `self.expr`; the expression layer may
     /// stop before the end of a complex expression, so trailing tokens are
     /// deliberately left unconsumed here.
-    pub fn expr_ast(&self) -> crate::PResult<crate::expr::Expr> {
+    pub fn expr_ast(&self) -> crate::Result<crate::expr::Expr> {
         let all = crate::token_vec(self.expr.clone());
         let mut input: crate::Input<'_> = &all;
         crate::expr::expr(&mut input)
@@ -445,13 +445,13 @@ fn body_end(tokens: &[TokenTree]) -> usize {
     top_pos(tokens, |tt| is_punct(Some(tt), ';') || is_brace(Some(tt))).unwrap_or(tokens.len())
 }
 
-fn expect_kw(input: &mut Input<'_>, kw: &'static str) -> PResult<Ident> {
+fn expect_kw(input: &mut Input<'_>, kw: &'static str) -> Result<Ident> {
     crate::keyword(kw)
         .parse_next(input)
-        .map_err(|_| ErrMode::Backtrack(SpanError::at(&*input, kw)))
+        .map_err(|_| SpanError::at(&*input, kw))
 }
 
-fn expect_brace(input: &mut Input<'_>) -> PResult<Group> {
+fn expect_brace(input: &mut Input<'_>) -> Result<Group> {
     if is_brace(input.first()) {
         let g = match &input[0] {
             TokenTree::Group(g) => g.clone(),
@@ -460,12 +460,12 @@ fn expect_brace(input: &mut Input<'_>) -> PResult<Group> {
         *input = &input[1..];
         Ok(g)
     } else {
-        Err(ErrMode::Backtrack(SpanError::at(&*input, "`{`")))
+        Err(SpanError::at(&*input, "`{`"))
     }
 }
 
 /// `<…>` only; the `where` clause of an item comes later, after its signature.
-fn angle_generics(input: &mut Input<'_>) -> PResult<Generics> {
+fn angle_generics(input: &mut Input<'_>) -> Result<Generics> {
     if !is_punct(input.first(), '<') {
         return Ok(Generics::default());
     }
@@ -484,7 +484,7 @@ fn angle_generics(input: &mut Input<'_>) -> PResult<Generics> {
 }
 
 /// Parse a trailing `where …` out of an item head.
-fn where_from(head: &[TokenTree]) -> PResult<Option<WhereClause>> {
+fn where_from(head: &[TokenTree]) -> Result<Option<WhereClause>> {
     let Some(w) = top_pos(head, |tt| is_kw(Some(tt), "where")) else {
         return Ok(None);
     };
@@ -493,7 +493,7 @@ fn where_from(head: &[TokenTree]) -> PResult<Option<WhereClause>> {
     Ok(Some(WhereClause { predicates }))
 }
 
-fn visibility(input: &mut Input<'_>) -> PResult<TokenStream> {
+fn visibility(input: &mut Input<'_>) -> Result<TokenStream> {
     let mut out = TokenStream::new();
     if is_kw(input.first(), "pub") {
         out.extend(std::iter::once(input[0].clone()));
@@ -510,7 +510,7 @@ fn underscore_ident(span: Span) -> Ident {
     Ident::new("_", span)
 }
 
-fn ident_or_underscore(input: &mut Input<'_>) -> PResult<Ident> {
+fn ident_or_underscore(input: &mut Input<'_>) -> Result<Ident> {
     match input.first() {
         Some(TokenTree::Ident(i)) => {
             let out = i.clone();
@@ -522,7 +522,7 @@ fn ident_or_underscore(input: &mut Input<'_>) -> PResult<Ident> {
             *input = &input[1..];
             Ok(out)
         }
-        _ => Err(ErrMode::Backtrack(SpanError::at(&*input, "identifier"))),
+        _ => Err(SpanError::at(&*input, "identifier")),
     }
 }
 
@@ -566,7 +566,7 @@ fn fn_ahead(input: &Input<'_>) -> bool {
 // `use` trees
 // ---------------------------------------------------------------------------
 
-fn parse_use_tree(input: &mut Input<'_>) -> PResult<UseTree> {
+fn parse_use_tree(input: &mut Input<'_>) -> Result<UseTree> {
     let span = first_span(input);
     let leading_colon = is_punct(input.first(), ':') && is_punct(input.get(1), ':');
     if leading_colon {
@@ -594,7 +594,7 @@ fn parse_use_tree(input: &mut Input<'_>) -> PResult<UseTree> {
                     let mut sub: Input<'_> = &part;
                     trees.push(parse_use_tree(&mut sub)?);
                     if !sub.is_empty() {
-                        return Err(ErrMode::Backtrack(SpanError::at(&sub, "end of use tree")));
+                        return Err(SpanError::at(&sub, "end of use tree"));
                     }
                 }
                 break UseKind::Group {
@@ -613,7 +613,7 @@ fn parse_use_tree(input: &mut Input<'_>) -> PResult<UseTree> {
             _ => None,
         };
         let Some(name) = next else {
-            return Err(ErrMode::Backtrack(SpanError::at(&*input, "use tree")));
+            return Err(SpanError::at(&*input, "use tree"));
         };
         *input = &input[1..];
         if name == "self" {
@@ -657,7 +657,7 @@ fn parse_use_tree(input: &mut Input<'_>) -> PResult<UseTree> {
 // ---------------------------------------------------------------------------
 
 /// Parse exactly one item from the front of `input`.
-pub fn parse_item(input: &mut Input<'_>) -> PResult<Item> {
+pub fn parse_item(input: &mut Input<'_>) -> Result<Item> {
     let original: Input<'_> = input;
     let attrs = attributes(input)?;
     let vis = visibility(input)?;
@@ -722,7 +722,7 @@ pub fn parse_item(input: &mut Input<'_>) -> PResult<Item> {
 }
 
 /// Parse an entire token stream as a sequence of items (e.g. a `mod` body).
-pub fn parse_items(tokens: TokenStream) -> PResult<Vec<Item>> {
+pub fn parse_items(tokens: TokenStream) -> Result<Vec<Item>> {
     let all = crate::token_vec(tokens);
     let mut input: Input<'_> = &all;
     let mut out = Vec::new();
@@ -730,7 +730,7 @@ pub fn parse_items(tokens: TokenStream) -> PResult<Vec<Item>> {
         let before = input.len();
         out.push(parse_item(&mut input)?);
         if input.len() >= before {
-            return Err(ErrMode::Backtrack(SpanError::at(&input, "item progress")));
+            return Err(SpanError::at(&input, "item progress"));
         }
     }
     Ok(out)
@@ -738,25 +738,25 @@ pub fn parse_items(tokens: TokenStream) -> PResult<Vec<Item>> {
 
 /// Associated items of a `trait` / `impl` body.  They share the item grammar;
 /// this helper filters out anything that cannot appear there.
-pub fn parse_assoc_items(tokens: TokenStream) -> PResult<Vec<Item>> {
+pub fn parse_assoc_items(tokens: TokenStream) -> Result<Vec<Item>> {
     let mut items = parse_items(tokens)?;
     items.retain(|i| i.is_associated());
     Ok(items)
 }
 
-fn parse_use(input: &mut Input<'_>) -> PResult<UseTree> {
+fn parse_use(input: &mut Input<'_>) -> Result<UseTree> {
     let end = semi_pos(input).unwrap_or(input.len());
     let mut sub: Input<'_> = &input[..end];
     let tree = parse_use_tree(&mut sub)?;
     if !sub.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(&sub, "end of use tree")));
+        return Err(SpanError::at(&sub, "end of use tree"));
     }
     *input = &input[end..];
     eat_punct(input, ';');
     Ok(tree)
 }
 
-fn parse_mod(input: &mut Input<'_>) -> PResult<ModItem> {
+fn parse_mod(input: &mut Input<'_>) -> Result<ModItem> {
     let ident = crate::ident(input)?;
     let span = ident.span();
     let content = if is_brace(input.first()) {
@@ -773,7 +773,7 @@ fn parse_mod(input: &mut Input<'_>) -> PResult<ModItem> {
     })
 }
 
-fn parse_extern(input: &mut Input<'_>) -> PResult<ItemKind> {
+fn parse_extern(input: &mut Input<'_>) -> Result<ItemKind> {
     let span = first_span(input);
     *input = &input[1..]; // `extern`
     if eat_kw(input, "crate") {
@@ -807,7 +807,7 @@ fn parse_extern(input: &mut Input<'_>) -> PResult<ItemKind> {
     }))
 }
 
-fn parse_foreign_items(tokens: TokenStream) -> PResult<Vec<ForeignItem>> {
+fn parse_foreign_items(tokens: TokenStream) -> Result<Vec<ForeignItem>> {
     let all = crate::token_vec(tokens);
     let mut input: Input<'_> = &all;
     let mut out = Vec::new();
@@ -840,16 +840,13 @@ fn parse_foreign_items(tokens: TokenStream) -> PResult<Vec<ForeignItem>> {
             kind,
         });
         if input.len() >= before {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &input,
-                "foreign item progress",
-            )));
+            return Err(SpanError::at(&input, "foreign item progress"));
         }
     }
     Ok(out)
 }
 
-fn parse_fn(input: &mut Input<'_>) -> PResult<FnItem> {
+fn parse_fn(input: &mut Input<'_>) -> Result<FnItem> {
     let span = first_span(input);
     let mut constness = false;
     let mut asyncness = false;
@@ -919,7 +916,7 @@ fn parse_fn(input: &mut Input<'_>) -> PResult<FnItem> {
             let inner = expect_brace(input)?.stream();
             FnBody::Block(inner)
         }
-        _ => return Err(ErrMode::Backtrack(SpanError::at(&*input, "function body"))),
+        _ => return Err(SpanError::at(&*input, "function body")),
     };
     Ok(FnItem {
         span,
@@ -939,7 +936,7 @@ fn parse_fn(input: &mut Input<'_>) -> PResult<FnItem> {
     })
 }
 
-fn parse_params(input: &mut Input<'_>, variadic: &mut bool) -> PResult<Vec<FnArg>> {
+fn parse_params(input: &mut Input<'_>, variadic: &mut bool) -> Result<Vec<FnArg>> {
     let parts = split_commas(input);
     let mut out = Vec::new();
     for part in parts {
@@ -984,7 +981,7 @@ fn parse_params(input: &mut Input<'_>, variadic: &mut bool) -> PResult<Vec<FnArg
             continue;
         }
         let colon = top_pos(&part, |tt| is_punct(Some(tt), ':'))
-            .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&part.as_slice(), "`:")))?;
+            .ok_or_else(|| SpanError::at(&part.as_slice(), "`:"))?;
         let pat_tokens = tokens_to_stream(&part[..colon]);
         let mut pat_sub: Input<'_> = &part[..colon];
         let pattern = crate::pat::pat(&mut pat_sub).unwrap_or_else(|_| Pat {
@@ -1004,7 +1001,7 @@ fn parse_params(input: &mut Input<'_>, variadic: &mut bool) -> PResult<Vec<FnArg
     Ok(out)
 }
 
-fn parse_trait(input: &mut Input<'_>) -> PResult<TraitItem> {
+fn parse_trait(input: &mut Input<'_>) -> Result<TraitItem> {
     let span = first_span(input);
     let unsafety = eat_kw(input, "unsafe");
     let auto = eat_kw(input, "auto");
@@ -1031,7 +1028,7 @@ fn parse_trait(input: &mut Input<'_>) -> PResult<TraitItem> {
     })
 }
 
-fn parse_impl(input: &mut Input<'_>) -> PResult<ImplItem> {
+fn parse_impl(input: &mut Input<'_>) -> Result<ImplItem> {
     let span = first_span(input);
     let unsafety = eat_kw(input, "unsafe");
     expect_kw(input, "impl")?;
@@ -1073,7 +1070,7 @@ fn parse_impl(input: &mut Input<'_>) -> PResult<ImplItem> {
     })
 }
 
-fn parse_type_alias(input: &mut Input<'_>) -> PResult<TypeItem> {
+fn parse_type_alias(input: &mut Input<'_>) -> Result<TypeItem> {
     let ident = crate::ident(input)?;
     let span = ident.span();
     let mut generics = angle_generics(input)?;
@@ -1098,7 +1095,7 @@ fn parse_type_alias(input: &mut Input<'_>) -> PResult<TypeItem> {
     })
 }
 
-fn parse_const(input: &mut Input<'_>) -> PResult<ConstItem> {
+fn parse_const(input: &mut Input<'_>) -> Result<ConstItem> {
     let ident = crate::ident(input)?;
     let span = ident.span();
     let end = semi_pos(input).unwrap_or(input.len());
@@ -1128,7 +1125,7 @@ fn parse_const(input: &mut Input<'_>) -> PResult<ConstItem> {
     })
 }
 
-fn parse_static(input: &mut Input<'_>) -> PResult<StaticItem> {
+fn parse_static(input: &mut Input<'_>) -> Result<StaticItem> {
     let mutability = eat_kw(input, "mut");
     let ident = crate::ident(input)?;
     let span = ident.span();
@@ -1188,7 +1185,7 @@ fn starts_macro(input: &Input<'_>) -> bool {
     is_punct(input.get(i), '!')
 }
 
-fn parse_macro(input: &mut Input<'_>) -> PResult<MacroItem> {
+fn parse_macro(input: &mut Input<'_>) -> Result<MacroItem> {
     let span = first_span(input);
     let path = crate::path::path(input)?;
     let bang = if is_punct(input.first(), '!') {
@@ -1196,7 +1193,7 @@ fn parse_macro(input: &mut Input<'_>) -> PResult<MacroItem> {
         *input = &input[1..];
         s
     } else {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "`!`")));
+        return Err(SpanError::at(&*input, "`!`"));
     };
     // `macro_rules! name { … }` has a rule name between `!` and the group.
     if path.segments.len() == 1
@@ -1214,12 +1211,7 @@ fn parse_macro(input: &mut Input<'_>) -> PResult<MacroItem> {
             *input = &input[1..];
             g
         }
-        _ => {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &*input,
-                "macro arguments",
-            )))
-        }
+        _ => return Err(SpanError::at(&*input, "macro arguments")),
     };
     let semicolon = eat_punct(input, ';');
     Ok(MacroItem {
@@ -1232,7 +1224,7 @@ fn parse_macro(input: &mut Input<'_>) -> PResult<MacroItem> {
 }
 
 /// Parse a standalone item from a `TokenStream`.
-pub fn parse_item_stream(tokens: TokenStream) -> PResult<Item> {
+pub fn parse_item_stream(tokens: TokenStream) -> Result<Item> {
     crate::parse_stream(tokens, parse_item)
 }
 

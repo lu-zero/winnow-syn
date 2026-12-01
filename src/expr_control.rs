@@ -71,7 +71,7 @@ impl Expr {
 
 /// Dispatch a leading control-flow token.  `Ok(None)` means "not a control
 /// expression", so the operator parser can try its own atoms.
-pub(crate) fn parse_control(input: &mut Input<'_>) -> PResult<Option<Expr>> {
+pub(crate) fn parse_control(input: &mut Input<'_>) -> Result<Option<Expr>> {
     let expr = match input.first() {
         Some(TokenTree::Ident(i)) if i == "if" => parse_if(input)?,
         Some(TokenTree::Ident(i)) if i == "match" => parse_match(input)?,
@@ -121,10 +121,10 @@ pub(crate) fn parse_control(input: &mut Input<'_>) -> PResult<Option<Expr>> {
                     expr: Box::new(Expr::Block(parse_block(input)?)),
                 },
                 _ => {
-                    return Err(ErrMode::Backtrack(SpanError::at(
+                    return Err(SpanError::at(
                         &*input,
                         "loop, while, for or block after label",
-                    )));
+                    ));
                 }
             }
         }
@@ -134,14 +134,13 @@ pub(crate) fn parse_control(input: &mut Input<'_>) -> PResult<Option<Expr>> {
 }
 
 /// `'label:` — the colon is part of the label, not of the labelled form.
-pub(crate) fn parse_label(input: &mut Input<'_>) -> PResult<Label> {
+pub(crate) fn parse_label(input: &mut Input<'_>) -> Result<Label> {
     if !input.first().is_some_and(|tt| is_punct(tt, '\'')) {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "label")));
+        return Err(SpanError::at(&*input, "label"));
     }
     *input = &input[1..];
     let name = crate::ident(input)?;
-    let colon = eat_punct(input, ':')
-        .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&*input, "`:` after label")))?;
+    let colon = eat_punct(input, ':').ok_or_else(|| SpanError::at(&*input, "`:` after label"))?;
     Ok(Label { name, colon })
 }
 
@@ -167,14 +166,14 @@ fn split_before_block<'a>(input: &&'a [TokenTree]) -> (&'a [TokenTree], usize) {
     (input, input.len())
 }
 
-fn parse_condition(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_condition(input: &mut Input<'_>) -> Result<Expr> {
     let (tokens, len) = split_before_block(input);
     let value = parse_part(tokens)?;
     *input = &input[len..];
     Ok(value)
 }
 
-fn parse_cond(input: &mut Input<'_>) -> PResult<Cond> {
+fn parse_cond(input: &mut Input<'_>) -> Result<Cond> {
     let mut probe = *input;
     if let Some(let_span) = eat_keyword(&mut probe, "let") {
         #[cfg(feature = "pat")]
@@ -207,7 +206,7 @@ fn parse_cond(input: &mut Input<'_>) -> PResult<Cond> {
             probe = &probe[1..];
         }
         if eat_punct(&mut probe, '=').is_none() {
-            return Err(ErrMode::Backtrack(SpanError::at(&probe, "`=` in `if let`")));
+            return Err(SpanError::at(&probe, "`=` in `if let`"));
         }
         *input = probe;
         Ok(Cond::Let {
@@ -220,7 +219,7 @@ fn parse_cond(input: &mut Input<'_>) -> PResult<Cond> {
     }
 }
 
-fn parse_if(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_if(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "if").unwrap();
     let cond = parse_cond(input)?;
     let then = parse_block(input)?;
@@ -241,7 +240,7 @@ fn parse_if(input: &mut Input<'_>) -> PResult<Expr> {
     })
 }
 
-fn parse_match(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_match(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "match").unwrap();
     let scrutinee = parse_condition(input)?;
     let (_, inner) = eat_group(input, Delimiter::Brace)?;
@@ -253,7 +252,7 @@ fn parse_match(input: &mut Input<'_>) -> PResult<Expr> {
         let arm_input: Input<'_> = &part;
         let arrow = (0..part.len().saturating_sub(1))
             .find(|&n| is_punct(&part[n], '=') && is_punct(&part[n + 1], '>'))
-            .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&arm_input, "`=>` in match arm")))?;
+            .ok_or_else(|| SpanError::at(&arm_input, "`=>` in match arm"))?;
         let arm_span = part[0].span();
         let (head, body) = (&part[..arrow], &part[arrow + 2..]);
         let mut guard = None;
@@ -306,7 +305,7 @@ fn parse_match(input: &mut Input<'_>) -> PResult<Expr> {
     })
 }
 
-fn parse_loop_kw(input: &mut Input<'_>, label: Option<Label>) -> PResult<Expr> {
+fn parse_loop_kw(input: &mut Input<'_>, label: Option<Label>) -> Result<Expr> {
     let mut probe = *input;
     if let Some(span) = eat_keyword(&mut probe, "loop") {
         *input = probe;
@@ -362,10 +361,7 @@ fn parse_loop_kw(input: &mut Input<'_>, label: Option<Label>) -> PResult<Expr> {
             *input = &input[1..];
         }
         if eat_keyword(input, "in").is_none() {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &*input,
-                "`in` in `for` loop",
-            )));
+            return Err(SpanError::at(&*input, "`in` in `for` loop"));
         }
         return Ok(Expr::For {
             span,
@@ -375,15 +371,12 @@ fn parse_loop_kw(input: &mut Input<'_>, label: Option<Label>) -> PResult<Expr> {
             body: parse_block(input)?,
         });
     }
-    Err(ErrMode::Backtrack(SpanError::at(
-        &*input,
-        "loop, while or for",
-    )))
+    Err(SpanError::at(&*input, "loop, while or for"))
 }
 
 /// `return`, with an optional value.  A value is absent at `;`, `,`, `}`-group
 /// or end of input.
-fn optional_expr(input: &mut Input<'_>) -> PResult<Option<Expr>> {
+fn optional_expr(input: &mut Input<'_>) -> Result<Option<Expr>> {
     if input.is_empty()
         || is_punct(&input[0], ',')
         || is_punct(&input[0], ';')
@@ -403,7 +396,7 @@ fn optional_expr(input: &mut Input<'_>) -> PResult<Option<Expr>> {
     }
 }
 
-fn parse_return(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_return(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "return").unwrap();
     Ok(Expr::Return {
         span,
@@ -411,7 +404,7 @@ fn parse_return(input: &mut Input<'_>) -> PResult<Expr> {
     })
 }
 
-fn parse_break(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_break(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "break").unwrap();
     let label = peek_label_name(input).map(|(name, len)| {
         *input = &input[len..];
@@ -424,7 +417,7 @@ fn parse_break(input: &mut Input<'_>) -> PResult<Expr> {
     })
 }
 
-fn parse_continue(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_continue(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "continue").unwrap();
     let label = peek_label_name(input).map(|(name, len)| {
         *input = &input[len..];
@@ -433,7 +426,7 @@ fn parse_continue(input: &mut Input<'_>) -> PResult<Expr> {
     Ok(Expr::Continue { span, label })
 }
 
-fn parse_async(input: &mut Input<'_>) -> PResult<Expr> {
+fn parse_async(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "async").unwrap();
     let move_span = eat_keyword(input, "move");
     if input.first().is_some_and(|tt| is_punct(tt, '|')) {
@@ -451,20 +444,16 @@ fn parse_closure(
     input: &mut Input<'_>,
     async_span: Option<Span>,
     move_span: Option<Span>,
-) -> PResult<Expr> {
+) -> Result<Expr> {
     let span = async_span.or(move_span).unwrap_or_else(|| input[0].span());
-    eat_punct(input, '|')
-        .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&*input, "`|` to start closure")))?;
+    eat_punct(input, '|').ok_or_else(|| SpanError::at(&*input, "`|` to start closure"))?;
     let mut params = Vec::new();
     // `||` has no parameters; the two `|` tokens are adjacent punctuation.
     if eat_punct(input, '|').is_none() {
         let mut raw = Vec::new();
         loop {
             let Some(tt) = input.first() else {
-                return Err(ErrMode::Backtrack(SpanError::at(
-                    &*input,
-                    "`|` to end closure parameters",
-                )));
+                return Err(SpanError::at(&*input, "`|` to end closure parameters"));
             };
             if is_punct(tt, '|') {
                 *input = &input[1..];
@@ -491,7 +480,7 @@ fn parse_closure(
 
 /// Parse a `{ ... }` group as a block.  Statements are split on top-level
 /// semicolons; the last segment without a semicolon is the block's value.
-pub(crate) fn parse_block(input: &mut Input<'_>) -> PResult<Block> {
+pub(crate) fn parse_block(input: &mut Input<'_>) -> Result<Block> {
     let (span, inner) = eat_group(input, Delimiter::Brace)?;
     let mut stmts = Vec::new();
     let mut start = 0usize;
@@ -509,7 +498,7 @@ pub(crate) fn parse_block(input: &mut Input<'_>) -> PResult<Block> {
     Ok(Block { span, stmts })
 }
 
-fn parse_stmt(tokens: &[TokenTree], semi: bool) -> PResult<Stmt> {
+fn parse_stmt(tokens: &[TokenTree], semi: bool) -> Result<Stmt> {
     let span = tokens[0].span();
     if is_ident(&tokens[0], "let") {
         #[cfg(feature = "pat")]

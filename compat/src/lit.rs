@@ -7,7 +7,7 @@ use quote::{ToTokens, TokenStreamExt};
 use winnow::combinator::alt;
 use winnow::Parser as _;
 
-use crate::buffer::{self, Input, PResult};
+use crate::buffer::{self, Input, TokenError};
 use crate::parse::{Parse, ParseStream, Parser};
 use crate::token::{Token, TokenMarker};
 use crate::{Error, Ident, Result};
@@ -575,7 +575,7 @@ fn split_float(text: &str) -> Option<(Box<str>, Box<str>)> {
     Some((digits.into(), suffix.into()))
 }
 
-fn lit(input: &mut Input<'_>) -> PResult<Lit> {
+fn lit(input: &mut Input<'_>) -> winnow::Result<Lit, TokenError> {
     alt((
         buffer::literal.map(Lit::new),
         buffer::keyword("true").map(|span| Lit::Bool(LitBool::new(true, span))),

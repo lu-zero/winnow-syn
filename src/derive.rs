@@ -214,7 +214,7 @@ fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
 ///
 /// Any other parenthesis group after `pub` is the type of a tuple field.  A
 /// `$vis:vis` fragment arrives in an invisible group, which may be empty.
-pub fn visibility(input: &mut Input<'_>) -> PResult<Visibility> {
+pub fn visibility(input: &mut Input<'_>) -> Result<Visibility> {
     if let Some(TokenTree::Group(g)) = input.first() {
         if g.delimiter() == Delimiter::None {
             let inner = token_vec(g.stream());
@@ -245,7 +245,7 @@ pub fn visibility(input: &mut Input<'_>) -> PResult<Visibility> {
                     let mut sub = rest;
                     crate::ty::path_type(&mut sub)?;
                     if !sub.is_empty() {
-                        return Err(ErrMode::Backtrack(err_at(sub, "end of visibility path")));
+                        return Err(err_at(sub, "end of visibility path"));
                     }
                     true
                 }
@@ -266,14 +266,6 @@ pub fn visibility(input: &mut Input<'_>) -> PResult<Visibility> {
     Ok(vis)
 }
 
-/// Turn a parse error into a span-bearing diagnostic we can accumulate.
-fn into_error(err: ErrMode<SpanError>) -> SpanError {
-    match err {
-        ErrMode::Backtrack(e) | ErrMode::Cut(e) => e,
-        ErrMode::Incomplete(_) => SpanError::new(Span::call_site(), "more tokens"),
-    }
-}
-
 /// How to treat errors and other macros' attributes, and the errors so far.
 struct Ctx<'h> {
     errors: Vec<SpanError>,
@@ -284,16 +276,16 @@ struct Ctx<'h> {
 
 /// Recoverable parse step.  In strict mode the first error is returned; in
 /// diagnostic mode it is collected and the caller skips the bad fragment.
-fn recover<T>(result: PResult<T>, ctx: &mut Ctx<'_>) -> PResult<Option<T>> {
+fn recover<T>(result: Result<T>, ctx: &mut Ctx<'_>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(err) => {
-            let error = into_error(err);
+            let error = err;
             ctx.errors.push(error);
             if ctx.tolerant {
                 Ok(None)
             } else {
-                Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()))
+                Err(ctx.errors.last().unwrap().clone())
             }
         }
     }
@@ -301,7 +293,7 @@ fn recover<T>(result: PResult<T>, ctx: &mut Ctx<'_>) -> PResult<Option<T>> {
 
 /// Parse the leading attributes one at a time, so that one malformed
 /// attribute does not hide the rest of the item.
-fn attributes_recover(input: &mut Input<'_>, ctx: &mut Ctx<'_>) -> PResult<Vec<Attribute>> {
+fn attributes_recover(input: &mut Input<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<Attribute>> {
     let mut attrs = Vec::new();
     loop {
         if !input.first().is_some_and(|tt| is_punct(tt, '#')) {
@@ -316,7 +308,7 @@ fn attributes_recover(input: &mut Input<'_>, ctx: &mut Ctx<'_>) -> PResult<Vec<A
             let error = err_at(&input[end..], "attribute body");
             ctx.errors.push(error);
             if !ctx.tolerant {
-                return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+                return Err(ctx.errors.last().unwrap().clone());
             }
             *input = &input[end..];
             continue;
@@ -422,19 +414,19 @@ fn variant_end(tokens: &[TokenTree]) -> usize {
     tokens.len()
 }
 
-fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> PResult<Option<Field>> {
+fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> Result<Option<Field>> {
     let mut input = part;
     let attrs = attributes_recover(&mut input, ctx)?;
     let vis = visibility(&mut input)?;
     // Only named fields have a `name: Type` separator.  Looking for a colon
     // in unnamed fields would mistake `std::collections::HashMap` for one.
     let (name, after): (Option<Ident>, &[TokenTree]) = if named {
-        let colon = find_colon(input).ok_or_else(|| ErrMode::Backtrack(err_at(&input, "`:")))?;
+        let colon = find_colon(input).ok_or_else(|| err_at(&input, "`:"))?;
         let (before, after) = input.split_at(colon);
         let name_pos = before
             .iter()
             .rposition(|tt| matches!(tt, TokenTree::Ident(_)))
-            .ok_or_else(|| ErrMode::Backtrack(err_at(&before, "field name")))?;
+            .ok_or_else(|| err_at(&before, "field name"))?;
         let name = match &before[name_pos] {
             TokenTree::Ident(i) => i.clone(),
             _ => unreachable!(),
@@ -443,7 +435,7 @@ fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> PResul
             ctx.errors
                 .push(err_at(&before, "unexpected tokens before field name"));
             if !ctx.tolerant {
-                return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+                return Err(ctx.errors.last().unwrap().clone());
             }
         }
         (Some(name), &after[1..])
@@ -454,7 +446,7 @@ fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> PResul
     if after.is_empty() {
         ctx.errors.push(err_at(after, "field type"));
         if !ctx.tolerant {
-            return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+            return Err(ctx.errors.last().unwrap().clone());
         }
         return Ok(None);
     }
@@ -462,7 +454,7 @@ fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> PResul
     if !after.is_empty() {
         ctx.errors.push(err_at(&after, "end of field type"));
         if !ctx.tolerant {
-            return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+            return Err(ctx.errors.last().unwrap().clone());
         }
     }
     let span = name.as_ref().map(Ident::span).unwrap_or_else(|| ty.span());
@@ -481,7 +473,7 @@ fn parse_fields(
     named: bool,
     delim_span: Option<Span>,
     ctx: &mut Ctx<'_>,
-) -> PResult<Fields> {
+) -> Result<Fields> {
     let parts = split_commas(tokens);
     if parts.len() == 1 && parts[0].is_empty() {
         return Ok(if named {
@@ -507,7 +499,7 @@ fn parse_fields(
     })
 }
 
-fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> PResult<Option<Variant>> {
+fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Variant>> {
     let mut input = part;
     let attrs = attributes_recover(&mut input, ctx)?;
     let ident = ident(&mut input)?;
@@ -528,7 +520,7 @@ fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> PResult<Option<Va
     let discriminant = if input.first().is_some_and(|tt| is_punct(tt, '=')) {
         input = &input[1..];
         if input.is_empty() {
-            return Err(ErrMode::Backtrack(err_at(&input, "discriminant")));
+            return Err(err_at(&input, "discriminant"));
         }
         Some(tokens_to_stream(input))
     } else {
@@ -544,7 +536,7 @@ fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> PResult<Option<Va
     }))
 }
 
-fn parse_variants(tokens: &[TokenTree], ctx: &mut Ctx<'_>) -> PResult<Vec<Variant>> {
+fn parse_variants(tokens: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Vec<Variant>> {
     let mut out = Vec::new();
     let mut rest = tokens;
     while !rest.is_empty() {
@@ -560,7 +552,7 @@ fn parse_variants(tokens: &[TokenTree], ctx: &mut Ctx<'_>) -> PResult<Vec<Varian
     Ok(out)
 }
 
-fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInput> {
+fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInput> {
     let all: Vec<TokenTree> = input.into_iter().collect();
     let mut input: Input<'_> = &all;
     let attrs = attributes_recover(&mut input, ctx)?;
@@ -569,12 +561,12 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInp
     let kind_pos = input
         .iter()
         .position(|tt| is_kw(tt, "struct") || is_kw(tt, "enum") || is_kw(tt, "union"))
-        .ok_or_else(|| ErrMode::Backtrack(err_at(&input, "struct/enum/union")))?;
+        .ok_or_else(|| err_at(&input, "struct/enum/union"))?;
     if kind_pos != 0 {
         ctx.errors
             .push(err_at(&input[..kind_pos], "unexpected tokens before item"));
         if !ctx.tolerant {
-            return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+            return Err(ctx.errors.last().unwrap().clone());
         }
     }
     input = &input[kind_pos..];
@@ -594,7 +586,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInp
     if !head.is_empty() {
         ctx.errors.push(err_at(&head, "end of generics"));
         if !ctx.tolerant {
-            return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+            return Err(ctx.errors.last().unwrap().clone());
         }
     }
     input = &input[body_pos..];
@@ -604,7 +596,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInp
     } else {
         let group = match input.first() {
             Some(TokenTree::Group(g)) => g.clone(),
-            _ => return Err(ErrMode::Backtrack(err_at(&input, "body"))),
+            _ => return Err(err_at(&input, "body")),
         };
         let inner: Vec<TokenTree> = group.stream().into_iter().collect();
         input = &input[1..];
@@ -618,7 +610,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInp
                 let paren_span = group.span();
                 Data::Struct(parse_fields(&inner, false, Some(paren_span), ctx)?)
             }
-            _ => return Err(ErrMode::Backtrack(err_at(&input, "struct/enum body"))),
+            _ => return Err(err_at(&input, "struct/enum body")),
         }
     };
     // A tuple struct may place its `where` clause after the field list.
@@ -632,7 +624,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInp
     if !input.is_empty() {
         ctx.errors.push(err_at(&input, "end of item"));
         if !ctx.tolerant {
-            return Err(ErrMode::Backtrack(ctx.errors.last().unwrap().clone()));
+            return Err(ctx.errors.last().unwrap().clone());
         }
     }
     let span = name.span();
@@ -659,7 +651,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> PResult<DeriveInp
 /// Every attribute must be a meta list.  A derive should normally call
 /// [`derive_input_with_helpers`], because the item can also carry attributes
 /// of other macros.
-pub fn derive_input(input: TokenStream) -> PResult<DeriveInput> {
+pub fn derive_input(input: TokenStream) -> Result<DeriveInput> {
     strict_derive_input(input, None)
 }
 
@@ -669,11 +661,11 @@ pub fn derive_input(input: TokenStream) -> PResult<DeriveInput> {
 ///
 /// An attribute of another macro that is not a meta list, such as
 /// `#[error("...")]`, is kept with an empty [`Attribute::meta`].
-pub fn derive_input_with_helpers(input: TokenStream, helpers: &[&str]) -> PResult<DeriveInput> {
+pub fn derive_input_with_helpers(input: TokenStream, helpers: &[&str]) -> Result<DeriveInput> {
     strict_derive_input(input, Some(helpers))
 }
 
-fn strict_derive_input(input: TokenStream, helpers: Option<&[&str]>) -> PResult<DeriveInput> {
+fn strict_derive_input(input: TokenStream, helpers: Option<&[&str]>) -> Result<DeriveInput> {
     let mut ctx = Ctx {
         errors: Vec::new(),
         tolerant: false,
@@ -681,7 +673,7 @@ fn strict_derive_input(input: TokenStream, helpers: Option<&[&str]>) -> PResult<
     };
     let item = derive_input_impl(input, &mut ctx)?;
     match ctx.errors.into_iter().next() {
-        Some(error) => Err(ErrMode::Backtrack(error)),
+        Some(error) => Err(error),
         None => Ok(item),
     }
 }

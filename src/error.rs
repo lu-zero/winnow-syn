@@ -9,15 +9,14 @@
 //!   note, and emits it as a `compile_error!` token stream at the error span.
 //! * [`render_policy_error`] / [`render_policy_diagnostics`] render WP7's
 //!   derive-level policy errors at the offending node.
-//! * Free helpers for finding the error inside a winnow `ErrMode` and for
-//!   comparing/debug-printing spans without `Span: PartialEq`. [`same_span`]
-//!   is token-exact when `proc-macro2`'s `span-locations` is available.
+//! * Free helpers for comparing/debug-printing spans without
+//!   `Span: PartialEq`. [`same_span`] is token-exact when `proc-macro2`'s
+//!   `span-locations` is available.
 //!
 //! The parse-fail corpus and the conformance harness live in `tests/`.
 
 use proc_macro2::{Punct, Spacing};
 use quote::quote_spanned;
-use winnow::error::ErrMode;
 
 use crate::{Delimiter, Group, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
 
@@ -339,14 +338,6 @@ pub fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
     SpanError::at(&tokens, expected)
 }
 
-/// Pull the `SpanError` out of a winnow parse failure, if it is not incomplete.
-pub fn error_of(error: &ErrMode<SpanError>) -> Option<&SpanError> {
-    match error {
-        ErrMode::Backtrack(e) | ErrMode::Cut(e) => Some(e),
-        ErrMode::Incomplete(_) => None,
-    }
-}
-
 /// A message for [`compile_error_tokens`]: a static `expected` form or an
 /// owned diagnostic that is rendered verbatim.
 #[derive(Debug, Clone)]
@@ -549,18 +540,15 @@ pub fn compile_error_ranged(
     tokens
 }
 
-/// Render a winnow failure, keeping the error's span and expected form.
-pub fn render_result<T>(result: Result<T, ErrMode<SpanError>>) -> Result<T, RenderedError> {
-    result.map_err(|e| match error_of(&e) {
-        Some(error) => render(error),
-        None => RenderedError::new(Span::call_site(), "more input"),
-    })
+/// Render a parse failure, keeping the error's span and message.
+pub fn render_result<T>(result: crate::Result<T>) -> Result<T, RenderedError> {
+    result.map_err(|error| render(&error))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_stream, token_vec, PResult, SharedStr};
+    use crate::{parse_stream, token_vec, Result, SharedStr};
 
     #[test]
     fn spanned_tokens_and_errors() {
@@ -584,10 +572,6 @@ mod tests {
 
         let err = SpanError::new(tt.span(), "field name");
         assert!(same_span(Spanned::span(&err), tt.span()));
-        let broken: ErrMode<SpanError> = ErrMode::Backtrack(err.clone());
-        assert_eq!(error_of(&broken).unwrap().expected, "field name");
-        let cut: ErrMode<SpanError> = ErrMode::Cut(err);
-        assert_eq!(error_of(&cut).unwrap().expected, "field name");
     }
 
     #[test]
@@ -939,7 +923,7 @@ mod tests {
 
     #[test]
     fn render_result_preserves_or_falls_back() {
-        fn ok(input: &mut crate::Input<'_>) -> PResult<Ident> {
+        fn ok(input: &mut crate::Input<'_>) -> Result<Ident> {
             crate::ident(input)
         }
         let good: TokenStream = "name".parse().unwrap();

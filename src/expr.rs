@@ -573,7 +573,7 @@ fn is_float_text(text: &str) -> bool {
     rest.starts_with('.')
 }
 
-pub(crate) fn literal_expr(input: &mut Input<'_>) -> PResult<Expr> {
+pub(crate) fn literal_expr(input: &mut Input<'_>) -> Result<Expr> {
     let lit = crate::literal(input)?;
     let span = lit.span();
     let text = lit.to_string();
@@ -668,10 +668,7 @@ pub(crate) fn eat_keyword(input: &mut Input<'_>, kw: &str) -> Option<Span> {
 }
 
 /// Consume a delimited group, returning the opening span and its contents.
-pub(crate) fn eat_group(
-    input: &mut Input<'_>,
-    delim: Delimiter,
-) -> PResult<(Span, Vec<TokenTree>)> {
+pub(crate) fn eat_group(input: &mut Input<'_>, delim: Delimiter) -> Result<(Span, Vec<TokenTree>)> {
     let group: Group = any
         .verify_map(|tt: TokenTree| match tt {
             TokenTree::Group(g) if g.delimiter() == delim => Some(g),
@@ -713,19 +710,16 @@ pub(crate) fn split_expr_commas(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
 }
 
 /// Parse an entire token slice as one expression (with full consumption).
-pub(crate) fn parse_part(tokens: &[TokenTree]) -> PResult<Expr> {
+pub(crate) fn parse_part(tokens: &[TokenTree]) -> Result<Expr> {
     let mut input: Input<'_> = tokens;
     let out = expr(&mut input)?;
     if !input.is_empty() {
-        return Err(ErrMode::Backtrack(SpanError::at(
-            &input,
-            "end of expression",
-        )));
+        return Err(SpanError::at(&input, "end of expression"));
     }
     Ok(out)
 }
 
-pub(crate) fn parse_args(input: &mut Input<'_>, delim: Delimiter) -> PResult<(Span, Vec<Expr>)> {
+pub(crate) fn parse_args(input: &mut Input<'_>, delim: Delimiter) -> Result<(Span, Vec<Expr>)> {
     let (span, inner) = eat_group(input, delim)?;
     let (args, _) = comma_exprs(&inner)?;
     Ok((span, args))
@@ -734,7 +728,7 @@ pub(crate) fn parse_args(input: &mut Input<'_>, delim: Delimiter) -> PResult<(Sp
 /// Parse a whole comma-separated list, and whether it has a trailing comma.
 /// Each expression finds its own end: a comma can also belong to `f::<A, B>()`
 /// or to closure parameters.
-pub(crate) fn comma_exprs(tokens: &[TokenTree]) -> PResult<(Vec<Expr>, bool)> {
+pub(crate) fn comma_exprs(tokens: &[TokenTree]) -> Result<(Vec<Expr>, bool)> {
     let mut input: Input<'_> = tokens;
     let mut exprs = Vec::new();
     let mut trailing_comma = false;
@@ -746,21 +740,21 @@ pub(crate) fn comma_exprs(tokens: &[TokenTree]) -> PResult<(Vec<Expr>, bool)> {
 }
 
 /// One non-empty expression of a comma-separated list.
-pub(crate) fn comma_expr(input: &mut Input<'_>) -> PResult<Expr> {
+pub(crate) fn comma_expr(input: &mut Input<'_>) -> Result<Expr> {
     if input.is_empty() || is_punct(&input[0], ',') {
-        return Err(ErrMode::Backtrack(SpanError::at(input, "expression")));
+        return Err(SpanError::at(input, "expression"));
     }
     expr(input)
 }
 
 /// The `,` after a list element; only the end of the list may replace it.
-pub(crate) fn eat_comma(input: &mut Input<'_>) -> PResult<bool> {
+pub(crate) fn eat_comma(input: &mut Input<'_>) -> Result<bool> {
     if eat_punct(input, ',').is_some() {
         Ok(true)
     } else if input.is_empty() {
         Ok(false)
     } else {
-        Err(ErrMode::Backtrack(SpanError::at(input, "`,`")))
+        Err(SpanError::at(input, "`,`"))
     }
 }
 
@@ -768,7 +762,7 @@ pub(crate) fn eat_comma(input: &mut Input<'_>) -> PResult<bool> {
 /// identifier as the start of generic arguments, which is wrong in expression
 /// position: `x < y` is a comparison and `a << b` is a shift.  Only consume a
 /// balanced `<...>` sequence when what follows can only belong to a path.
-pub(crate) fn expr_path_type(input: &mut Input<'_>) -> PResult<PathType> {
+pub(crate) fn expr_path_type(input: &mut Input<'_>) -> Result<PathType> {
     let mut pos = 0usize;
     let mut rewritten = Vec::new();
     if input.len() >= 2 && is_punct(&input[0], ':') && is_punct(&input[1], ':') {
@@ -813,7 +807,7 @@ pub(crate) fn expr_path_type(input: &mut Input<'_>) -> PResult<PathType> {
         break;
     }
     if segments == 0 {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "path")));
+        return Err(SpanError::at(&*input, "path"));
     }
     let mut head: Input<'_> = &rewritten;
     let path = path_type(&mut head)?;
@@ -855,12 +849,12 @@ fn follows_path(rest: &[TokenTree]) -> bool {
 }
 
 /// Parse one expression from the token slice, with Rust precedence.
-pub fn expr(input: &mut Input<'_>) -> PResult<Expr> {
+pub fn expr(input: &mut Input<'_>) -> Result<Expr> {
     expr_ops::expr_prec(input, 0)
 }
 
 /// Parse a standalone expression token stream.
-pub fn parse_expr(tokens: TokenStream) -> PResult<Expr> {
+pub fn parse_expr(tokens: TokenStream) -> Result<Expr> {
     parse_stream(tokens, expr)
 }
 

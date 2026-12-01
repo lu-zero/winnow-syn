@@ -198,8 +198,8 @@ impl GenericArgs {
     /// kinds intact.  `ty.rs` uses this to build `Vec<ty::Type>`.
     pub fn map_types<T>(
         &self,
-        mut f: impl FnMut(&TokenStream) -> PResult<T>,
-    ) -> PResult<Vec<MappedArg<T>>> {
+        mut f: impl FnMut(&TokenStream) -> Result<T>,
+    ) -> Result<Vec<MappedArg<T>>> {
         self.args
             .iter()
             .map(|arg| match arg {
@@ -288,12 +288,12 @@ impl Binding {
 /// Consume a balanced `<...>` from `input`, returning the inner tokens and
 /// the span of `<`.  Unlike the foundation helper this does not mistake the
 /// `>` of a `->` inside a const/type expression for a closing angle.
-pub fn angle_inner(input: &mut Input<'_>) -> PResult<(Vec<TokenTree>, Span)> {
+pub fn angle_inner(input: &mut Input<'_>) -> Result<(Vec<TokenTree>, Span)> {
     let Some(first) = input.first() else {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "`<`")));
+        return Err(SpanError::at(&*input, "`<`"));
     };
     if !is_punct(first, '<') {
-        return Err(ErrMode::Backtrack(SpanError::at(&*input, "`<`")));
+        return Err(SpanError::at(&*input, "`<`"));
     }
     let open_span = first.span();
     *input = &input[1..];
@@ -319,7 +319,7 @@ pub fn angle_inner(input: &mut Input<'_>) -> PResult<(Vec<TokenTree>, Span)> {
         out.push(tt.clone());
         *input = &input[1..];
     }
-    Err(ErrMode::Backtrack(SpanError::at(&*input, "`>`")))
+    Err(SpanError::at(&*input, "`>`"))
 }
 
 /// Find a top-level `as` in qself tokens.
@@ -364,7 +364,7 @@ fn find_eq(tokens: &[TokenTree]) -> Option<usize> {
     None
 }
 
-fn parse_generic_arg(part: &[TokenTree]) -> PResult<GenericArg> {
+fn parse_generic_arg(part: &[TokenTree]) -> Result<GenericArg> {
     let span = first_span(part);
     if part.len() >= 2 && is_punct(&part[0], '\'') {
         let mut sub: Input<'_> = &part[1..];
@@ -381,7 +381,7 @@ fn parse_generic_arg(part: &[TokenTree]) -> PResult<GenericArg> {
             };
             let value = tokens_of(&part[eq + 1..]);
             if value.is_empty() {
-                return Err(ErrMode::Backtrack(SpanError::at(&part, "`=` value")));
+                return Err(SpanError::at(&part, "`=` value"));
             }
             return Ok(GenericArg::Binding(Binding {
                 ident: name.clone(),
@@ -420,7 +420,7 @@ fn parse_generic_arg(part: &[TokenTree]) -> PResult<GenericArg> {
 }
 
 /// Parse the `<...>` at the head of `input`.
-pub fn generic_args(input: &mut Input<'_>) -> PResult<GenericArgs> {
+pub fn generic_args(input: &mut Input<'_>) -> Result<GenericArgs> {
     let (inner, open_span) = angle_inner(input)?;
     let mut args = Vec::new();
     for part in split_commas(&inner) {
@@ -436,7 +436,7 @@ pub fn generic_args(input: &mut Input<'_>) -> PResult<GenericArgs> {
     })
 }
 
-fn parse_segment(input: &mut Input<'_>) -> PResult<PathSegment> {
+fn parse_segment(input: &mut Input<'_>) -> Result<PathSegment> {
     let ident = ident(input)?;
     let mut args = GenericArgs::default();
     // Turbofish (`Vec::<u8>`) and plain `Vec<u8>` both attach to this segment.
@@ -449,7 +449,7 @@ fn parse_segment(input: &mut Input<'_>) -> PResult<PathSegment> {
     Ok(PathSegment { ident, args })
 }
 
-fn push_trailing_segments(input: &mut Input<'_>, out: &mut Vec<PathSegment>) -> PResult<()> {
+fn push_trailing_segments(input: &mut Input<'_>, out: &mut Vec<PathSegment>) -> Result<()> {
     while at_double_colon(input) && matches!(input.get(2), Some(TokenTree::Ident(_))) {
         *input = &input[2..];
         out.push(parse_segment(input)?);
@@ -458,7 +458,7 @@ fn push_trailing_segments(input: &mut Input<'_>, out: &mut Vec<PathSegment>) -> 
 }
 
 /// Parse a path from a token slice.
-pub fn path(input: &mut Input<'_>) -> PResult<Path> {
+pub fn path(input: &mut Input<'_>) -> Result<Path> {
     let leading_colon = at_double_colon(input);
     if leading_colon {
         *input = &input[2..];
@@ -468,7 +468,7 @@ pub fn path(input: &mut Input<'_>) -> PResult<Path> {
         let qspan = input[0].span();
         let (inner, _) = angle_inner(input)?;
         if inner.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&*input, "qualified path")));
+            return Err(SpanError::at(&*input, "qualified path"));
         }
         let as_pos = find_as(&inner);
         let (ty_tokens, trait_tokens) = match as_pos {
@@ -476,10 +476,7 @@ pub fn path(input: &mut Input<'_>) -> PResult<Path> {
             None => (&inner[..], &inner[inner.len()..]),
         };
         if ty_tokens.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &inner.as_slice(),
-                "qself type",
-            )));
+            return Err(SpanError::at(&inner.as_slice(), "qself type"));
         }
         let mut trait_segments = Vec::new();
         let trait_leading_colon = at_double_colon(trait_tokens);
@@ -492,10 +489,7 @@ pub fn path(input: &mut Input<'_>) -> PResult<Path> {
         }
         let position = trait_segments.len();
         if !at_double_colon(input) {
-            return Err(ErrMode::Backtrack(SpanError::at(
-                &*input,
-                "`::` after qualified path",
-            )));
+            return Err(SpanError::at(&*input, "`::` after qualified path"));
         }
         *input = &input[2..];
         let mut segments = trait_segments.clone();
@@ -522,14 +516,14 @@ pub fn path(input: &mut Input<'_>) -> PResult<Path> {
     })
 }
 
-fn parse_segments(input: &mut Input<'_>) -> PResult<Vec<PathSegment>> {
+fn parse_segments(input: &mut Input<'_>) -> Result<Vec<PathSegment>> {
     let mut out = vec![parse_segment(input)?];
     push_trailing_segments(input, &mut out)?;
     Ok(out)
 }
 
 /// Parse a whole token stream as one path.
-pub fn parse_path(tokens: TokenStream) -> PResult<Path> {
+pub fn parse_path(tokens: TokenStream) -> Result<Path> {
     parse_stream(tokens, path)
 }
 
@@ -679,7 +673,7 @@ mod tests {
         let path = p("Vec<Option<u8>, 'a, { 1 + 1 }>");
         let mapped = path.segments[0]
             .args
-            .map_types(|ts: &TokenStream| -> PResult<String> { Ok(ts.to_string()) })
+            .map_types(|ts: &TokenStream| -> Result<String> { Ok(ts.to_string()) })
             .unwrap();
         assert_eq!(mapped.len(), 3);
         match &mapped[0] {

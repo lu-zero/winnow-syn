@@ -14,8 +14,8 @@ use std::borrow::Cow;
 
 use proc_macro2::extra::DelimSpan;
 use proc_macro2::{Delimiter, Group, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
-use winnow::error::{ErrMode, ParserError};
-use winnow::{ModalParser, Parser};
+use winnow::error::ParserError;
+use winnow::Parser;
 
 use crate::ident::is_keyword;
 use crate::{Ident, Lifetime};
@@ -35,7 +35,6 @@ pub enum Entry {
 pub type Input<'a> = &'a [Entry];
 
 /// The result of a winnow parser in this crate.
-pub type PResult<T> = winnow::ModalResult<T, TokenError>;
 
 /// What a parser expected, and where.
 ///
@@ -69,8 +68,11 @@ impl<'a> ParserError<Input<'a>> for TokenError {
     }
 }
 
-fn fail<T>(input: Input<'_>, message: impl Into<Cow<'static, str>>) -> PResult<T> {
-    Err(ErrMode::Backtrack(TokenError::at(input, message)))
+fn fail<T>(
+    input: Input<'_>,
+    message: impl Into<Cow<'static, str>>,
+) -> winnow::Result<T, TokenError> {
+    Err(TokenError::at(input, message))
 }
 
 pub(crate) struct TokenBuffer(Vec<Entry>);
@@ -172,7 +174,7 @@ fn is_apostrophe(punct: &Punct) -> bool {
 fn token<'a, T>(
     expected: &'static str,
     select: impl Fn(&'a TokenTree) -> Option<T>,
-) -> impl ModalParser<Input<'a>, T, TokenError> {
+) -> impl Parser<Input<'a>, T, TokenError> {
     move |input: &mut Input<'a>| {
         let selected = next_token(input).and_then(|(token, rest)| Some((select(token)?, rest)));
         let Some((value, rest)) = selected else {
@@ -184,7 +186,7 @@ fn token<'a, T>(
 }
 
 /// Parses an identifier, a keyword or `_`.
-pub fn any_ident(input: &mut Input<'_>) -> PResult<Ident> {
+pub fn any_ident(input: &mut Input<'_>) -> winnow::Result<Ident, TokenError> {
     token("expected identifier", |token| match token {
         TokenTree::Ident(ident) => Some(ident.clone()),
         _ => None,
@@ -193,7 +195,7 @@ pub fn any_ident(input: &mut Input<'_>) -> PResult<Ident> {
 }
 
 /// Parses an identifier that is neither a keyword nor `_`.
-pub fn ident(input: &mut Input<'_>) -> PResult<Ident> {
+pub fn ident(input: &mut Input<'_>) -> winnow::Result<Ident, TokenError> {
     let start = *input;
     let ident = any_ident(input)?;
     let name = ident.to_string();
@@ -208,7 +210,7 @@ pub fn ident(input: &mut Input<'_>) -> PResult<Ident> {
 }
 
 /// Parses one punctuation character, but not the `'` of a lifetime.
-pub fn punct(input: &mut Input<'_>) -> PResult<Punct> {
+pub fn punct(input: &mut Input<'_>) -> winnow::Result<Punct, TokenError> {
     let Some((punct, rest)) = next_punct(input) else {
         return fail(input, "expected punctuation token");
     };
@@ -218,7 +220,7 @@ pub fn punct(input: &mut Input<'_>) -> PResult<Punct> {
 
 /// Parses a literal.  `true` and `false` are identifiers, and `-` is
 /// punctuation.
-pub fn literal(input: &mut Input<'_>) -> PResult<Literal> {
+pub fn literal(input: &mut Input<'_>) -> winnow::Result<Literal, TokenError> {
     token("expected literal token", |token| match token {
         TokenTree::Literal(literal) => Some(literal.clone()),
         _ => None,
@@ -227,7 +229,7 @@ pub fn literal(input: &mut Input<'_>) -> PResult<Literal> {
 }
 
 /// Parses a lifetime, whose name can be a keyword.
-pub fn any_lifetime(input: &mut Input<'_>) -> PResult<Lifetime> {
+pub fn any_lifetime(input: &mut Input<'_>) -> winnow::Result<Lifetime, TokenError> {
     let start = *input;
     let apostrophe = token("expected lifetime", |token| match token {
         TokenTree::Punct(punct) if is_apostrophe(punct) => Some(punct.span()),
@@ -243,7 +245,7 @@ pub fn any_lifetime(input: &mut Input<'_>) -> PResult<Lifetime> {
 }
 
 /// Parses a lifetime, whose name can be `static` or `_` but no other keyword.
-pub fn lifetime(input: &mut Input<'_>) -> PResult<Lifetime> {
+pub fn lifetime(input: &mut Input<'_>) -> winnow::Result<Lifetime, TokenError> {
     let start = *input;
     let lifetime = any_lifetime(input)?;
     let name = lifetime.ident.to_string();
@@ -257,7 +259,7 @@ pub fn lifetime(input: &mut Input<'_>) -> PResult<Lifetime> {
 /// Parses a group and returns its contents, which must be parsed separately.
 pub fn group<'a>(
     delimiter: Delimiter,
-) -> impl ModalParser<Input<'a>, (DelimSpan, Input<'a>), TokenError> {
+) -> impl Parser<Input<'a>, (DelimSpan, Input<'a>), TokenError> {
     move |input: &mut Input<'a>| {
         let start = match delimiter {
             Delimiter::None => *input,
@@ -283,7 +285,7 @@ pub fn group<'a>(
 
 /// Parses a visible group with any delimiter.  As in syn, and unlike
 /// [`group`], it does not look inside invisible groups.
-pub(crate) fn any_group(input: &mut Input<'_>) -> PResult<Group> {
+pub(crate) fn any_group(input: &mut Input<'_>) -> winnow::Result<Group, TokenError> {
     match *input {
         [Entry::Open(group, len), rest @ ..] if group.delimiter() != Delimiter::None => {
             *input = leave_invisible(&rest[*len..]);
@@ -294,7 +296,7 @@ pub(crate) fn any_group(input: &mut Input<'_>) -> PResult<Group> {
 }
 
 /// Parses one token tree.  An invisible group is one token tree.
-pub fn token_tree(input: &mut Input<'_>) -> PResult<TokenTree> {
+pub fn token_tree(input: &mut Input<'_>) -> winnow::Result<TokenTree, TokenError> {
     let (token, rest) = match *input {
         [Entry::Tree(token), rest @ ..] => (token.clone(), rest),
         [Entry::Open(group, len), rest @ ..] => (group.clone().into(), &rest[*len..]),
@@ -305,7 +307,7 @@ pub fn token_tree(input: &mut Input<'_>) -> PResult<TokenTree> {
 }
 
 /// Parses the keyword `text`.
-pub(crate) fn keyword<'a>(text: &'static str) -> impl ModalParser<Input<'a>, Span, TokenError> {
+pub(crate) fn keyword<'a>(text: &'static str) -> impl Parser<Input<'a>, Span, TokenError> {
     move |input: &mut Input<'a>| match next_token(input) {
         Some((TokenTree::Ident(ident), rest)) if ident == text => {
             *input = rest;
@@ -344,16 +346,16 @@ fn match_puncts<'a, const N: usize>(
 /// Parses the `N` punctuation characters of `text`.
 pub(crate) fn puncts<'a, const N: usize>(
     text: &'static str,
-) -> impl ModalParser<Input<'a>, [Span; N], TokenError> {
+) -> impl Parser<Input<'a>, [Span; N], TokenError> {
     move |input: &mut Input<'a>| match match_puncts(input, text) {
         Ok((spans, rest)) => {
             *input = rest;
             Ok(spans)
         }
-        Err(span) => Err(ErrMode::Backtrack(TokenError {
+        Err(span) => Err(TokenError {
             span: span.or_else(|| first_span(input)),
             message: format!("expected `{text}`").into(),
-        })),
+        }),
     }
 }
 

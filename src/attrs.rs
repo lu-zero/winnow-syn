@@ -89,7 +89,7 @@ impl ToTokens for AttrPath {
 }
 
 /// Parse a `::`-separated attribute name or key, with an optional leading `::`.
-pub fn attr_path(input: &mut Input<'_>) -> PResult<AttrPath> {
+pub fn attr_path(input: &mut Input<'_>) -> Result<AttrPath> {
     let span = input.first().map_or_else(Span::call_site, TokenTree::span);
     let leading_colon = is_colon_colon(input);
     if leading_colon {
@@ -341,7 +341,7 @@ fn is_colon_colon(input: &[TokenTree]) -> bool {
 }
 
 /// Parse a comma-separated meta list (`rename = "x", skip, default`).
-pub fn meta_list(input: &mut Input<'_>) -> PResult<Vec<MetaItem>> {
+pub fn meta_list(input: &mut Input<'_>) -> Result<Vec<MetaItem>> {
     let mut items = Vec::new();
     while !input.is_empty() {
         let start = *input;
@@ -365,7 +365,7 @@ pub fn meta_list(input: &mut Input<'_>) -> PResult<Vec<MetaItem>> {
         {
             *input = &input[1..];
         } else if !input.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&*input, "`,")));
+            return Err(SpanError::at(&*input, "`,"));
         }
     }
     Ok(items)
@@ -385,7 +385,7 @@ fn attribute_body(group: &Group) -> Vec<TokenTree> {
 }
 
 /// An attribute path and its last segment: `deser`, `my::path`.
-fn attribute_path(input: &mut Input<'_>) -> PResult<(SharedStr, Ident)> {
+fn attribute_path(input: &mut Input<'_>) -> Result<(SharedStr, Ident)> {
     let mut last = ident(input)?;
     let mut path = last.to_string();
     while is_colon_colon(input) {
@@ -420,7 +420,7 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
 }
 
 /// Parse all leading `#` attributes, leaving the rest of the input untouched.
-pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
+pub fn attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
     let mut attrs = Vec::new();
     loop {
         let start = *input;
@@ -472,14 +472,14 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
             let mut sub2: Input<'_> = &inner2;
             let items = meta_list(&mut sub2)?;
             if !sub2.is_empty() {
-                return Err(ErrMode::Backtrack(SpanError::at(&sub2, "end of attribute")));
+                return Err(SpanError::at(&sub2, "end of attribute"));
             }
             items
         } else {
             meta_list(&mut sub)?
         };
         if !sub.is_empty() {
-            return Err(ErrMode::Backtrack(SpanError::at(&sub, "end of attribute")));
+            return Err(SpanError::at(&sub, "end of attribute"));
         }
         let tokens = start[..start.len() - input.len()].iter().cloned().collect();
         attrs.push(Attribute {
@@ -494,7 +494,7 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
 
 /// Parse just the inner tokens of a `#[deser(...)]` attribute — the entry
 /// point needed to replace `attr.rs`'s `ParseNestedMeta` code.
-pub fn deser_meta(input: TokenStream) -> PResult<Vec<MetaItem>> {
+pub fn deser_meta(input: TokenStream) -> Result<Vec<MetaItem>> {
     parse_stream(input, meta_list)
 }
 

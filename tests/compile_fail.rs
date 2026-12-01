@@ -19,7 +19,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use deser_derive_winnow::deser_attrs::{DeserAttrs, Level};
-use winnow::error::ErrMode;
 use winnow_syn::error::{self, same_span, Spanned};
 use winnow_syn::{Span, SpanError, TokenStream, TokenTree};
 
@@ -56,11 +55,7 @@ fn level(hdr: Option<String>) -> Level {
     }
 }
 
-fn parse_fixture(
-    parser: Parser,
-    tokens: TokenStream,
-    lvl: Level,
-) -> Result<(), ErrMode<SpanError>> {
+fn parse_fixture(parser: Parser, tokens: TokenStream, lvl: Level) -> Result<(), SpanError> {
     match parser {
         Parser::Attrs => winnow_syn::attrs::deser_meta(tokens).map(|_| ()),
         Parser::Deser => DeserAttrs::parse(tokens, lvl).map(|_| ()),
@@ -84,7 +79,7 @@ fn tokens_with_text(tokens: &TokenStream, text: &str, out: &mut Vec<Span>) {
     }
 }
 
-fn check_fixture(path: &Path) -> ErrMode<SpanError> {
+fn check_fixture(path: &Path) -> SpanError {
     let text = fs::read_to_string(path).unwrap();
     let expected =
         header(&text, "error").unwrap_or_else(|| panic!("{}: missing // error", path.display()));
@@ -106,7 +101,7 @@ fn check_fixture(path: &Path) -> ErrMode<SpanError> {
 
     let failure = parse_fixture(parser, tokens.clone(), lvl)
         .expect_err(&format!("{}: fixture unexpectedly parsed", path.display()));
-    let err = error::error_of(&failure).expect("failure must carry a SpanError");
+    let err = &failure;
     assert_eq!(
         err.expected,
         expected,
@@ -170,7 +165,7 @@ fn rendering_a_corpus_error_is_spanned() {
         .find(|p| p.file_name().is_some_and(|n| n == "duplicate_flag.rs"))
         .expect("duplicate_flag fixture");
     let failure = check_fixture(&path);
-    let rendered = error::render(error::error_of(&failure).unwrap());
+    let rendered = error::render(&failure);
     assert_eq!(rendered.expected, "duplicate attribute");
     let emitted = rendered.to_compile_error().to_string();
     assert!(emitted.starts_with("compile_error !"), "{emitted}");
