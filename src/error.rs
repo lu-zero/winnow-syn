@@ -430,13 +430,9 @@ impl RenderedError {
 
     /// Back to the parser's error type, preserving the owned message.
     pub fn into_error(self) -> SpanError {
-        match self.message {
-            Some(message) => SpanError {
-                span: self.span,
-                expected: self.expected,
-                message: Some(message),
-            },
-            None => SpanError::new(self.span, self.expected),
+        SpanError {
+            message: self.message,
+            ..SpanError::new(self.span, self.expected)
         }
     }
 

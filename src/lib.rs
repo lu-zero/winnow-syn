@@ -18,7 +18,9 @@ pub use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, Token
 /// Owned-or-borrowed string storage for AST nodes.  Borrowed variants are
 /// used for static names (styles, keywords); user literals are owned.
 pub type SharedStr = std::borrow::Cow<'static, str>;
-use winnow::error::ParserError;
+use std::ops::Deref;
+use winnow::error::{AddContext, ModalError, ParserError};
+use winnow::stream::Stream;
 use winnow::token::any;
 use winnow::Parser;
 
@@ -35,6 +37,10 @@ pub struct SpanError {
     pub span: Span,
     pub expected: &'static str,
     pub message: Option<SharedStr>,
+    /// The input ended, so `span` is only a fallback.
+    at_end: bool,
+    /// No other parser can match instead.
+    cut: bool,
 }
 
 impl SpanError {
@@ -43,6 +49,8 @@ impl SpanError {
             span,
             expected,
             message: None,
+            at_end: false,
+            cut: false,
         }
     }
 
@@ -53,7 +61,17 @@ impl SpanError {
             span,
             expected: "error",
             message: Some(SharedStr::Owned(message.into())),
+            at_end: false,
+            cut: false,
         }
+    }
+
+    /// Points an error at the end of its input to `end`, which comes next.
+    pub(crate) fn or_at(mut self, end: Span) -> Self {
+        if std::mem::take(&mut self.at_end) {
+            self.span = end;
+        }
+        self
     }
 
     /// The diagnostic text: the owned message when present, else `expected`.
@@ -69,23 +87,48 @@ impl SpanError {
             .first()
             .map(TokenTree::span)
             .unwrap_or_else(Span::call_site);
-        Self::new(span, expected)
+        Self {
+            at_end: input.is_empty(),
+            ..Self::new(span, expected)
+        }
     }
 }
 
-impl ParserError<Input<'_>> for SpanError {
+impl<I: Stream + Deref<Target = [TokenTree]>> ParserError<I> for SpanError {
     type Inner = Self;
 
-    fn from_input(input: &Input<'_>) -> Self {
-        Self::at(input, "token")
+    fn from_input(input: &I) -> Self {
+        Self::at(&&**input, "token")
     }
 
-    fn or(self, other: Self) -> Self {
-        other
+    fn is_backtrack(&self) -> bool {
+        !self.cut
     }
 
     fn into_inner(self) -> Result<Self::Inner, Self> {
         Ok(self)
+    }
+}
+
+/// Commits without `ErrMode`, which callers would have to unwrap.
+impl ModalError for SpanError {
+    fn cut(self) -> Self {
+        Self { cut: true, ..self }
+    }
+
+    fn backtrack(self) -> Self {
+        Self { cut: false, ..self }
+    }
+}
+
+impl<I: Stream> AddContext<I> for SpanError {
+    /// Says what was expected, unless the error is from after the start.
+    fn add_context(self, input: &I, start: &I::Checkpoint, expected: &'static str) -> Self {
+        if input.offset_from(start) == 0 {
+            Self { expected, ..self }
+        } else {
+            self
+        }
     }
 }
 
@@ -291,5 +334,7 @@ pub mod meta;
 pub mod pat;
 #[cfg(feature = "paths")]
 pub mod path;
+#[cfg(feature = "attrs")]
+mod tokens;
 #[cfg(feature = "types")]
 pub mod ty;

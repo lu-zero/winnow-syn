@@ -1,8 +1,17 @@
 //! Feature `attrs`: outer/inner attributes and `#[deser(...)]` meta lists.
 
 pub use crate::lit::{unescape, unquote};
-use crate::*;
+use crate::tokens::{borrowed, group, ident, inside, parse_inside, path_sep, Tokens, P};
+use crate::{
+    parse_stream, token_vec, Angles, Delimiter, Group, Ident, Input, Result, SharedStr, Span,
+    TokenStream, TokenTree,
+};
 use quote::ToTokens;
+use winnow::combinator::{
+    alt, cut_err, empty, eof, opt, peek, preceded, repeat, repeat_till, separated, terminated,
+};
+use winnow::prelude::*;
+use winnow::token::{any, take};
 
 /// A parsed `#[path(...)]` attribute.
 #[derive(Debug, Clone)]
@@ -88,23 +97,28 @@ impl ToTokens for AttrPath {
     }
 }
 
+/// `a::b::c`
+fn segments(input: &mut Tokens<'_>) -> Result<Vec<Ident>> {
+    let separator = (path_sep, cut_err(peek(ident)));
+    separated(1.., ident.map(Ident::clone), separator).parse_next(input)
+}
+
+/// A name that can be qualified, and can start with `::`.
+fn name(input: &mut Tokens<'_>) -> Result<AttrPath> {
+    (peek(any), opt(path_sep), segments)
+        .map(
+            |(first, leading_colon, segments): (&TokenTree, _, _)| AttrPath {
+                leading_colon: leading_colon.is_some(),
+                segments,
+                span: first.span(),
+            },
+        )
+        .parse_next(input)
+}
+
 /// Parse a `::`-separated attribute name or key, with an optional leading `::`.
 pub fn attr_path(input: &mut Input<'_>) -> Result<AttrPath> {
-    let span = input.first().map_or_else(Span::call_site, TokenTree::span);
-    let leading_colon = is_colon_colon(input);
-    if leading_colon {
-        *input = &input[2..];
-    }
-    let mut segments = vec![ident(input)?];
-    while is_colon_colon(input) {
-        *input = &input[2..];
-        segments.push(ident(input)?);
-    }
-    Ok(AttrPath {
-        leading_colon,
-        segments,
-        span,
-    })
+    borrowed(input, name)
 }
 
 /// How a [`MetaItem`] was written.
@@ -268,30 +282,40 @@ pub fn string_list_tokens(tokens: &TokenStream) -> Option<Vec<SharedStr>> {
     Some(out)
 }
 
+/// The length of a value: up to a comma that is outside of angle brackets and
+/// of the parameters of a closure that starts it.  This has to be a scan,
+/// because a derive decides what its values are.
+fn value_len(tokens: &[TokenTree]) -> usize {
+    let mut angles = Angles::default();
+    // `||` is a closure without parameters.
+    let mut closure_params = matches!(tokens, [first, rest @ ..]
+        if is_punct_tt(first, '|') && !rest.first().is_some_and(|tt| is_punct_tt(tt, '|')));
+    let end = tokens.iter().enumerate().position(|(index, token)| {
+        if is_punct_tt(token, ',') && angles.depth == 0 && !closure_params {
+            return true;
+        }
+        if index > 0 && is_punct_tt(token, '|') {
+            closure_params = false;
+        }
+        angles.step(token);
+        false
+    });
+    end.unwrap_or(tokens.len())
+}
+
+fn value(input: &mut Tokens<'_>) -> Result<TokenStream> {
+    take(value_len(input))
+        .map(|tokens: &[TokenTree]| tokens.iter().cloned().collect())
+        .parse_next(input)
+}
+
 /// Like [`crate::raw_until_comma`], but commas inside `|a, b|` closure
 /// parameters do not end the value.  Used for meta values that may be
 /// closures or lists of closures.
 pub fn raw_until_comma_closure(input: &mut Input<'_>) -> TokenStream {
-    let mut out = TokenStream::new();
-    let mut angles = Angles::default();
-    // A leading `|` opens closure parameters; `||` closes them immediately.
-    let mut closure_params = input.first().is_some_and(|tt| is_punct_tt(tt, '|'))
-        && !input.get(1).is_some_and(|tt| is_punct_tt(tt, '|'));
-    let mut used = 0;
-    while let Some(tt) = input.first() {
-        if let TokenTree::Punct(p) = tt {
-            match p.as_char() {
-                ',' if angles.depth == 0 && !closure_params => break,
-                '|' if closure_params && used > 0 => closure_params = false,
-                _ => {}
-            }
-        }
-        angles.step(tt);
-        out.extend(std::iter::once(tt.clone()));
-        *input = &input[1..];
-        used += 1;
-    }
-    out
+    let (value, rest) = input.split_at(value_len(input));
+    *input = rest;
+    value.iter().cloned().collect()
 }
 
 fn is_punct_tt(tt: &TokenTree, c: char) -> bool {
@@ -334,41 +358,34 @@ pub fn doc_texts(attrs: &[Attribute]) -> Vec<SharedStr> {
     attrs.iter().filter_map(Attribute::doc_text).collect()
 }
 
-fn is_colon_colon(input: &[TokenTree]) -> bool {
-    input.len() >= 2
-        && matches!(&input[0], TokenTree::Punct(p) if p.as_char() == ':')
-        && matches!(&input[1], TokenTree::Punct(p) if p.as_char() == ':')
+/// `name`, `name = value` or `name(...)`
+fn entry(input: &mut Tokens<'_>) -> Result<MetaItem> {
+    let kind = alt((
+        preceded(P('='), value).map(MetaKind::Value),
+        group(Delimiter::Parenthesis).map(|group: &Group| MetaKind::List(group.clone())),
+        empty.map(|()| MetaKind::Flag),
+    ));
+    (name, kind)
+        .with_taken()
+        .map(|((path, kind), taken)| MetaItem {
+            path,
+            kind,
+            span: span_over(taken),
+        })
+        .parse_next(input)
+}
+
+/// Entries up to the end of the input, with an optional trailing comma.
+fn entries(input: &mut Tokens<'_>) -> Result<Vec<MetaItem>> {
+    let separator = alt((P(',').void(), peek(eof).void())).context("`,");
+    repeat_till(0.., terminated(entry, separator), eof)
+        .map(|(entries, _)| entries)
+        .parse_next(input)
 }
 
 /// Parse a comma-separated meta list (`rename = "x", skip, default`).
 pub fn meta_list(input: &mut Input<'_>) -> Result<Vec<MetaItem>> {
-    let mut items = Vec::new();
-    while !input.is_empty() {
-        let start = *input;
-        let path = attr_path(input)?;
-        let kind = match input.first() {
-            Some(TokenTree::Punct(p)) if p.as_char() == '=' => {
-                *input = &input[1..];
-                MetaKind::Value(raw_until_comma_closure(input))
-            }
-            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
-                *input = &input[1..];
-                MetaKind::List(g.clone())
-            }
-            _ => MetaKind::Flag,
-        };
-        let span = consumed_span(start, input);
-        items.push(MetaItem { path, kind, span });
-        if input
-            .first()
-            .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == ','))
-        {
-            *input = &input[1..];
-        } else if !input.is_empty() {
-            return Err(SpanError::at(&*input, "`,"));
-        }
-    }
-    Ok(items)
+    borrowed(input, entries)
 }
 
 /// The tokens inside `#[...]`.  A `$meta:meta` fragment wraps all of them in
@@ -384,17 +401,10 @@ fn attribute_body(group: &Group) -> Vec<TokenTree> {
     inner
 }
 
-/// An attribute path and its last segment: `deser`, `my::path`.
-fn attribute_path(input: &mut Input<'_>) -> Result<(SharedStr, Ident)> {
-    let mut last = ident(input)?;
-    let mut path = last.to_string();
-    while is_colon_colon(input) {
-        *input = &input[2..];
-        last = ident(input)?;
-        path.push_str("::");
-        path.push_str(&last.to_string());
-    }
-    Ok((SharedStr::Owned(path), last))
+/// A path as text: `deser`, `my::path`.
+fn path_text(segments: &[Ident]) -> SharedStr {
+    let segments: Vec<String> = segments.iter().map(Ident::to_string).collect();
+    SharedStr::Owned(segments.join("::"))
 }
 
 /// Parse one attribute that belongs to another macro, whose arguments need not
@@ -406,90 +416,62 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
         return None;
     };
     let inner = attribute_body(group);
-    let mut sub: Input<'_> = &inner;
-    let (path, _) = attribute_path(&mut sub).ok()?;
-    if path.split("::").any(|segment| helpers.contains(&segment)) {
+    let path = segments(&mut Tokens::new(&inner)).ok()?;
+    if path
+        .iter()
+        .any(|segment| helpers.iter().any(|helper| segment == helper))
+    {
         return None;
     }
     Some(Attribute {
-        path,
+        path: path_text(&path),
         meta: Vec::new(),
         tokens: tokens.iter().cloned().collect(),
         span: hash.span(),
     })
 }
 
+/// What is inside `#[...]`: a path, then `= value`, `(entries)` or entries.
+fn body(input: &mut Tokens<'_>) -> Result<(SharedStr, Vec<MetaItem>)> {
+    enum Args {
+        Value(TokenStream),
+        Entries(Vec<MetaItem>),
+    }
+    let args = alt((
+        preceded(P('='), value).map(Args::Value),
+        inside(Delimiter::Parenthesis, "end of attribute", entries).map(Args::Entries),
+        entries.map(Args::Entries),
+    ));
+    let ((path, args), taken) = (segments, args).with_taken().parse_next(input)?;
+    let meta = match args {
+        Args::Entries(entries) => entries,
+        // `#[doc = "..."]` or a qualified helper `#[serde::rename = "..."]`:
+        // the last path segment is the meta key.
+        Args::Value(value) => vec![MetaItem {
+            path: path[path.len() - 1].clone().into(),
+            kind: MetaKind::Value(value),
+            span: span_over(taken),
+        }],
+    };
+    Ok((path_text(&path), meta))
+}
+
+fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
+    let brackets = preceded(opt(P('!')), group(Delimiter::Bracket));
+    let ((hash, group), taken) = (P('#'), cut_err(brackets)).with_taken().parse_next(input)?;
+    let tokens = attribute_body(group);
+    let (path, meta) = parse_inside(&tokens, group.span_close(), "end of attribute", body)?;
+    Ok(Attribute {
+        path,
+        meta,
+        tokens: taken.iter().cloned().collect(),
+        span: hash.span(),
+    })
+}
+
 /// Parse all leading `#` attributes, leaving the rest of the input untouched.
 pub fn attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
-    let mut attrs = Vec::new();
-    loop {
-        let start = *input;
-        // `#` optionally followed by `!`
-        let Some(TokenTree::Punct(hash)) = input.first() else {
-            break;
-        };
-        if hash.as_char() != '#' {
-            break;
-        }
-        let span = hash.span();
-        *input = &input[1..];
-        if input
-            .first()
-            .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == '!'))
-        {
-            *input = &input[1..];
-        }
-        let group: Group = any
-            .verify_map(|tt: TokenTree| match tt {
-                TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket => Some(g),
-                _ => None,
-            })
-            .parse_next(input)?;
-        let inner = attribute_body(&group);
-        let mut sub: Input<'_> = &inner;
-        let meta_start = sub;
-        let (path, last) = attribute_path(&mut sub)?;
-        let meta = if sub.is_empty() {
-            Vec::new()
-        } else if matches!(&sub[0], TokenTree::Punct(p) if p.as_char() == '=') {
-            // `#[doc = "..."]` or a qualified helper `#[serde::rename = "..."]`:
-            // the last path segment is the meta key.
-            sub = &sub[1..];
-            let value = raw_until_comma_closure(&mut sub);
-            vec![MetaItem {
-                path: last.into(),
-                kind: MetaKind::Value(value),
-                span: consumed_span(meta_start, sub),
-            }]
-        } else if matches!(&sub[0], TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)
-        {
-            let g = match &sub[0] {
-                TokenTree::Group(g) => g.clone(),
-                _ => unreachable!(),
-            };
-            sub = &sub[1..];
-            let inner2: Vec<TokenTree> = g.stream().into_iter().collect();
-            let mut sub2: Input<'_> = &inner2;
-            let items = meta_list(&mut sub2)?;
-            if !sub2.is_empty() {
-                return Err(SpanError::at(&sub2, "end of attribute"));
-            }
-            items
-        } else {
-            meta_list(&mut sub)?
-        };
-        if !sub.is_empty() {
-            return Err(SpanError::at(&sub, "end of attribute"));
-        }
-        let tokens = start[..start.len() - input.len()].iter().cloned().collect();
-        attrs.push(Attribute {
-            path,
-            meta,
-            tokens,
-            span,
-        });
-    }
-    Ok(attrs)
+    borrowed(input, repeat(0.., attribute))
 }
 
 /// Parse just the inner tokens of a `#[deser(...)]` attribute — the entry
