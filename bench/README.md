@@ -1,0 +1,115 @@
+# Benchmark
+
+Compares derives built on syn with the same derives built on this repository's
+crates. [RESULTS.md](./RESULTS.md) has the latest results.
+
+```sh
+just bench            # test the checks, run 7 rounds and write the results
+just bench-quick      # one round; uncommitted changes are allowed, nothing is saved
+just bench-self-test  # only test that unfair builds are refused
+```
+
+`just cpus=96-103 bench` pins the work to other CPUs. Use a quiet machine: the
+results record the system load, but cannot correct for it. It needs Linux,
+Python 3.10 or later, `git`, binutils and `taskset`. Only the first run needs
+the network.
+
+## Cases
+
+Cases in a family have the same features and are built as one proc-macro crate.
+
+| family | syn | this repository |
+|---|---|---|
+| winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-a`: through a syn-like layer<br>`args-b`: with the library's own API |
+| deser 0.10.2 derive | `deser-syn`: the released derive | `deser-a`: links to the files in `deser-derive/`<br>`deser-b`: with the library's own API |
+| probe | `probe-syn`: syn without its grammar | `probe-compat`: the facade in `compat/`, which has no grammar |
+
+`args-syn` needs `full` because some attributes accept any expression.
+
+The winnow-args cases stay on 0.6.5 until `args-a` and `args-b` have the
+features that 0.6.6 added. Comparing different features would not be fair.
+
+### Where the ports come from
+
+`args-a`, `args-b` and `deser-b` started as copies of the ports in the
+`deserde-test` repository at `3740ee9`. The source files are the same, except
+that each deser case has a new `src/lib.rs`, which joins the library and its
+macros in one crate. These copies are the ones that are measured. A change here
+also has to pass the derive's full test suite.
+
+To work on a case, use the workspace in this directory, for example
+`cargo check -p args-b`.
+
+## How it builds
+
+Each case is the only dependency of a small app, as it would be for a user.
+
+- Cargo gets every crate from a vendored copy of crates.io, so it treats all of
+  them as released crates. None of them is linted.
+- Third-party crates come from `cargo vendor --locked`, which checks them
+  against `Cargo.lock`. A released derive is patched without fuzz.
+- Builds do not use the caller's `CARGO*` and `RUST*` variables or cargo
+  configuration. They run the toolchain's cargo and rustc directly, not
+  wrappers found in `PATH`.
+
+| profile | derive and its dependencies |
+|---|---|
+| `dev` | not optimized, with debug assertions |
+| `release` | **not optimized**, without debug assertions; only the app is optimized |
+| `optimized` | `opt-level = 3`, through `build-override` |
+
+A `[profile.release]` section does not change how Cargo builds a macro for an
+app. It does change a macro that is built directly, but not that macro's
+dependencies. Derives that are split into crates differently then get different
+settings. **This is why the benchmark never builds a derive directly.**
+
+## What is checked
+
+If one of these fails, the benchmark stops and saves nothing.
+
+| check | what it prevents |
+|---|---|
+| rustc and the host are the ones in `expected.json` | results from another toolchain |
+| every flag of every crate matches the other crates of its type in all cases | one case with another profile |
+| the flags match `expected.json` | all cases with the same wrong setting |
+| shared crates have the same features and build script settings, except for `span-locations`, which winnow-syn turns on | a difference in shared dependencies |
+| only the expected crates are built, from the vendored sources, and none is linted | extra crates, local sources and lint time on one side |
+| the timed clean build and rebuild produce exactly the dylib whose flags were checked, in every round | timing something else |
+| the cases print the same output in `checks/` | a case that is smaller because it does less |
+| the cases expand `inputs/` to the same number of items, and the probe to the same code | the same |
+| the sources are committed, and did not change during the run (`just bench` only) | results that cannot be reproduced |
+
+The flags leave out what only names a crate, its files or its dependencies, and
+output options. Features and editions come from each crate's own manifest, so
+they can be different in the crates that are compared. `results.json` records
+them.
+
+`just bench` first runs the self-test. It makes four unfair builds and requires
+each to be refused for the right reason: one case with another profile, one with
+flags from a cargo configuration, every case with the same wrong flags, and an
+edited third-party crate.
+
+The programs in `checks/` are small. They show that the cases do the same work,
+but do not replace the full test suites.
+
+## What is measured
+
+- **Clean build and rebuild**: CPU and elapsed time for cargo and everything it
+  starts. Cargo does not look for changes in vendored crates, so a rebuild
+  removes the derive's output first. It includes building the small app again.
+- **Parser and derive crates**: CPU time of their rustc processes, from a
+  separate build that also records the flags.
+- **Expansion**: CPU time for rustc to start and expand many copies of an input.
+- **Size**: the stripped dylib, and the code in it. Dylibs are padded, so a small
+  change in code can make a large difference in file size, or none.
+
+The order of the cases changes every round. Each change from syn is calculated
+within one round. In `RESULTS.md`, a time only counts as lower or higher if it is
+so in every round, and only with 5 rounds or more. `just bench` does not accept
+fewer.
+
+## Moving to another toolchain
+
+1. Run `just bench-accept-flags` with the new toolchain.
+2. Review every change in `expected.json`, and find out why it changed.
+3. Commit it on its own, then run `just bench`.

@@ -1,0 +1,13 @@
+[package]
+name = "runtime"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# What the generated code and the checks use.  Their `derive` features expose
+# internals that generated code needs, and also build the released derives,
+# whose sources `args-syn` and `deser-syn` start from.
+[dependencies]
+deser = { version = "=0.10.2", features = ["derive"] }
+deser-json = "=0.10.2"
+winnow-args = { version = "=0.6.5", features = ["derive", "help-text"] }

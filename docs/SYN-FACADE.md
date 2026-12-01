@@ -154,19 +154,10 @@ input.
 
 ### Cost
 
-[`bench/facade`](../bench/facade/README.md) builds the same macro with each. On
-its own, the kernel gains nothing over the same part of syn:
-
-| against syn without its grammar | `dev`, the default for macros | optimized |
-|---|---:|---:|
-| clean build, wall time | about the same | about the same |
-| clean build, CPU time | +30% | +14% |
-| expansion above the floor, CPU time | +16% | about the same |
-| code in the dylib | +16 KiB | +1 KiB |
-
-Compiling winnow is the extra build cost. Without it, our kernel takes about as
-long to compile as syn's. To match default syn on build CPU, our derive grammar
-would have to compile in 45% of the time of syn's in `dev`, or 90% optimized.
+`probe-syn` and `probe-compat` in the [benchmark](../bench/README.md) build the
+same macro with the same part of syn and with the facade.
+[RESULTS.md](../bench/RESULTS.md) has the results. Both need `proc-macro2` and
+`quote`, but the facade also has to build winnow.
 
 ## Options
 
@@ -196,32 +187,32 @@ Each stage ends at its gate. If a gate fails, stop and reconsider.
    Gate: `tools/syn-compare`, extended to the facade, finds no differences in
    derive input.
 3. **Measure and decide**: build unmodified `deser-derive` 0.10.2 on the facade.
-   Gate: 397/397, a dylib below syn's 2,866,256 B, and a clean build (facade
-   plus derive) no slower than syn plus derive.
+   Gate: 397/397, and `just bench` shows a smaller and faster derive than with
+   syn.
 4. **Share the core**: move the native API onto it and delete the scanners.
-   Gate: both native ports still pass and keep their size and rebuild wins.
+   Gate: both native ports still pass, and `just bench` shows that neither got
+   bigger or slower.
 5. **`full`** for `winnow-args-derive`, once it is ported to syn 3. Build the
    same source with syn 3 and the facade, then port it to the native API.
-   Gate: 437/437 for each, with size and rebuild numbers for all three.
+   Gate: 437/437 for each, and all three are in `just bench`.
    Visitors wait for a client that needs them.
 
-Stage 3 is where this is most likely to fail. The current wins come from a
-narrow surface without `Punctuated`, typed tokens or a `Parse` impl per node.
-The facade brings all of those back, and port A does not predict the cost
-because its shim is much smaller. If the size win disappears, drop the facade
-and keep the lossless core for the native API.
+Stage 3 is where this is most likely to fail. The facade has `Punctuated`, typed
+tokens and a `Parse` impl for each node, which the native API avoids. Port A
+does not predict the cost, because its shim is much smaller. If the facade is
+not smaller and faster, drop it and keep the lossless core for the native API.
 
 ## Next decision
 
-The kernel gives no reason to expect a faster or smaller facade, and the `dev`
-budget for the grammar looks out of reach. Before writing the grammar:
+The grammar is on hold until the native API is worth switching to. Before
+writing it:
 
 1. **Try the kernel without winnow.** If it compiles in about the same time as
    syn's kernel, that shows what winnow costs. `ParseBuffer` and the tokens
    barely use winnow, so this is a small change. The grammar would then have to
    be written without winnow too, or pay for it again.
-2. **Port one grammar slice**, such as types and paths, and compile it against
-   the budget. Stop if it takes more than its share.
+2. **Port one grammar slice**, such as types and paths, and compare it with the
+   same part of syn. Stop if it is bigger or slower.
 
 If neither gives a gain, the facade is still a way to migrate, but not to save
 time or space. The lossless buffer is then worth keeping for the native API,

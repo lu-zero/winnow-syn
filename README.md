@@ -7,26 +7,12 @@
 > guarantees yet; see the
 > [API ergonomics backlog](docs/CHECKLIST.md#api-ergonomics-backlog-pending).
 
-## Performance at a glance
+## Performance
 
-Against released `winnow-args` 0.6.5 and `deser` 0.10.2, with one release
-profile on every side and the mbx cargo wrapper bypassed:
-
-- Proc-macro dylibs are **1.28–1.48× smaller** than the syn-based derives.
-- Derive crates rebuild **1.17–1.95× faster** (A: 1.19–1.40×, B: 1.17–1.59×,
-  depending on workload and profile).
-- Generated programs run at parity with syn and user binaries are the same
-  size.
-
-Both panels of the figure show absolute values and **lower is better**: derive
-rebuild time in seconds on top, stripped proc-macro dylib size in megabytes
-below. Each group is args-derive, then deser-derive; grey is the syn baseline,
-green is port A, teal is port B.
-
-![Derive rebuild time and proc-macro dylib size, A and B against syn](./docs/performance.svg)
-
-Absolute times, methodology and caveats are in [docs/BENCH.md](./docs/BENCH.md).
-Regenerate the figure with `python3 scripts/bench_graph.py docs/performance.svg`.
+The goal is for derives built on this crate to be smaller and faster than the
+same derives built on syn. [bench/RESULTS.md](bench/RESULTS.md) says where we
+are, including where we are behind. `just bench` generates it, and
+[bench/README.md](bench/README.md) explains how the comparison is kept fair.
 
 ## Overview
 
@@ -82,23 +68,13 @@ cargo run --release --offline --example bench -- 20000
 ```
 
 The last command is a parse-only microbenchmark against syn; it does not
-measure code generation. The derive benchmarks in [docs/BENCH.md](./docs/BENCH.md)
-are the meaningful end-to-end comparison.
+measure code generation. `just bench` is the
+end-to-end comparison.
 
 ## Pay-what-you-use sizes
 
-`size-demo/` has two proc-macro dylibs built from the same crate with
-different feature sets (release, identical profile):
-
-| dylib | unstripped | stripped |
-|---|---:|---:|
-| `demo-attrs` (`attrs` only) | 613,824 B | 399,392 B |
-| `demo-full` (`full`) | 810,536 B | 530,448 B |
-
-For reference, the attribute-parser-only dylibs from the earlier spikes were
-464,936 B stripped (unsnn/winnow) and 1,644,560 B stripped (syn). This crate
-carries more attribute machinery than the tiny spike, which accounts for the
-difference. The point stands: you can leave whole grammar layers out.
+`size-demo/` has two proc-macro crates with different feature sets. They show
+how to leave out whole grammar layers. They are not a benchmark.
 
 ## Derive ports A and B
 
@@ -109,8 +85,8 @@ Both ports use this crate, but through different API surfaces:
 - **B** — native use of winnow-syn's AST and `emit` API:
   `winnow-args-derive-wsyn` and `deser-derive-wsyn`, with no shim.
 
-Their relative rebuild speed and dylib size are plotted at the top; absolute
-times are in [docs/BENCH.md](./docs/BENCH.md).
+Both are in [`bench/cases`](bench/README.md), next to the syn derives that they
+are compared with.
 
 ## Limitations / next steps
 
@@ -148,10 +124,7 @@ change radically before it should be depended on.
   and the typed/named-state refactors
 - [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
 - [docs/ARGS-PORT.md](docs/ARGS-PORT.md) — sufficiency check against winnow-args-derive
-- [docs/BENCH.md](docs/BENCH.md) — released-crate benchmark tables and caveats
-- [docs/ARGS-BENCH.md](docs/ARGS-BENCH.md) — syn vs winnow-syn benchmark for the args port
-- [docs/ARGS-NATIVE-COMPARE.md](docs/ARGS-NATIVE-COMPARE.md) — syn / shim / native three-way comparison
-- [docs/DESER-NATIVE-COMPARE.md](docs/DESER-NATIVE-COMPARE.md) — native deser-derive comparison
+- [bench/README.md](bench/README.md) — the benchmark, and how it is kept fair
 - [docs/SYN-FACADE.md](docs/SYN-FACADE.md) — the syn 3 facade in `compat/`, a migration aid
 - [tools/syn-compare](tools/syn-compare/README.md) — compares results with syn on real crates
 - [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
@@ -161,4 +134,4 @@ checkout parses (1356 attributes, 1681 derive-shaped items), and `quote!`
 emission covers structs and all four enum representations. Both derive ports
 pass their copied suites against the released 0.10.2 and 0.6.5 crates.
 See [docs/CHECKLIST.md](docs/CHECKLIST.md) for the remaining grammar TODOs and
-the API ergonomics backlog, and [docs/BENCH.md](docs/BENCH.md) for numbers.
+the API ergonomics backlog, and [bench/RESULTS.md](bench/RESULTS.md) for numbers.

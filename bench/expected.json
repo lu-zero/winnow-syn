@@ -1,0 +1,90 @@
+{
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "host": "aarch64-unknown-linux-gnu",
+  "flags": {
+    "dev": {
+      "app": [
+        "--force-warn unused_crate_dependencies",
+        "-C debuginfo=2",
+        "-C embed-bitcode=no",
+        "-C incremental"
+      ],
+      "bin": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no"
+      ],
+      "lib": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no"
+      ],
+      "proc-macro": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no",
+        "-C prefer-dynamic"
+      ]
+    },
+    "release": {
+      "app": [
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no",
+        "-C opt-level=3",
+        "-C strip=debuginfo"
+      ],
+      "bin": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C debug-assertions=off",
+        "-C embed-bitcode=no",
+        "-C strip=debuginfo"
+      ],
+      "lib": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C debug-assertions=off",
+        "-C embed-bitcode=no",
+        "-C strip=debuginfo"
+      ],
+      "proc-macro": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C debug-assertions=off",
+        "-C embed-bitcode=no",
+        "-C prefer-dynamic",
+        "-C strip=debuginfo"
+      ]
+    },
+    "optimized": {
+      "app": [
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no",
+        "-C opt-level=3",
+        "-C strip=debuginfo"
+      ],
+      "bin": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no",
+        "-C opt-level=3",
+        "-C strip=debuginfo"
+      ],
+      "lib": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no",
+        "-C opt-level=3",
+        "-C strip=debuginfo"
+      ],
+      "proc-macro": [
+        "--cap-lints allow",
+        "--force-warn unused_crate_dependencies",
+        "-C embed-bitcode=no",
+        "-C opt-level=3",
+        "-C prefer-dynamic",
+        "-C strip=debuginfo"
+      ]
+    }
+  }
+}

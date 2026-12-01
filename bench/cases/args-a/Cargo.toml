@@ -1,0 +1,14 @@
+[package]
+name = "args-a"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "derive_under_test"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+winnow-syn = { version = "0.1.0", path = "../../.." }

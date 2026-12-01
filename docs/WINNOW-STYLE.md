@@ -89,9 +89,5 @@ branching grammars, not a universal replacement for `alt()`. Revisit
 The native `winnow-args-derive` port is the practical check on this choice: it
 reads `winnow_syn::attrs`/`derive`/`emit` directly, with no `ParseStream`,
 `Punctuated` or `MetaExt` shim, and passes the same 437 tests as the syn-based
-derive. Dropping the shim removes about 1,600 source lines and 136 KB of
-dylib; with matching release profiles both ports rebuild 1.24–1.38× faster
-than the syn derive. The native port's rebuild time relative to the shim port
-depends on the profile, so source clarity and dylib size are the stable wins,
-not a fixed rebuild ratio. A winnow-shaped API is sufficient for the port
-without imitating syn's callback API.
+derive. `just bench` measures what that costs or saves. A winnow-shaped API is
+sufficient for the port without imitating syn's callback API.

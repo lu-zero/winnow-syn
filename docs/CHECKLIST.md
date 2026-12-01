@@ -8,8 +8,7 @@ is a lossless core, which [SYN-FACADE.md](./SYN-FACADE.md) drafts, and an API
 that is nicer to use.
 
 Each `[x]` is covered by a test, `[~]` is partial, `[ ]` is not done.
-Measurements and the benchmark figure are in the parent [README](../README.md),
-with full tables in [BENCH.md](./BENCH.md).
+Size and speed are in [bench/RESULTS.md](../bench/RESULTS.md).
 
 Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 
@@ -31,10 +30,14 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       and error spans as syn 3.0.6 for the same client source, also inside
       rustc (`compat/compiler-check`).
 - [~] syn facade, stage 2: `parse_macro_input!` is done; there is no grammar
-      yet. The kernel is not smaller or faster than the same part of syn, and
-      uses 14–30% more CPU to build because of winnow
-      ([benchmark](../bench/facade/README.md)). See
-      [SYN-FACADE.md](./SYN-FACADE.md) for what that means for the grammar.
+      yet. The probe in [bench/RESULTS.md](../bench/RESULTS.md) compares it with
+      the same part of syn. See [SYN-FACADE.md](./SYN-FACADE.md).
+- [ ] Ports: update `args-syn`, `args-a` and `args-b` to winnow-args 0.6.6. Its
+      new features and a changed internal trait keep `args-a` and `args-b` from
+      building with it. Also test a const parameter default, which `args-syn`
+      changes.
+- [ ] The deser conformance test is reported as passed when the deser checkout
+      is missing, and only needs one attribute and one item to parse.
 - [x] Semantics and codegen: direction filtering, level/kind validation,
       forwarding checks, `Self`/cycle checks, `_` rewriting, `default`/`repr`
       transforms, `rename_all`, `Spanned` helpers, a 17-case compile-fail
@@ -51,13 +54,7 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       backlog below is the main pending work.
 - [ ] Grammar polish and API work listed below.
 
-Measured against released crates: runtime and user binaries are at parity with
-syn; derive dylibs are 1.28–1.48× smaller and rebuild 1.17–1.95× faster with
-matching profiles. These numbers predate the correctness fixes, which add
-25–42 KB (1.6–2.0%) of code to the four port dylibs. File sizes show this
-poorly because aarch64 pads segments to 64 KiB. Rebuild and parse times have
-not been measured again. Full tables and caveats are in
-[BENCH.md](./BENCH.md).
+Size and speed compared with syn: see [bench/RESULTS.md](../bench/RESULTS.md).
 
 ## Grammar parity with syn 3.0.6
 
@@ -151,12 +148,11 @@ it has a test and a call site that uses it.
       `deser_attrs` in `deser-derive`, and verify a la carte builds in CI.
 - [ ] **Cookbook and Rosetta coverage.** Add short examples for the common
       derive tasks and keep the syn → winnow-syn translation table current.
-- [ ] **Rustdoc.** `cargo doc` fails under `-D warnings`, which
-      `CONTRIBUTING.md` requires to pass: `path` is both a function and a
-      module, and some links are broken.
-- [ ] **Measure every API change.** Re-run the dylib-size, rebuild and parse
-      benchmarks per `CONTRIBUTING.md`; ergonomics must not erase the current
-      1.28–1.48× dylib win or the rebuild win.
+- [ ] **Rustdoc.** Some older public items have no doc comment. `cargo doc`
+      also fails under `-D warnings`: `path` is both a function and a module,
+      and some links are broken.
+- [ ] **Measure every API change** with `just bench`. It must not make a derive
+      bigger or slower.
 
 Port-specific leftovers are listed below; the args ports now target the
 released `winnow-args` 0.6.5 crate, so a moving upstream checkout no longer
@@ -285,7 +281,6 @@ implemented and covered by the harness (397/397 deser tests pass).
       lifetime injection, open-enum macros, crate-path alias
 - [x] Deser's derive suite run through the facade (397/397), conformance scan
       of the whole checkout, end-to-end compile and binary-size benchmarks
-      (`/home/lu_zero/Sources/deserde-test/derive-check/BENCH.md`)
 
 Remaining partial items:
 

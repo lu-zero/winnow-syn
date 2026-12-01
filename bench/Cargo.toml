@@ -1,0 +1,15 @@
+# Separate from the main workspace, which would change the features of the
+# crates being measured.  `run.py` never builds here: it builds every case as a
+# dependency.  This workspace pins third-party crates in its `Cargo.lock`, and
+# is for working on the cases.
+[workspace]
+resolver = "2"
+members = [
+    "cases/args-a",
+    "cases/args-b",
+    "cases/deser-a",
+    "cases/deser-b",
+    "cases/probe-compat",
+    "cases/probe-syn",
+    "runtime",
+]
