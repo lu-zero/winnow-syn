@@ -1,8 +1,8 @@
 # For coding agents
 
-[`CONTRIBUTING.md`](./CONTRIBUTING.md) is the project's conventions: layout,
-tests, performance posture, dependencies, style and commits. Read it first.
-This file adds what an agent in particular gets wrong.
+[`CONTRIBUTING.md`](./CONTRIBUTING.md) has the rules for this repository: the
+goal, what to run, benchmarks, code and commits. **Read it first.** This file
+only adds what agents tend to get wrong.
 
 ## Slop warning
 
@@ -11,19 +11,21 @@ comments and docs: a pattern being there does not make it correct.
 
 ## Working here
 
-- `cargo test --offline` in this crate passes before a commit;
-  `cargo fmt --check` is clean.
-- The derive harness lives in `../deserde-test/derive-check/`. Its 397
-  integration tests are the behavioral gate; run them after any codegen or
-  attribute change.
-- The real `deser` checkout in `../../deser/` is read-only. Its tests are
-  copied into the harness; never edit the original.
-- `docs/CHECKLIST.md` is status, not a wishlist. Tick an item only when a test
-  covers it; record deliberate divergences from syn as decisions.
-- A commit you assisted carries `Assisted-by: AGENT:MODEL`
-  (`Assisted-by: Claude:claude-opus-5-5`); list specialized analysis tools
-  after the model, not git, cargo or editors. Never add `Co-Authored-By` or a
-  `Signed-off-by`: the sign-off is the human's.
+- **Check claims, including your own.** Passing tests and matching manifests
+  have both hidden serious mistakes here. Check what was really built, parsed
+  or run before you report it.
+- **Read back every change that matters.** After an edit, a commit or a build,
+  look at the result, not only at the exit status.
+- **Report a mismatch when you find it**, even a small one. Do not reason it
+  away.
+- Never print files that can hold credentials, such as `~/.cargo/config.toml`.
+  Search them only for the setting you need.
+- Other repositories are read-only unless you are asked to change them. They
+  can have someone else's uncommitted changes, so commit only the files you
+  changed, by name.
+- The trailer for commits you assist is `Assisted-by: AGENT:MODEL`, for example
+  `Assisted-by: Claude:claude-opus-5-5`. Specialized analysis tools go after the
+  model; git, cargo and editors are not listed.
 
 ## Unslop rules
 
