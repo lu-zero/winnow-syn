@@ -39,7 +39,7 @@ help and the `SPEC` constant.
 
 | syn facility in winnow-args-derive | winnow-syn equivalent |
 |---|---|
-| `parse_macro_input!` | `derive_input(TokenStream)` → `PResult<DeriveInput>` |
+| `parse_macro_input!` | `derive_input(TokenStream)` → `Result<DeriveInput>` |
 | `parse_quote!` (5 uses) | `quote!` with explicit tokens; no AST parser needed |
 | `LitByteStr::new` | now `Lit::ByteStr`/`Lit::Byte`/`Lit::CStr`; the port still constructs `Literal::byte_string` directly but can migrate |
 | `ParseNestedMeta` | `attrs::Attribute.meta` / `meta::NestedMeta` |

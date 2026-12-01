@@ -100,7 +100,7 @@ invariant, and syn avoids that with `unsafe`. Putting only an index in the
 
 ```rust
 impl<'a> ParseBuffer<'a> {
-    fn winnow<O>(&self, p: impl ModalParser<Input<'a>, O, TokenError>) -> Result<O>;
+    fn winnow<O>(&self, p: impl Parser<Input<'a>, O, TokenError>) -> Result<O>;
 }
 ```
 

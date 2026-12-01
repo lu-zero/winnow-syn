@@ -37,6 +37,9 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       new features and a changed internal trait keep `args-a` and `args-b` from
       building with it. Also test a const parameter default, which `args-syn`
       changes.
+- [ ] Helper attributes that are not a list of entries, such as thiserror's
+      `#[error("…")]`: the whole input is rejected. See
+      [ROADMAP.md](./ROADMAP.md), which also has the next ports.
 - [ ] Attribute forms that syn rejects: of 108 that were tried with the
       winnow-args derive, 21 are still accepted by `args-a` or `args-b`. For
       example, `long("x")` is read as `long`, which loses the name.
@@ -108,7 +111,7 @@ This section is the current status, and the [Rosetta table](./ROSETTA.md) lists 
 ## API ergonomics backlog (pending)
 
 The API is intentionally winnow-shaped — parsers take `&mut Input` and return
-`PResult`, and `punct`/`keyword`/`group_with` are `impl ModalParser` factories —
+`Result`, and `punct`/`keyword`/`group_with` are parser factories —
 but it is subpar to use. Port A needed a 1,043-line syn-shaped shim; port B
 removed it but still works around the surfaces below. Every item is `[ ]` until
 it has a test and a call site that uses it.
@@ -135,9 +138,10 @@ it has a test and a call site that uses it.
       bounds to the main AST. Bounds now use `Type::Lifetime`, so
       `lifetime_names` and the by-name apostrophes in `bound_tokens` can go
       once the ports stop calling them.
-- [ ] **Coherent emission.** Only `Type`, `Expr`, `PathType` and
-      `WherePredicate` implement `ToTokens`; the rest rely on ad-hoc
-      `*_tokens` helpers. Choose one emission trait and cover every node.
+- [ ] **Coherent emission.** Only `Type`, `Expr`, `PathType`,
+      `WherePredicate`, `Attribute`, `MetaItem` and `AttrPath` implement
+      `ToTokens`; the rest rely on ad-hoc `*_tokens` helpers or cannot be
+      emitted. Choose one emission trait and cover every node.
 - [ ] **Diagnostics with context.** `SpanError` mixes a static `expected` with
       an Optional owned message; add structured labels/`StrContext`, a
       `combine`-style multi-error path and consistent token spans, and move

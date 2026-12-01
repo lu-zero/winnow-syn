@@ -9,7 +9,7 @@ deser-specific attributes and code generation. Items named `deser_attrs` or
 
 | | syn | winnow-syn |
 |---|---|---|
-| parse result | `syn::Result<T>` | `PResult<T> = Result<T, ErrMode<SpanError>>` |
+| parse result | `syn::Result<T>` | `Result<T> = winnow::Result<T, SpanError>` |
 | parse entry | `syn::parse2::<T>(tokens)`, `syn::parse_str::<T>(s)` | type-specific `parse_*` functions or `parse_stream(tokens, parser_fn)` |
 | token helpers | `&mut ParseStream` | `&mut Input<'_>` (`&[TokenTree]`) |
 | errors | `syn::Error` | `SpanError` (single `span` + static `expected`), `Diagnostics` for collecting |
@@ -63,7 +63,7 @@ pub fn derive_serialize(input: TokenStream) -> TokenStream {
 
 | pattern | syn | winnow-syn |
 |---|---|---|
-| Parse the macro input | `parse_macro_input!(input as DeriveInput)` | `derive_input_with_helpers(input.into(), &["deser"])` → `PResult<DeriveInput>` |
+| Parse the macro input | `parse_macro_input!(input as DeriveInput)` | `derive_input_with_helpers(input.into(), &["deser"])` → `Result<DeriveInput>` |
 | Parse a type | `syn::parse2::<syn::Type>(tokens)` | `ty::parse_type(tokens)` or `ty::ty(&mut input)` |
 | Parse an expression | `syn::parse2::<syn::Expr>(tokens)` | `expr::parse_expr(tokens)` or `expr::expr(&mut input)` |
 | Parse a pattern | `syn::parse2::<syn::Pat>(tokens)` | `pat::parse_pattern(tokens)` / `parse_pattern_with_guard` |

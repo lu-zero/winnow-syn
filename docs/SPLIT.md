@@ -7,7 +7,7 @@ semantics and code generation that were built on it live in the separate
 ## winnow-syn proper (root crate)
 
 - `lib.rs` — `Input = &[TokenTree]`, `SpanError`, `SharedStr`, token helpers,
-  `PResult`, feature gates
+  `Result`, feature gates
 - `path.rs` — paths, qself, generic arguments
 - `generics.rs` — params, bounds, where clauses, HRTB, const generics
 - `ty.rs` — the type grammar and `ArrayLen`
