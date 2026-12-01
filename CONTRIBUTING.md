@@ -18,7 +18,17 @@ with only the features that the derive needs. An API that is easier to use is
 how people are persuaded to switch, but it does not excuse being bigger or
 slower.
 
-This is the target, not a claim. [`bench/RESULTS.md`](./bench/RESULTS.md) says
+We reimplement derives with winnow-syn for three reasons:
+
+- to find the syn features that winnow-syn does not have yet
+- to see how winnow-syn does in real use
+- to see how good its API is to use, and what it lacks
+
+deser and winnow-args are only examples. When a port has to work around
+winnow-syn, first find out what winnow-syn lacks, and fix it there for every
+derive. If the port is just using it badly, fix the port.
+
+The target above is not a claim. [`bench/RESULTS.md`](./bench/RESULTS.md) says
 where we are.
 
 ## Layout
@@ -67,6 +77,8 @@ Run `just` to list the recipes.
   exception needs a reason next to it, and a review.
 - **Compare the same features.** Both sides must implement the same version of
   the derive, pass the same tests, and have the same crate structure.
+- **Never remove or turn off a derive's features for a benchmark.** If one side
+  has fewer, add them to that side.
 - **Commit first.** `just bench` refuses to run with uncommitted changes to
   anything it builds. `just bench-quick` allows them, but saves nothing.
 - **Report the results that look bad too**, in the same table.
