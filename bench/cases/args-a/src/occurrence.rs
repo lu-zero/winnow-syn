@@ -43,7 +43,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 "spec" | "skip_spec" => {}
                 _ => {
                     return Err(Error::new(
-                        item.name.span(),
+                        item.path.span,
                         "expected `allow_hyphen_values`, `keep_equals` or `spec`",
                     ))
                 }
@@ -73,7 +73,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     "detached_only" => detached_only = true,
                     "default_missing" => {
                         default_missing = Some(string_value(item).ok_or_else(|| {
-                            Error::new(item.name.span(), "expected a string literal")
+                            Error::new(item.path.span, "expected a string literal")
                         })?);
                     }
                     "skip" => skip = true,
@@ -82,30 +82,30 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     "short" => {
                         if short.is_some() {
                             return Err(Error::new(
-                                item.name.span(),
+                                item.path.span,
                                 "an `Occurrence` variant has one `short`",
                             ));
                         }
                         short = Some(char_value(item).ok_or_else(|| {
-                            Error::new(item.name.span(), "expected a character literal")
+                            Error::new(item.path.span, "expected a character literal")
                         })?);
                     }
                     "plus" => {
                         if plus.is_some() {
                             return Err(Error::new(
-                                item.name.span(),
+                                item.path.span,
                                 "an `Occurrence` variant has one `plus`",
                             ));
                         }
                         plus = Some(char_value(item).ok_or_else(|| {
-                            Error::new(item.name.span(), "expected a character literal")
+                            Error::new(item.path.span, "expected a character literal")
                         })?);
                     }
                     "long" => match &item.kind {
                         MetaKind::Flag => longs.push(kebab_case(&unraw(&ident.to_string()))),
                         MetaKind::Value(_) | MetaKind::List(_) => {
                             let name = string_value(item).ok_or_else(|| {
-                                Error::new(item.name.span(), "expected a string literal")
+                                Error::new(item.path.span, "expected a string literal")
                             })?;
                             longs.push(name);
                         }
@@ -117,13 +117,13 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     "prefix" => prefix = true,
                     "value_name" => {
                         value_name = Some(string_value(item).ok_or_else(|| {
-                            Error::new(item.name.span(), "expected a string literal")
+                            Error::new(item.path.span, "expected a string literal")
                         })?);
                     }
                     "spec" | "skip_spec" | "verbatim_doc_comment" => {}
                     _ => {
                         return Err(Error::new(
-                            item.name.span(),
+                            item.path.span,
                             "expected `short`, `plus`, `long`, `alias`, `visible_alias`, `positional`, `two_dashes`, `prefix`, \
                              `value_name`, `verbatim_doc_comment`, `allow_hyphen_values`, `allow_negative_numbers`, \
                              `require_equals`, `keep_equals`, `detached_only`, `default_missing`, `skip`, `unknown` or `bundle`",

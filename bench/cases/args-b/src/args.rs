@@ -71,7 +71,7 @@ fn end_span(tokens: &TokenStream, fallback: Span) -> Span {
 }
 
 fn ranged(item: &MetaItem, message: impl Into<winnow_syn::SharedStr>) -> Error {
-    Error::new_ranged(item.name.span(), common::item_end_span(item), message)
+    Error::new_ranged(item.path.span, common::item_end_span(item), message)
 }
 
 fn err(span: Span, message: impl Into<winnow_syn::SharedStr>) -> Error {
@@ -247,7 +247,7 @@ fn docs(attrs: &[Attribute]) -> Result<(String, String)> {
     let mut lines = Vec::new();
     for attr in attrs.iter().filter(|a| a.is_doc()) {
         let item = &attr.meta[0];
-        lines.extend(doc_text(&tokens(item), item.name.span())?);
+        lines.extend(doc_text(&tokens(item), item.path.span)?);
     }
     let lines = lines.into_iter().map(|line| {
         line.strip_prefix(' ')
@@ -328,11 +328,11 @@ fn aliases(item: &MetaItem) -> Result<Vec<String>> {
             .filter(|part| !part.is_empty())
             .map(|part| {
                 let stream: TokenStream = part.clone().into_iter().collect();
-                text_lit(&stream, item.name.span()).map(|(text, _)| text)
+                text_lit(&stream, item.path.span).map(|(text, _)| text)
             })
             .collect()
     } else {
-        Ok(vec![text_lit(&value, item.name.span())?.0])
+        Ok(vec![text_lit(&value, item.path.span)?.0])
     }
 }
 
@@ -393,7 +393,7 @@ fn letters(item: &MetaItem) -> Result<Vec<char>> {
             .map(|part| {
                 char_of(part).ok_or_else(|| {
                     err(
-                        first_span(&part.clone().into_iter().collect(), item.name.span()),
+                        first_span(&part.clone().into_iter().collect(), item.path.span),
                         "expected a character literal",
                     )
                 })
@@ -402,7 +402,7 @@ fn letters(item: &MetaItem) -> Result<Vec<char>> {
         if result.is_empty() {
             let at = match value.clone().into_iter().next() {
                 Some(TokenTree::Group(g)) => g.span_close(),
-                _ => item.name.span(),
+                _ => item.path.span,
             };
             return Err(err(at, "`short_alias()` names no letter"));
         }
@@ -410,7 +410,7 @@ fn letters(item: &MetaItem) -> Result<Vec<char>> {
     } else {
         Ok(vec![common::char_value(item).ok_or_else(|| {
             err(
-                first_span(&value, item.name.span()),
+                first_span(&value, item.path.span),
                 "expected a character literal",
             )
         })?])
@@ -435,10 +435,10 @@ fn related(item: &MetaItem) -> Result<Vec<(String, Option<String>)>> {
                     return Err(err(key.span(), "expected a selector or `message`"));
                 }
                 let rest: TokenStream = part[2..].iter().cloned().collect();
-                message = Some(text_lit(&rest, item.name.span())?.0);
+                message = Some(text_lit(&rest, item.path.span)?.0);
             } else {
                 let stream: TokenStream = part.clone().into_iter().collect();
-                names.push(text_lit(&stream, item.name.span())?.0);
+                names.push(text_lit(&stream, item.path.span)?.0);
             }
         }
         Ok(names
@@ -446,7 +446,7 @@ fn related(item: &MetaItem) -> Result<Vec<(String, Option<String>)>> {
             .map(|name| (name, message.clone()))
             .collect())
     } else {
-        Ok(vec![(text_lit(&value, item.name.span())?.0, None)])
+        Ok(vec![(text_lit(&value, item.path.span)?.0, None)])
     }
 }
 
@@ -454,21 +454,21 @@ fn related(item: &MetaItem) -> Result<Vec<(String, Option<String>)>> {
 fn titled<const N: usize>(item: &MetaItem, names: [&str; N]) -> Result<(String, [String; N])> {
     let value = tokens(item);
     let inner = list_contents(item)
-        .ok_or_else(|| err(item.name.span(), "expected a parenthesised value"))?;
+        .ok_or_else(|| err(item.path.span, "expected a parenthesised value"))?;
     let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
     let mut iter = parts.iter().filter(|part| !part.is_empty());
     let first: TokenStream = iter
         .next()
         .map(|p| p.clone().into_iter().collect())
         .unwrap_or_default();
-    let text = text_lit(&first, item.name.span())?.0;
+    let text = text_lit(&first, item.path.span)?.0;
     let mut given = [const { String::new() }; N];
     for part in iter {
         let key = match &part[..] {
             [TokenTree::Ident(key), TokenTree::Punct(p), ..] if p.as_char() == '=' => key.clone(),
             _ => {
                 return Err(err(
-                    first_span(&part.clone().into_iter().collect(), item.name.span()),
+                    first_span(&part.clone().into_iter().collect(), item.path.span),
                     format!(
                         "expected {}",
                         names
@@ -494,13 +494,13 @@ fn titled<const N: usize>(item: &MetaItem, names: [&str; N]) -> Result<(String, 
             ));
         };
         let rest: TokenStream = part[2..].iter().cloned().collect();
-        given[at] = text_lit(&rest, item.name.span())?.0;
+        given[at] = text_lit(&rest, item.path.span)?.0;
     }
     Ok((text, given))
 }
 
 fn effect_name(item: &MetaItem) -> Result<String> {
-    let (name, span) = text_lit(&tokens(item), item.name.span())?;
+    let (name, span) = text_lit(&tokens(item), item.path.span)?;
     match name.as_str() {
         "read" | "write" | "destructive" => Ok(name),
         _ => Err(err(span, "expected \"read\", \"write\" or \"destructive\"")),
@@ -684,7 +684,7 @@ enum OverrideSelf {
 
 impl OverrideSelf {
     fn parse(item: &MetaItem) -> Result<Self> {
-        let (name, span) = text_lit(&tokens(item), item.name.span())?;
+        let (name, span) = text_lit(&tokens(item), item.path.span)?;
         match name.as_str() {
             "last" => Ok(Self::Last),
             "first" => Ok(Self::First),
@@ -717,13 +717,13 @@ impl DeprecationDoc {
         let doc = slot.get_or_insert_with(Self::default);
         match key {
             "deprecated" if eq_value(item).is_some() => {
-                doc.message = Said::read(&tokens(item), item.name.span())?;
+                doc.message = Said::read(&tokens(item), item.path.span)?;
             }
             "deprecated" => {}
             "deprecated_warn_at" => {
-                doc.warn_at = Some(text_lit(&tokens(item), item.name.span())?.0)
+                doc.warn_at = Some(text_lit(&tokens(item), item.path.span)?.0)
             }
-            _ => doc.remove_at = Some(text_lit(&tokens(item), item.name.span())?.0),
+            _ => doc.remove_at = Some(text_lit(&tokens(item), item.path.span)?.0),
         }
         Ok(true)
     }
@@ -1647,9 +1647,9 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                 continue;
             }
             if is(item, "restart_token") {
-                options.restart_token = Some(text_lit(&tokens(item), item.name.span())?.0);
+                options.restart_token = Some(text_lit(&tokens(item), item.path.span)?.0);
             } else if is(item, "default_subcommand") {
-                options.default_subcommand = Some(text_lit(&tokens(item), item.name.span())?.0);
+                options.default_subcommand = Some(text_lit(&tokens(item), item.path.span)?.0);
             } else if is(item, "default_subcommand_flags") {
                 options.default_subcommand_flags = true;
             } else if is(item, "default_subcommand_on_empty") {
@@ -1659,12 +1659,12 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
             } else if is(item, "flatten_help") {
                 options.flatten_help = true;
             } else if is(item, "next_help_heading") {
-                options.next_help_heading = Some(text_lit(&tokens(item), item.name.span())?.0);
+                options.next_help_heading = Some(text_lit(&tokens(item), item.path.span)?.0);
             } else if is(item, "heading") {
                 let (title, [help]) = titled(item, ["help"])?;
                 options.headings.push((title, help));
             } else if is(item, "surface") {
-                options.surface = Some(text_lit(&tokens(item), item.name.span())?.0);
+                options.surface = Some(text_lit(&tokens(item), item.path.span)?.0);
             } else if is(item, "available_if") {
                 options.available_if.extend(aliases(item)?);
             } else if is(item, "effect") {
@@ -1672,7 +1672,7 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
             } else if is(item, "example") {
                 let example = if eq_value(item).is_some() {
                     [
-                        text_lit(&tokens(item), item.name.span())?.0,
+                        text_lit(&tokens(item), item.path.span)?.0,
                         String::new(),
                         String::new(),
                     ]
@@ -1686,7 +1686,7 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                     return Err(err(item.span, "`validate` is given twice"));
                 }
                 options.validate =
-                    Some(eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?);
+                    Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
             } else if is(item, "arg_required_else_help") {
                 options.arg_required_else_help = true;
             } else if is(item, "override_self") {
@@ -1706,24 +1706,24 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
             } else if is(item, "multicall") {
                 options.multicall = true;
             } else if is(item, "unknown_flags") {
-                let (mode, span) = text_lit(&tokens(item), item.name.span())?;
+                let (mode, span) = text_lit(&tokens(item), item.path.span)?;
                 options.unknown_flags_value = match mode.as_str() {
                     "value" => true,
                     "error" => false,
                     _ => return Err(err(span, "expected \"value\" or \"error\"")),
                 };
             } else if is(item, "name") {
-                options.name = text_lit(&tokens(item), item.name.span())?.0;
+                options.name = text_lit(&tokens(item), item.path.span)?.0;
             } else if is(item, "author") {
                 options.author = if eq_value(item).is_some() {
-                    Some(text_lit(&tokens(item), item.name.span())?.0)
+                    Some(text_lit(&tokens(item), item.path.span)?.0)
                 } else {
                     std::env::var("CARGO_PKG_AUTHORS").ok()
                 }
                 .filter(|author| !author.is_empty());
             } else if is(item, "version") {
                 let (version, text) = if eq_value(item).is_some() {
-                    const_text(&tokens(item), item.name.span())?
+                    const_text(&tokens(item), item.path.span)?
                 } else {
                     let text = std::env::var("CARGO_PKG_VERSION").ok();
                     (quote!(::core::env!("CARGO_PKG_VERSION")), text)
@@ -1731,21 +1731,21 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                 options.version = Some(version);
                 options.version_text = text.unwrap_or_default();
             } else if is(item, "about") {
-                options.about = Some(Said::read(&tokens(item), item.name.span())?);
+                options.about = Some(Said::read(&tokens(item), item.path.span)?);
             } else if is(item, "long_about") {
-                options.long_about = Some(Said::read(&tokens(item), item.name.span())?);
+                options.long_about = Some(Said::read(&tokens(item), item.path.span)?);
             } else if is(item, "long_version") {
-                options.long_version = Some(const_text(&tokens(item), item.name.span())?.0);
+                options.long_version = Some(const_text(&tokens(item), item.path.span)?.0);
             } else if is(item, "after_help") {
-                options.after_help = Said::read(&tokens(item), item.name.span())?;
+                options.after_help = Said::read(&tokens(item), item.path.span)?;
             } else if is(item, "after_long_help") {
-                options.after_long_help = Said::read(&tokens(item), item.name.span())?;
+                options.after_long_help = Said::read(&tokens(item), item.path.span)?;
             } else if is(item, "before_help") {
-                options.before_help = Said::read(&tokens(item), item.name.span())?;
+                options.before_help = Said::read(&tokens(item), item.path.span)?;
             } else if is(item, "before_long_help") {
-                options.before_long_help = Said::read(&tokens(item), item.name.span())?;
+                options.before_long_help = Said::read(&tokens(item), item.path.span)?;
             } else if is(item, "usage") {
-                options.usage = Said::read(&tokens(item), item.name.span())?;
+                options.usage = Said::read(&tokens(item), item.path.span)?;
             } else if is(item, "disable_help_flag") {
                 options.disable_help_flag = true;
             } else if is(item, "disable_help_short") {
@@ -1759,20 +1759,20 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
             } else if is(item, "output") {
                 // Only documentation builds read these.  Still check the shape.
                 let inner = list_contents(item)
-                    .ok_or_else(|| err(item.name.span(), "expected `output(\"name\", ...)`"))?;
+                    .ok_or_else(|| err(item.path.span, "expected `output(\"name\", ...)`"))?;
                 let parts =
                     winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
                 let mut iter = parts.iter().filter(|p| !p.is_empty());
                 if let Some(first) = iter.next() {
                     let stream: TokenStream = first.clone().into_iter().collect();
-                    text_lit(&stream, item.name.span())?;
+                    text_lit(&stream, item.path.span)?;
                 }
                 for part in iter {
                     let key = match &part[..] {
                         [TokenTree::Ident(key), ..] => key.clone(),
                         _ => {
                             return Err(err(
-                                first_span(&part.clone().into_iter().collect(), item.name.span()),
+                                first_span(&part.clone().into_iter().collect(), item.path.span),
                                 "expected `default`, `framing` or `help`",
                             ))
                         }
@@ -1786,23 +1786,23 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                 }
             } else if is(item, "exit_code") {
                 let inner = list_contents(item)
-                    .ok_or_else(|| err(item.name.span(), "expected `exit_code(n, \"meaning\")`"))?;
+                    .ok_or_else(|| err(item.path.span, "expected `exit_code(n, \"meaning\")`"))?;
                 let parts =
                     winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
                 let code = parts
                     .first()
                     .and_then(|p| parse_usize(&p.clone().into_iter().collect()))
                     .ok_or_else(|| {
-                        err(first_span(&inner, item.name.span()), "expected a number")
+                        err(first_span(&inner, item.path.span), "expected a number")
                     })?;
                 let _ = code;
                 if let Some(meaning) = parts.get(1) {
                     let stream: TokenStream = meaning.clone().into_iter().collect();
-                    text_lit(&stream, item.name.span())?;
+                    text_lit(&stream, item.path.span)?;
                 }
             } else if is(item, "group") {
                 let inner = list_contents(item)
-                    .ok_or_else(|| err(item.name.span(), "expected `group(\"name\", ...)`"))?;
+                    .ok_or_else(|| err(item.path.span, "expected `group(\"name\", ...)`"))?;
                 let parts =
                     winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
                 let mut iter = parts.iter().filter(|p| !p.is_empty());
@@ -1810,14 +1810,14 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                     .next()
                     .map(|p| p.clone().into_iter().collect())
                     .unwrap_or_default();
-                let name = text_lit(&first, item.name.span())?.0;
+                let name = text_lit(&first, item.path.span)?.0;
                 let (mut required, mut multiple, mut message) = (false, false, None);
                 for part in iter {
                     let key = match &part[..] {
                         [TokenTree::Ident(key), ..] => key.clone(),
                         _ => {
                             return Err(err(
-                                first_span(&part.clone().into_iter().collect(), item.name.span()),
+                                first_span(&part.clone().into_iter().collect(), item.path.span),
                                 "expected `required`, `multiple` or `message`",
                             ))
                         }
@@ -1830,7 +1830,7 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                                 .iter()
                                 .cloned()
                                 .collect();
-                            message = Some(text_lit(&rest, item.name.span())?.0);
+                            message = Some(text_lit(&rest, item.path.span)?.0);
                         }
                         _ => {
                             return Err(err(
@@ -1934,7 +1934,7 @@ const UNKNOWN_OPTION: &str = "unknown `arg` option; expected one of `short`, `lo
 
 fn parse_choices(item: &MetaItem) -> Result<(Vec<String>, Vec<String>)> {
     let inner = list_contents(item)
-        .ok_or_else(|| err(item.name.span(), "expected `choices(...)`"))?;
+        .ok_or_else(|| err(item.path.span, "expected `choices(...)`"))?;
     let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
     let mut names = Vec::new();
     let mut helps = Vec::new();
@@ -1947,11 +1947,11 @@ fn parse_choices(item: &MetaItem) -> Result<(Vec<String>, Vec<String>)> {
             None => (&part[..], None),
         };
         let name: TokenStream = name_part.iter().cloned().collect();
-        names.push(text_lit(&name, item.name.span())?.0);
+        names.push(text_lit(&name, item.path.span)?.0);
         let help = match help_part {
             Some(part) => {
                 let stream: TokenStream = part.iter().cloned().collect();
-                text_lit(&stream, item.name.span())?.0
+                text_lit(&stream, item.path.span)?.0
             }
             None => String::new(),
         };
@@ -2042,7 +2042,7 @@ fn field(f: &SynField) -> Result<Field> {
 
     for item in common::ours_attrs(&f.attrs).flat_map(|a| a.meta.iter()) {
         if is(item, "hint") {
-            let (name, span) = text_lit(&tokens(item), item.name.span())?;
+            let (name, span) = text_lit(&tokens(item), item.path.span)?;
             hint = Some(
                 match name.as_str() {
                     "file" => "Files",
@@ -2060,7 +2060,7 @@ fn field(f: &SynField) -> Result<Field> {
             );
         } else if is(item, "complete") {
             complete =
-                Some(eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?);
+                Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
         } else if is(item, "short") {
             let c = if eq_value(item).is_some() {
                 common::char_value(item)
@@ -2068,7 +2068,7 @@ fn field(f: &SynField) -> Result<Field> {
             } else {
                 bare.chars()
                     .next()
-                    .ok_or_else(|| err(item.name.span(), "cannot infer a short name"))?
+                    .ok_or_else(|| err(item.path.span, "cannot infer a short name"))?
             };
             match short {
                 None => short = Some(c),
@@ -2076,7 +2076,7 @@ fn field(f: &SynField) -> Result<Field> {
             }
         } else if is(item, "long") {
             let name = if eq_value(item).is_some() {
-                text_lit(&tokens(item), item.name.span())?.0
+                text_lit(&tokens(item), item.path.span)?.0
             } else {
                 bare.replace('_', "-")
             };
@@ -2097,19 +2097,19 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "visible_alias") {
             visible.extend(aliases(item)?);
         } else if is(item, "help") {
-            match const_text(&tokens(item), item.name.span())? {
+            match const_text(&tokens(item), item.path.span)? {
                 (_, Some(text)) => help = Some(text),
                 (expr, None) => help_expr = Some(expr),
             }
         } else if is(item, "long_help") {
-            match const_text(&tokens(item), item.name.span())? {
+            match const_text(&tokens(item), item.path.span)? {
                 (_, Some(text)) => long_help = Some(text),
                 (expr, None) => long_help_expr = Some(expr),
             }
         } else if is(item, "help_heading") {
-            heading = Some(text_lit(&tokens(item), item.name.span())?.0);
+            heading = Some(text_lit(&tokens(item), item.path.span)?.0);
         } else if is(item, "surface") {
-            surface = Some(text_lit(&tokens(item), item.name.span())?.0);
+            surface = Some(text_lit(&tokens(item), item.path.span)?.0);
         } else if is(item, "available_if") {
             available_if.extend(aliases(item)?);
         } else if is(item, "hide") {
@@ -2117,14 +2117,14 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "hide_choices") {
             hide_choices = true;
         } else if is(item, "choices_strict") {
-            let value = eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?;
+            let value = eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?;
             let all: Vec<TokenTree> = value.clone().into_iter().collect();
             choices_open = match &all[..] {
                 [TokenTree::Ident(i)] if i == "false" => true,
                 [TokenTree::Ident(i)] if i == "true" => false,
                 _ => {
                     return Err(err(
-                        first_span(&value, item.name.span()),
+                        first_span(&value, item.path.span),
                         "expected `true` or `false`",
                     ))
                 }
@@ -2138,32 +2138,32 @@ fn field(f: &SynField) -> Result<Field> {
             from_str = true;
         } else if is(item, "parse_with") {
             parse_with =
-                Some(eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?);
+                Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
         } else if is(item, "hide_default_value") {
             hide_default_value = true;
         } else if is(item, "hide_env") {
             hide_env = true;
         } else if is(item, "display_order") {
-            let value = eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?;
+            let value = eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?;
             display_order =
                 Some(parse_usize(&value).ok_or_else(|| {
-                    err(first_span(&value, item.name.span()), "expected a number")
+                    err(first_span(&value, item.path.span), "expected a number")
                 })?);
         } else if is(item, "note") {
             admonitions.push((
                 Admonition::Note,
-                Said::read(&tokens(item), item.name.span())?,
+                Said::read(&tokens(item), item.path.span)?,
             ));
         } else if is(item, "warning") {
             admonitions.push((
                 Admonition::Warning,
-                Said::read(&tokens(item), item.name.span())?,
+                Said::read(&tokens(item), item.path.span)?,
             ));
         } else if is(item, "effect") {
             effect = Some(effect_name(item)?);
         } else if is(item, "negate") {
             negate = Some(if eq_value(item).is_some() {
-                let name = text_lit(&tokens(item), item.name.span())?.0;
+                let name = text_lit(&tokens(item), item.path.span)?.0;
                 Some(name.strip_prefix("--").unwrap_or(&name).to_owned())
             } else {
                 None
@@ -2181,14 +2181,14 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "stop_flags") {
             stop_flags = true;
         } else if is(item, "values") {
-            let value = eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?;
-            (values, values_max) = value_count(&value, item.name.span())?;
+            let value = eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?;
+            (values, values_max) = value_count(&value, item.path.span)?;
         } else if is(item, "value_terminator") {
-            value_terminator = Some(text_lit(&tokens(item), item.name.span())?.0);
+            value_terminator = Some(text_lit(&tokens(item), item.path.span)?.0);
         } else if is(item, "default_from") {
             let inner = list_contents(item).ok_or_else(|| {
                 err(
-                    item.name.span(),
+                    item.path.span,
                     "expected `default_from(field, …, function)`",
                 )
             })?;
@@ -2210,7 +2210,7 @@ fn field(f: &SynField) -> Result<Field> {
                     match &all[..] {
                         [TokenTree::Ident(name)] => Ok(name.clone()),
                         _ => Err(err(
-                            first_span(part, item.name.span()),
+                            first_span(part, item.path.span),
                             "expected the name of a field",
                         )),
                     }
@@ -2219,9 +2219,9 @@ fn field(f: &SynField) -> Result<Field> {
             default_from = Some((names, function.expect("checked")));
         } else if is(item, "default_fn") {
             default_fn =
-                Some(eq_value(item).ok_or_else(|| err(item.name.span(), "expected a value"))?);
+                Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
         } else if is(item, "default_note") {
-            default_note = Some(Said::read(&tokens(item), item.name.span())?);
+            default_note = Some(Said::read(&tokens(item), item.path.span)?);
         } else if is(item, "default_if") {
             let inner = list_contents(item)
                 .ok_or_else(|| ranged(item, "expected `default_if(\"--flag\", \"value\")` or `default_if(\"--flag\", \"its value\", \"value\")`"))?;
@@ -2229,7 +2229,7 @@ fn field(f: &SynField) -> Result<Field> {
             let mut words = Vec::new();
             for part in parts.iter().filter(|p| !p.is_empty()) {
                 let stream: TokenStream = part.clone().into_iter().collect();
-                words.push(text_lit(&stream, item.name.span())?.0);
+                words.push(text_lit(&stream, item.path.span)?.0);
             }
             default_ifs.push(match &words[..] {
                 [selector, value] => (selector.clone(), None, value.clone()),
@@ -2259,9 +2259,9 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "allow_negative_numbers") {
             negative_numbers = true;
         } else if is(item, "default_missing") {
-            default_missing = Some(text_lit(&tokens(item), item.name.span())?.0);
+            default_missing = Some(text_lit(&tokens(item), item.path.span)?.0);
         } else if is(item, "double_dash") {
-            let (mode, span) = text_lit(&tokens(item), item.name.span())?;
+            let (mode, span) = text_lit(&tokens(item), item.path.span)?;
             double_dash = Some(match mode.as_str() {
                 "required" => DoubleDash::Required,
                 "automatic" => DoubleDash::Automatic,
@@ -2295,12 +2295,12 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "required_if") || is(item, "required_if_all") {
             let all = is(item, "required_if_all");
             let inner = list_contents(item)
-                .ok_or_else(|| err(item.name.span(), "expected a parenthesised value"))?;
+                .ok_or_else(|| err(item.path.span, "expected a parenthesised value"))?;
             let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
             let mut words = Vec::new();
             for part in parts.iter().filter(|p| !p.is_empty()) {
                 let stream: TokenStream = part.clone().into_iter().collect();
-                words.push(text_lit(&stream, item.name.span())?.0);
+                words.push(text_lit(&stream, item.path.span)?.0);
             }
             let condition = match &words[..] {
                 [selector] => (selector.clone(), None),
@@ -2326,12 +2326,12 @@ fn field(f: &SynField) -> Result<Field> {
             }
         } else if is(item, "requires_if") {
             let inner = list_contents(item)
-                .ok_or_else(|| err(item.name.span(), "expected a parenthesised value"))?;
+                .ok_or_else(|| err(item.path.span, "expected a parenthesised value"))?;
             let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
             let mut words = Vec::new();
             for part in parts.iter().filter(|p| !p.is_empty()) {
                 let stream: TokenStream = part.clone().into_iter().collect();
-                words.push(text_lit(&stream, item.name.span())?.0);
+                words.push(text_lit(&stream, item.path.span)?.0);
             }
             requires_ifs.push(match &words[..] {
                 [equals, selector] => (equals.clone(), selector.clone()),
@@ -2351,15 +2351,15 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "required") {
             required = true;
         } else if is(item, "group") {
-            group = Some(text_lit(&tokens(item), item.name.span())?.0);
+            group = Some(text_lit(&tokens(item), item.path.span)?.0);
         } else if is(item, "env") {
             env = Some(if eq_value(item).is_some() {
-                text_lit(&tokens(item), item.name.span())?.0
+                text_lit(&tokens(item), item.path.span)?.0
             } else {
                 bare.to_uppercase()
             });
         } else if is(item, "default") {
-            defaults.push(text_lit(&tokens(item), item.name.span())?.0);
+            defaults.push(text_lit(&tokens(item), item.path.span)?.0);
         } else if is(item, "choices") {
             let (names, helps) = parse_choices(item)?;
             choices = Some(names);
@@ -2377,7 +2377,7 @@ fn field(f: &SynField) -> Result<Field> {
             }
             delimiter = Some(c as u8);
         } else if is(item, "value_name") {
-            value_name = Some(text_lit(&tokens(item), item.name.span())?.0);
+            value_name = Some(text_lit(&tokens(item), item.path.span)?.0);
         } else {
             return Err(err(item.span, UNKNOWN_OPTION));
         }

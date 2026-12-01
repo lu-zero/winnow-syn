@@ -83,14 +83,14 @@ fn item_end_span(item: &MetaItem) -> Span {
         .into_iter()
         .last()
         .map(|tt| tt.span())
-        .unwrap_or(item.name.span())
+        .unwrap_or(item.path.span)
 }
 
 fn str_literal(item: &MetaItem) -> common::Result<(String, Span)> {
     match item.value().and_then(common::literal_string) {
         Some(found) => Ok(found),
         None => Err(error(
-            item.name.span(),
+            item.path.span,
             "expected a string literal or `env!(\"VAR\")`",
         )),
     }
@@ -100,7 +100,7 @@ fn str_literal(item: &MetaItem) -> common::Result<(String, Span)> {
 fn const_text(item: &MetaItem) -> common::Result<(TokenStream2, Option<String>)> {
     let value = item
         .value()
-        .ok_or_else(|| error(item.name.span(), "expected `=`"))?;
+        .ok_or_else(|| error(item.path.span, "expected `=`"))?;
     Ok(match common::literal_string(value) {
         Some((text, _)) => (quote!(#text), Some(text)),
         None => (value.clone(), None),
@@ -139,7 +139,7 @@ fn aliases(item: &MetaItem) -> common::Result<Vec<String>> {
     }
     if out.is_empty() {
         Err(error(
-            item.name.span(),
+            item.path.span,
             "expected a string literal or `env!(\"VAR\")`",
         ))
     } else {
@@ -245,7 +245,7 @@ fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Resul
                         Runs::Async
                     };
                     if options.runs.replace(run).is_some() {
-                        return Err(error(item.name.span(), "`run` or `run_async`, once"));
+                        return Err(error(item.path.span, "`run` or `run_async`, once"));
                     }
                 }
                 "rename_all" => {
@@ -266,7 +266,7 @@ fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Resul
                 }
                 _ => {
                     return Err(error(
-                        item.name.span(),
+                        item.path.span,
                         "expected `rename_all`, `run`, `run_async`, `multicall` or `spec`",
                     ))
                 }
@@ -359,7 +359,7 @@ fn variant_names(
                     stated_spec = Some(spec_item(item)?);
                     if !holds_type {
                         return Err(error(
-                            item.name.span(),
+                            item.path.span,
                             "`spec` names the type a variant holds, and this one holds none",
                         ));
                     }
@@ -367,7 +367,7 @@ fn variant_names(
                 _ if named => {}
                 _ => {
                     return Err(error(
-                        item.name.span(),
+                        item.path.span,
                         "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, `surface`, \
                          `available_if` or `deprecated`; a command's options, such as `validate`, go on a \
                          variant with fields or on the struct it holds",
@@ -449,7 +449,7 @@ fn external_variant(variant: &Variant) -> common::Result<Option<Type>> {
     };
     if let Some(other) = others.first() {
         return Err(common::Error::new_ranged(
-            other.name.span(),
+            other.path.span,
             item_end_span(other),
             "`external` takes no other option",
         ));
@@ -464,7 +464,7 @@ fn external_variant(variant: &Variant) -> common::Result<Option<Type>> {
     };
     words.cloned().map(Some).ok_or_else(|| {
         error(
-            path.name.span(),
+            path.path.span,
             "an `external` variant holds the words in a `Vec`, as `Other(Vec<String>)`",
         )
     })
@@ -496,21 +496,21 @@ fn variant_struct(
                 | "deprecated_warn_at" | "deprecated_remove_at" => {}
                 "validate" if !matches!(item.kind, MetaKind::Flag) => {
                     if validate.is_some() {
-                        return Err(error(item.name.span(), "`validate` is given twice"));
+                        return Err(error(item.path.span, "`validate` is given twice"));
                     }
                     validate = Some(
                         item.value()
                             .cloned()
-                            .ok_or_else(|| error(item.name.span(), "expected `=`"))?,
+                            .ok_or_else(|| error(item.path.span, "expected `=`"))?,
                     );
                 }
                 "help" => options.push(MetaItem {
-                    name: Ident::new("about", item.name.span()),
+                    path: Ident::new("about", item.path.span).into(),
                     kind: item.kind.clone(),
                     span: item.span,
                 }),
                 "long_help" => options.push(MetaItem {
-                    name: Ident::new("long_about", item.name.span()),
+                    path: Ident::new("long_about", item.path.span).into(),
                     kind: item.kind.clone(),
                     span: item.span,
                 }),
@@ -523,7 +523,7 @@ fn variant_struct(
         .then(|| format!("__{}_{}", filed, variant.ident));
     if let Some(stated) = &stated {
         options.push(MetaItem {
-            name: Ident::new("spec", variant.ident.span()),
+            path: Ident::new("spec", variant.ident.span()).into(),
             kind: MetaKind::Value(quote!(#stated)),
             span: variant.ident.span(),
         });

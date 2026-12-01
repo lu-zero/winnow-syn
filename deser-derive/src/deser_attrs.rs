@@ -720,8 +720,8 @@ struct AttrParser {
 impl AttrParser {
     fn apply(&mut self, item: MetaItem, level: Level) -> PResult<()> {
         let attrs = &mut self.attrs;
-        let name = item.name.to_string();
-        let span = item.name.span();
+        let name = item.path.to_string();
+        let span = item.path.span;
         attrs.seen.push((name.clone(), span));
         if let Some(hint) = serde_hint(&name) {
             attrs.rejected.push((name, hint.to_string()));
@@ -867,7 +867,7 @@ fn set_once(seen: &mut HashSet<String>, name: &str, span: Span) -> PResult<()> {
 fn flag(item: &MetaItem, slot: &mut bool) -> PResult<()> {
     if !matches!(item.kind, MetaKind::Flag) {
         return Err(ErrMode::Backtrack(SpanError::new(
-            item.name.span(),
+            item.path.span,
             "unexpected value",
         )));
     }
@@ -877,7 +877,7 @@ fn flag(item: &MetaItem, slot: &mut bool) -> PResult<()> {
 
 fn value(item: &MetaItem) -> PResult<&TokenStream> {
     item.value()
-        .ok_or_else(|| ErrMode::Backtrack(SpanError::new(item.name.span(), "expected a value")))
+        .ok_or_else(|| ErrMode::Backtrack(SpanError::new(item.path.span, "expected a value")))
 }
 
 fn into_error(err: ErrMode<SpanError>) -> SpanError {
@@ -903,18 +903,18 @@ where
         let mut rv = Directional::default();
         for entry in items {
             let tokens = value(&entry)?;
-            match entry.name.to_string().as_str() {
+            match entry.path.to_string().as_str() {
                 "serialize" if rv.ser.is_none() => rv.ser = Some(parse_value(tokens)?),
                 "deserialize" if rv.de.is_none() => rv.de = Some(parse_value(tokens)?),
                 "serialize" | "deserialize" => {
                     return Err(ErrMode::Backtrack(SpanError::new(
-                        entry.name.span(),
+                        entry.path.span,
                         "duplicate directional attribute",
                     )));
                 }
                 _ => {
                     return Err(ErrMode::Backtrack(SpanError::new(
-                        entry.name.span(),
+                        entry.path.span,
                         "expected `serialize` or `deserialize`",
                     )));
                 }

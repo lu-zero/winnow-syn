@@ -6,7 +6,7 @@
 use proc_macro2::{Delimiter, Group, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::ToTokens;
 use std::marker::PhantomData;
-use winnow_syn::attrs::MetaKind;
+use winnow_syn::attrs::{AttrPath, MetaKind};
 use winnow_syn::TokenStream;
 
 pub use crate::common::Error;
@@ -936,12 +936,12 @@ impl<'a> Meta<'a> {
             .into_iter()
             .last()
             .map(|tt| tt.span())
-            .unwrap_or(item.name.span());
-        let input = ParseStream::new(input_tokens, item.name.span());
+            .unwrap_or(item.path.span);
+        let input = ParseStream::new(input_tokens, item.path.span);
         Self {
             input,
             path: MetaPath {
-                ident: item.name.clone(),
+                path: item.path.clone(),
             },
             value: item.value().cloned(),
             full_span: item.span,
@@ -955,13 +955,13 @@ impl<'a> Meta<'a> {
 
     pub fn value(&self) -> Result<ParseStream<'a>> {
         match &self.value {
-            Some(tokens) => Ok(ParseStream::new(tokens.clone(), self.path.ident.span())),
-            None => Err(error(self.path.ident.span(), "expected a value")),
+            Some(tokens) => Ok(ParseStream::new(tokens.clone(), self.path.path.span)),
+            None => Err(error(self.path.path.span, "expected a value")),
         }
     }
 
     pub fn span(&self) -> Span {
-        self.path.ident.span()
+        self.path.path.span
     }
 
     pub fn full_span(&self) -> Span {
@@ -977,7 +977,7 @@ impl<'a> Meta<'a> {
     }
 
     pub fn error_ranged(&self, message: impl Into<winnow_syn::SharedStr>) -> Error {
-        error_ranged(self.path.ident.span(), self.end_span(), message)
+        error_ranged(self.path.path.span, self.end_span(), message)
     }
 
     /// Advance past a leading `=` if one is present.
@@ -993,12 +993,12 @@ impl<'a> Meta<'a> {
 
 #[derive(Clone)]
 pub struct MetaPath {
-    ident: Ident,
+    path: AttrPath,
 }
 
 impl MetaPath {
     pub fn is_ident(&self, name: &str) -> bool {
-        self.ident == name
+        self.path.is(name)
     }
 }
 

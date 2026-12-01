@@ -77,7 +77,7 @@ fn error(span: Span, message: impl Into<winnow_syn::SharedStr>) -> common::Error
 
 /// Point at a whole `flag` / `key = value` / `key(...)` meta item.
 fn item_error(item: &MetaItem, message: impl Into<winnow_syn::SharedStr>) -> common::Error {
-    common::Error::new_ranged(item.name.span(), common::item_end_span(item), message)
+    common::Error::new_ranged(item.path.span, common::item_end_span(item), message)
 }
 
 /// Point at a value, e.g. a bad rename style string.
@@ -97,7 +97,7 @@ fn str_literal(item: &MetaItem) -> common::Result<String> {
 fn const_text(item: &MetaItem) -> common::Result<(TokenStream2, Option<String>)> {
     let value = item
         .value()
-        .ok_or_else(|| error(item.name.span(), "expected `=`"))?;
+        .ok_or_else(|| error(item.path.span, "expected `=`"))?;
     Ok(match common::str_value(item) {
         Some(text) => (quote!(#text), Some(text)),
         None => (value.clone(), None),
@@ -334,7 +334,7 @@ fn variant_names(
                 _ if named => {}
                 _ => {
                     return Err(error(
-                        item.name.span(),
+                        item.path.span,
                         "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
                          `surface`, `available_if` or `deprecated`; a command's options, such as \
                          `validate`, go on a variant with fields or on the struct it holds",
@@ -465,12 +465,12 @@ fn variant_struct(
                     );
                 }
                 "help" => options.push(MetaItem {
-                    name: Ident::new("about", item.name.span()),
+                    path: Ident::new("about", item.path.span).into(),
                     kind: item.kind.clone(),
                     span: item.span,
                 }),
                 "long_help" => options.push(MetaItem {
-                    name: Ident::new("long_about", item.name.span()),
+                    path: Ident::new("long_about", item.path.span).into(),
                     kind: item.kind.clone(),
                     span: item.span,
                 }),
@@ -484,7 +484,7 @@ fn variant_struct(
         .then(|| format!("__{filed}_{}", variant.ident));
     if let Some(stated) = &stated {
         options.push(MetaItem {
-            name: Ident::new("spec", variant.ident.span()),
+            path: Ident::new("spec", variant.ident.span()).into(),
             kind: MetaKind::Value(quote!(#stated)),
             span: variant.ident.span(),
         });

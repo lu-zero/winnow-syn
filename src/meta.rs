@@ -6,79 +6,18 @@
 //! attributes and a nested-meta AST with expression values.  Every node keeps
 //! its original tokens so codegen can emit them verbatim.
 
+pub use crate::attrs::{attr_path, AttrPath};
 use crate::attrs::{
     consumed_span, raw_until_comma_closure, string_list_tokens, unquote, unquote_char,
 };
 use crate::*;
 use proc_macro2::{Punct, Spacing};
-use std::fmt;
 
 /// `#` vs `#!`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttrStyle {
     Outer,
     Inner,
-}
-
-/// A possibly qualified attribute path: `deser`, `serde::rename`, `::a::b`.
-#[derive(Debug, Clone)]
-pub struct AttrPath {
-    pub leading_colon: bool,
-    pub segments: Vec<Ident>,
-    pub span: Span,
-}
-
-impl AttrPath {
-    /// The last segment — the actual attribute/meta name.
-    pub fn name(&self) -> Option<&Ident> {
-        self.segments.last()
-    }
-
-    pub fn is(&self, name: &str) -> bool {
-        self.name().is_some_and(|i| i == name)
-    }
-
-    pub fn first(&self) -> Option<&Ident> {
-        self.segments.first()
-    }
-
-    pub fn idents(&self) -> Vec<Ident> {
-        self.segments.clone()
-    }
-}
-
-impl fmt::Display for AttrPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.leading_colon {
-            f.write_str("::")?;
-        }
-        for (n, seg) in self.segments.iter().enumerate() {
-            if n > 0 {
-                f.write_str("::")?;
-            }
-            write!(f, "{seg}")?;
-        }
-        Ok(())
-    }
-}
-
-/// Parse a `::`-separated attribute (or meta-key) path, with optional leading `::`.
-pub fn attr_path(input: &mut Input<'_>) -> PResult<AttrPath> {
-    let span = span_of(input);
-    let leading_colon = colon2(input);
-    if leading_colon {
-        *input = &input[2..];
-    }
-    let mut segments = vec![ident(input)?];
-    while colon2(input) {
-        *input = &input[2..];
-        segments.push(ident(input)?);
-    }
-    Ok(AttrPath {
-        leading_colon,
-        segments,
-        span,
-    })
 }
 
 /// What kind of value a `key = value` entry carries.
@@ -509,8 +448,9 @@ pub enum NestedMetaKind {
 }
 
 impl NestedMeta {
-    pub fn name(&self) -> Option<&Ident> {
-        self.path.name()
+    /// The key, if it is not qualified.
+    pub fn ident(&self) -> Option<&Ident> {
+        self.path.ident()
     }
 
     /// The where predicates inside a `bound(...)`-style entry, when the
@@ -1092,17 +1032,14 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> PResult<Att
     } else if first_is(&sub, '=') {
         // `#[doc = "..."]` and `#[serde::rename = "..."]`.
         let name = path
-            .name()
+            .segments
+            .last()
             .cloned()
             .ok_or_else(|| ErrMode::Backtrack(SpanError::at(&*input, "attribute name")))?;
         sub = &sub[1..];
         let value = meta_value(&mut sub)?;
         meta.push(NestedMeta {
-            path: AttrPath {
-                leading_colon: false,
-                segments: vec![name],
-                span,
-            },
+            path: name.into(),
             kind: NestedMetaKind::Value(value),
             raw: consumed_tokens(&inner, sub),
             span,
@@ -1201,10 +1138,6 @@ fn is_punct(tt: &TokenTree, c: char) -> bool {
     matches!(tt, TokenTree::Punct(p) if p.as_char() == c)
 }
 
-fn colon2(input: &[TokenTree]) -> bool {
-    input.len() >= 2 && is_punct(&input[0], ':') && is_punct(&input[1], ':')
-}
-
 fn span_of(input: &[TokenTree]) -> Span {
     input
         .first()
@@ -1256,7 +1189,7 @@ mod tests {
         assert!(items[1].is_flag());
         let group = items[2].items().expect("nested list");
         assert_eq!(group.len(), 2);
-        assert_eq!(group[0].name().unwrap().to_string(), "T");
+        assert_eq!(group[0].ident().unwrap().to_string(), "T");
         assert!(group[1].is_flag());
         assert_eq!(
             items[3].value().unwrap().tokens.to_string(),
@@ -1269,7 +1202,7 @@ mod tests {
     fn qualified_meta_paths() {
         let items = list("serde::rename = \"x\", ::a::b::flag");
         assert_eq!(items[0].path.to_string(), "serde::rename");
-        assert_eq!(items[0].name().unwrap().to_string(), "rename");
+        assert!(items[0].ident().is_none());
         assert_eq!(items[0].value_str(), Some("x"));
         assert_eq!(items[1].path.to_string(), "::a::b::flag");
         assert!(items[1].is_flag());
@@ -1305,7 +1238,8 @@ mod tests {
         assert!(attrs[0].is_inner());
         assert!(matches!(attrs[0].form, AttrForm::Tool));
         assert_eq!(attrs[1].doc_text(), Some(" hello \n world "));
-        assert!(attrs[2].is("skip"));
+        assert_eq!(attrs[2].path.to_string(), "rustfmt::skip");
+        assert!(!attrs[2].is("skip"));
         assert!(matches!(attrs[2].form, AttrForm::Tool));
         assert!(attrs[1].raw.to_string().starts_with("# [doc"));
     }
@@ -1469,7 +1403,7 @@ mod tests {
     fn nested_meta_full_span_covers_the_value() {
         let items = list("rename = \"x\", alias(\"a\"), skip");
         let span_key = |span: Span| format!("{span:?}");
-        let key = items[0].name().unwrap().span();
+        let key = items[0].ident().unwrap().span();
         let value = items[0]
             .value()
             .unwrap()

@@ -117,7 +117,7 @@ impl Spanned for crate::attrs::Attribute {
 }
 
 #[cfg(feature = "attrs")]
-impl_spanned!(crate::attrs::MetaItem => |this| this.name.span());
+impl_spanned!(crate::attrs::MetaItem => |this| this.path.span);
 
 #[cfg(feature = "derive")]
 impl Spanned for crate::derive::DeriveInput {
@@ -236,8 +236,8 @@ impl_spanned!(crate::item::StaticItem => span);
 impl_spanned!(crate::item::MacroItem => span);
 #[cfg(feature = "item")]
 impl_spanned!(crate::item::UsePath => |this| crate::item::UsePath::span(this));
-#[cfg(feature = "meta")]
-impl_spanned!(crate::meta::AttrPath => span);
+#[cfg(feature = "attrs")]
+impl_spanned!(crate::attrs::AttrPath => span);
 #[cfg(feature = "meta")]
 impl_spanned!(crate::meta::NestedMeta => span);
 #[cfg(feature = "meta")]
@@ -613,7 +613,7 @@ mod tests {
         ));
         assert!(same_span(
             Spanned::span(&parsed.attrs[0].meta[0]),
-            parsed.attrs[0].meta[0].name.span()
+            parsed.attrs[0].meta[0].path.span
         ));
 
         let ty = crate::ty::parse_type("Option<Vec<u8>>".parse().unwrap()).unwrap();

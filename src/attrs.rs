@@ -21,6 +21,92 @@ impl ToTokens for Attribute {
     }
 }
 
+/// A name that can be qualified: `skip`, `serde::rename` or `::a::b`.
+#[derive(Debug, Clone)]
+pub struct AttrPath {
+    pub leading_colon: bool,
+    pub segments: Vec<Ident>,
+    /// The span of the first token.
+    pub span: Span,
+}
+
+impl AttrPath {
+    /// The name, if it is not qualified: `skip`, but not `foo::skip` or
+    /// `::skip`.
+    pub fn ident(&self) -> Option<&Ident> {
+        match self.segments.as_slice() {
+            [ident] if !self.leading_colon => Some(ident),
+            _ => None,
+        }
+    }
+
+    /// Whether this is exactly the unqualified `name`.
+    pub fn is(&self, name: &str) -> bool {
+        self.ident().is_some_and(|ident| ident == name)
+    }
+
+    pub fn first(&self) -> Option<&Ident> {
+        self.segments.first()
+    }
+
+    pub fn idents(&self) -> Vec<Ident> {
+        self.segments.clone()
+    }
+}
+
+impl From<Ident> for AttrPath {
+    fn from(ident: Ident) -> Self {
+        Self {
+            leading_colon: false,
+            span: ident.span(),
+            segments: vec![ident],
+        }
+    }
+}
+
+impl std::fmt::Display for AttrPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, segment) in self.segments.iter().enumerate() {
+            if index > 0 || self.leading_colon {
+                f.write_str("::")?;
+            }
+            write!(f, "{segment}")?;
+        }
+        Ok(())
+    }
+}
+
+impl ToTokens for AttrPath {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        for (index, segment) in self.segments.iter().enumerate() {
+            if index > 0 || self.leading_colon {
+                let span = segment.span();
+                tokens.extend(quote::quote_spanned!(span=> ::));
+            }
+            segment.to_tokens(tokens);
+        }
+    }
+}
+
+/// Parse a `::`-separated attribute name or key, with an optional leading `::`.
+pub fn attr_path(input: &mut Input<'_>) -> PResult<AttrPath> {
+    let span = input.first().map_or_else(Span::call_site, TokenTree::span);
+    let leading_colon = is_colon_colon(input);
+    if leading_colon {
+        *input = &input[2..];
+    }
+    let mut segments = vec![ident(input)?];
+    while is_colon_colon(input) {
+        *input = &input[2..];
+        segments.push(ident(input)?);
+    }
+    Ok(AttrPath {
+        leading_colon,
+        segments,
+        span,
+    })
+}
+
 /// How a [`MetaItem`] was written.
 #[derive(Debug, Clone)]
 pub enum MetaKind {
@@ -35,7 +121,7 @@ pub enum MetaKind {
 /// One `name`, `name = value` or `name(...)` entry inside an attribute.
 #[derive(Debug, Clone)]
 pub struct MetaItem {
-    pub name: Ident,
+    pub path: AttrPath,
     pub kind: MetaKind,
     /// Span covering the whole entry (`flag`, `key = value` or `key(...)`),
     /// not only the key.  Joins the first and last token when the compiler
@@ -43,15 +129,14 @@ pub struct MetaItem {
     pub span: Span,
 }
 
-/// Emits the entry in the form it was written in.  Only the last segment of a
-/// qualified name is known; [`Attribute::tokens`] has all of it.
+/// Emits the entry in the form it was written in.
 impl ToTokens for MetaItem {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let name = &self.name;
+        let path = &self.path;
         tokens.extend(match &self.kind {
-            MetaKind::Flag => quote::quote!(#name),
-            MetaKind::Value(value) => quote::quote!(#name = #value),
-            MetaKind::List(group) => quote::quote!(#name #group),
+            MetaKind::Flag => quote::quote!(#path),
+            MetaKind::Value(value) => quote::quote!(#path = #value),
+            MetaKind::List(group) => quote::quote!(#path #group),
         });
     }
 }
@@ -260,18 +345,7 @@ pub fn meta_list(input: &mut Input<'_>) -> PResult<Vec<MetaItem>> {
     let mut items = Vec::new();
     while !input.is_empty() {
         let start = *input;
-        // Qualified keys are common in list-shaped attributes, e.g.
-        // `#[derive(Debug, serde::Serialize)]`.  `MetaItem` keeps the final
-        // segment as `name` (its frozen shape has no path field); the richer
-        // `meta::NestedMeta` keeps the whole path plus raw tokens.
-        if is_colon_colon(input) {
-            *input = &input[2..];
-        }
-        let mut name = ident(input)?;
-        while is_colon_colon(input) {
-            *input = &input[2..];
-            name = ident(input)?;
-        }
+        let path = attr_path(input)?;
         let kind = match input.first() {
             Some(TokenTree::Punct(p)) if p.as_char() == '=' => {
                 *input = &input[1..];
@@ -284,7 +358,7 @@ pub fn meta_list(input: &mut Input<'_>) -> PResult<Vec<MetaItem>> {
             _ => MetaKind::Flag,
         };
         let span = consumed_span(start, input);
-        items.push(MetaItem { name, kind, span });
+        items.push(MetaItem { path, kind, span });
         if input
             .first()
             .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == ','))
@@ -383,7 +457,7 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
             sub = &sub[1..];
             let value = raw_until_comma_closure(&mut sub);
             vec![MetaItem {
-                name: last,
+                path: last.into(),
                 kind: MetaKind::Value(value),
                 span: consumed_span(meta_start, sub),
             }]
@@ -428,9 +502,9 @@ pub fn deser_meta(input: TokenStream) -> PResult<Vec<MetaItem>> {
 /// `attrs`); re-export it here so callers only need one module path.
 #[cfg(feature = "meta")]
 pub use crate::meta::{
-    attr, attr_path, attr_with_helpers, attrs, attrs_with_helpers, parse_attr, parse_attrs,
-    parse_nested_meta, Attr, AttrForm, AttrPath, AttrStyle, CfgAttr, MetaAtom, MetaValue,
-    MetaValueCursor, MetaValueKind, NestedMeta, NestedMetaKind,
+    attr, attr_with_helpers, attrs, attrs_with_helpers, parse_attr, parse_attrs, parse_nested_meta,
+    Attr, AttrForm, AttrStyle, CfgAttr, MetaAtom, MetaValue, MetaValueCursor, MetaValueKind,
+    NestedMeta, NestedMetaKind,
 };
 
 #[cfg(test)]
@@ -472,7 +546,7 @@ mod tests {
 
     #[test]
     fn each_form_of_an_entry_is_kept() {
-        let source = "a, b = (1, 2).0, c = (x), d(x)";
+        let source = "a, b = (1, 2).0, c = (x), d(x), e::f, ::g::h = 1";
         let items = deser_meta(source.parse().unwrap()).unwrap();
         assert!(matches!(items[0].kind, MetaKind::Flag));
         assert!(matches!(items[1].kind, MetaKind::Value(_)));
@@ -550,11 +624,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(items.len(), 4);
-        assert_eq!(items[1].name.to_string(), "Serialize");
+        assert!(items[0].path.is("Debug"));
+        assert_eq!(items[1].path.to_string(), "serde::Serialize");
+        assert!(items[1].path.ident().is_none());
+        assert!(!items[1].path.is("Serialize"));
         assert!(matches!(items[1].kind, MetaKind::Flag));
-        assert_eq!(items[2].name.to_string(), "b");
+        assert_eq!(items[2].path.to_string(), "::a::b");
         assert_eq!(items[2].value_str().as_deref(), Some("x"));
-        assert_eq!(items[3].name.to_string(), "Deserialize");
+        assert_eq!(items[3].path.to_string(), "serde::de::Deserialize");
     }
 
     #[test]
@@ -569,8 +646,8 @@ mod tests {
         assert_eq!(attrs.len(), 1);
         assert_eq!(attrs[0].path, "derive");
         assert_eq!(attrs[0].meta.len(), 3);
-        assert_eq!(attrs[0].meta[1].name.to_string(), "Serialize");
-        assert_eq!(attrs[0].meta[2].name.to_string(), "Deserialize");
+        assert_eq!(attrs[0].meta[1].path.to_string(), "serde::Serialize");
+        assert_eq!(attrs[0].meta[2].path.to_string(), "serde::Deserialize");
         assert_eq!(input[0].to_string(), "struct");
     }
 
@@ -583,7 +660,7 @@ mod tests {
         assert_eq!(attrs.len(), 1);
         assert_eq!(attrs[0].path, "serde::rename");
         assert_eq!(attrs[0].meta.len(), 1);
-        assert_eq!(attrs[0].meta[0].name.to_string(), "rename");
+        assert!(attrs[0].meta[0].path.is("rename"));
         assert_eq!(attrs[0].meta[0].value_str().as_deref(), Some("x"));
     }
 
@@ -642,7 +719,7 @@ mod tests {
             assert_eq!(span_key(item.span()), span_key(item.full_span()));
         }
         // A bare flag covers exactly its identifier.
-        assert_eq!(span_key(items[2].span), span_key(items[2].name.span()));
+        assert_eq!(span_key(items[2].span), span_key(items[2].path.span));
         // `key = value` covers the value token too, when joining is supported.
         let value_span = items[0]
             .value()
@@ -653,10 +730,10 @@ mod tests {
             .unwrap()
             .span();
         let expected = items[0]
-            .name
-            .span()
+            .path
+            .span
             .join(value_span)
-            .unwrap_or_else(|| items[0].name.span());
+            .unwrap_or_else(|| items[0].path.span);
         assert_eq!(span_key(items[0].span), span_key(expected));
         let attrs: Vec<TokenTree> = "#[serde::rename = \"x\"] struct X;"
             .parse::<TokenStream>()

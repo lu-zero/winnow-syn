@@ -37,9 +37,6 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       new features and a changed internal trait keep `args-a` and `args-b` from
       building with it. Also test a const parameter default, which `args-syn`
       changes.
-- [ ] Qualified names inside attributes: `MetaItem` only keeps the last
-      segment, so the deser ports read `#[deser(foo::skip)]` as `skip` and
-      leave the field out. syn rejects it.
 - [ ] Attribute forms that syn rejects: of 108 that were tried with the
       winnow-args derive, 21 are still accepted by `args-a` or `args-b`. For
       example, `long("x")` is read as `long`, which loses the name.
@@ -127,8 +124,8 @@ it has a test and a call site that uses it.
       a small `Punctuated`-like container that keeps delimiter and separator
       spans; today many diagnostics fall back to `call_site()`.
 - [ ] **Unify meta/attribute APIs.** `attrs::MetaItem`, `meta::NestedMeta` and
-      `meta::Attr` overlap; provide one union with typed paths instead of a
-      `String` path and last-identifier-only keys.
+      `meta::Attr` overlap. The keys of both use `AttrPath`, but
+      `Attribute::path` is still text. Provide one union.
 - [ ] **Helper-attribute discovery.** Read helper names from
       `#[proc_macro_derive(..., attributes(...))]` instead of passing them to
       `derive_input_with_helpers` and `attr_with_helpers`. Plain
@@ -188,7 +185,8 @@ changes the harness.
 ### Attributes (the `attr.rs` surface)
 
 - [x] Attributes keep their original tokens, including those of other macros.
-      Entries keep their form: `name`, `name = value` or `name(...)`
+      Entries keep their form: `name`, `name = value` or `name(...)`, and
+      their whole name, so `foo::skip` is not `skip`
 - [x] Outer and inner `#`/`#!` attributes, attribute paths with `::`
 - [x] Meta list entries: flags, `key = value`, and nested `key(...)` groups
       (needed by `bound(T: Clone)`), trailing commas, raw token values

@@ -103,7 +103,7 @@ pub struct VariantArgs {
 fn value_tokens(item: &MetaItem) -> Result<TokenStream, SpanError> {
     item.value()
         .cloned()
-        .ok_or_else(|| SpanError::new(item.name.span(), "expected a value"))
+        .ok_or_else(|| SpanError::new(item.path.span, "expected a value"))
 }
 
 fn set_once<T>(slot: &mut Option<T>, value: T, span: Span) -> Result<(), SpanError> {
@@ -117,12 +117,12 @@ fn set_once<T>(slot: &mut Option<T>, value: T, span: Span) -> Result<(), SpanErr
 fn set_flag(slot: &mut bool, item: &MetaItem) -> Result<(), SpanError> {
     if !matches!(item.kind, MetaKind::Flag) {
         return Err(SpanError::new(
-            item.name.span(),
+            item.path.span,
             "flag does not take a value",
         ));
     }
     if *slot {
-        return Err(SpanError::new(item.name.span(), "duplicate flag"));
+        return Err(SpanError::new(item.path.span, "duplicate flag"));
     }
     *slot = true;
     Ok(())
@@ -185,8 +185,8 @@ pub fn parse_open_enum_args(args: TokenStream) -> Result<OpenEnumArgs, SpanError
         crate_path: None,
     };
     for item in deser_meta(args).map_err(to_error)? {
-        let name = item.name.to_string();
-        let span = item.name.span();
+        let name = item.path.to_string();
+        let span = item.path.span;
         match name.as_str() {
             "rename" => {
                 let value = parse_name(value_tokens(&item)?)?;
@@ -279,8 +279,8 @@ pub fn parse_variant_args(args: TokenStream) -> Result<VariantArgs, SpanError> {
         crate_path: None,
     };
     for item in deser_meta(args).map_err(to_error)? {
-        let name = item.name.to_string();
-        let span = item.name.span();
+        let name = item.path.to_string();
+        let span = item.path.span;
         match name.as_str() {
             "rename" => {
                 let value = parse_variant_name(value_tokens(&item)?)?;

@@ -59,7 +59,7 @@ pub fn ours_attrs(input: &DeriveInput) -> impl Iterator<Item = &Attribute> {
 }
 
 pub fn item_name(item: &MetaItem) -> String {
-    item.name.to_string()
+    item.path.to_string()
 }
 
 pub fn literal_string(tokens: &TokenStream) -> Option<(String, Span)> {

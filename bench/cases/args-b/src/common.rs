@@ -67,7 +67,7 @@ pub fn ours_attrs<'a>(attrs: &'a [Attribute]) -> impl Iterator<Item = &'a Attrib
 }
 
 pub fn item_name(item: &MetaItem) -> String {
-    item.name.to_string()
+    item.path.to_string()
 }
 
 pub fn has_value(item: &MetaItem) -> bool {
@@ -89,7 +89,7 @@ pub fn value_span(item: &MetaItem) -> Span {
         .into_iter()
         .next()
         .map(|tt| tt.span())
-        .unwrap_or(item.name.span())
+        .unwrap_or(item.path.span)
 }
 
 /// The last token's span, for ranged diagnostics over a whole meta item.
@@ -98,7 +98,7 @@ pub fn item_end_span(item: &MetaItem) -> Span {
         .into_iter()
         .last()
         .map(|tt| tt.span())
-        .unwrap_or(item.name.span())
+        .unwrap_or(item.path.span)
 }
 
 pub fn str_value(item: &MetaItem) -> Option<String> {

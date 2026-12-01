@@ -264,7 +264,7 @@ fn macro_fragments_arrive_in_invisible_groups() {
     let meta = invisible("deser(rename = \"x\")");
     let parsed = derive_input(quote::quote! { #[#meta] struct S; }).unwrap();
     assert_eq!(parsed.attrs[0].path, "deser");
-    assert_eq!(parsed.attrs[0].meta[0].name, "rename");
+    assert!(parsed.attrs[0].meta[0].path.is("rename"));
 }
 
 fn with_deser(source: &str) -> PResult<DeriveInput> {
@@ -282,7 +282,7 @@ fn only_helper_attributes_must_be_meta_lists() {
     let parsed = with_deser(source).unwrap();
     assert_eq!(parsed.attrs[0].path, "error");
     assert!(parsed.attrs[0].meta.is_empty());
-    assert_eq!(parsed.attrs[1].meta[0].name, "rename");
+    assert!(parsed.attrs[1].meta[0].path.is("rename"));
 
     for source in [
         "#[deser(\"x\")] struct S;",

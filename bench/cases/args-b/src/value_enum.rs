@@ -120,7 +120,7 @@ fn enum_options(input: &DeriveInput) -> Result<(Case, bool)> {
                 }
                 _ => {
                     return Err(Error::new(
-                        item.name.span(),
+                        item.path.span,
                         "expected `rename_all`, `ignore_case` or `spec`",
                     ));
                 }
@@ -170,7 +170,7 @@ fn variant_info(variant: &Variant, case: Case) -> Result<Info> {
                 "alias" | "visible_alias" | "alias_hidden" => {
                     if item.value_str_list().is_none() && item.unquoted().is_none() {
                         return Err(Error::new_ranged(
-                            item.name.span(),
+                            item.path.span,
                             common::item_end_span(item),
                             "expected one or more strings",
                         ));
@@ -210,7 +210,7 @@ fn variant_info(variant: &Variant, case: Case) -> Result<Info> {
                 }
                 _ => {
                     return Err(Error::new_ranged(
-                        item.name.span(),
+                        item.path.span,
                         common::item_end_span(item),
                         "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
                          `surface`, `available_if` or `deprecated`; a command's options, such as \

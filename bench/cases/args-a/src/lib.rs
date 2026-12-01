@@ -45,7 +45,7 @@ fn ours(attr: &Attribute) -> bool {
 }
 
 fn item_name(item: &MetaItem) -> String {
-    item.name.to_string()
+    item.path.to_string()
 }
 
 fn text(prose: &str) -> TokenStream2 {
@@ -125,11 +125,11 @@ fn container(input: &DeriveInput) -> Result<(Case, bool, String), SpanError> {
                         Some("verbatim") => Case::Verbatim,
                         Some(_) => {
                             return Err(SpanError::new(
-                                value.map(|(_, span)| span).unwrap_or(item.name.span()),
+                                value.map(|(_, span)| span).unwrap_or(item.path.span),
                                 "expected \"kebab-case\", \"lowercase\", \"UPPERCASE\", \"snake_case\" or \"verbatim\"",
                             ));
                         }
-                        None => return Err(SpanError::new(item.name.span(), "expected a string")),
+                        None => return Err(SpanError::new(item.path.span, "expected a string")),
                     };
                 }
                 "spec" => {
@@ -147,7 +147,7 @@ fn container(input: &DeriveInput) -> Result<(Case, bool, String), SpanError> {
                 "skip_spec" => {}
                 other => {
                     return Err(SpanError::new(
-                        item.name.span(),
+                        item.path.span,
                         match other {
                             "verbatim_doc_comment" => "unexpected verbatim_doc_comment",
                             _ => "expected `rename_all`, `ignore_case` or `spec`",
@@ -222,7 +222,7 @@ fn variant_info(variant: &Variant, case: Case, ident: &winnow_syn::Ident) -> Res
                 "hide" => hide = true,
                 "help" => {
                     let tokens = item.value().ok_or_else(|| {
-                        SpanError::new(item.name.span(), "expected a help expression")
+                        SpanError::new(item.path.span, "expected a help expression")
                     })?;
                     help = Some(quote!(#tokens));
                 }
@@ -235,7 +235,7 @@ fn variant_info(variant: &Variant, case: Case, ident: &winnow_syn::Ident) -> Res
                 }
                 other => {
                     return Err(SpanError::new(
-                        item.name.span(),
+                        item.path.span,
                         match other {
                             "rename_all" => "unexpected rename_all on a variant",
                             _ => "unexpected ValueEnum variant attribute",
