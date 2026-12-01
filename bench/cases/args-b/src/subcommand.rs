@@ -3,16 +3,16 @@
 //! types and fields from `winnow_syn::{derive, ty}`, and tokens rendered with
 //! `quote!` plus `winnow_syn::emit`.
 
-use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
-use quote::{format_ident, quote};
-use winnow_syn::attrs::{Attribute, MetaItem};
+use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
+use quote::{format_ident, quote, quote_spanned};
+use winnow_syn::attrs::{attributes, Attribute, MetaItem, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
 use winnow_syn::emit::{
     bound_tokens, lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with,
 };
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::ty::{PathSegment, PathType, Type};
-use winnow_syn::Ident;
+use winnow_syn::{parse_stream, Ident};
 
 use crate::common;
 
@@ -94,11 +94,14 @@ fn str_literal(item: &MetaItem) -> common::Result<String> {
 
 /// Text only the running program shows: a literal, or a constant expression
 /// whose text the generated help pages cannot know.
-fn const_text(item: &MetaItem) -> (TokenStream2, Option<String>) {
-    match common::str_value(item) {
+fn const_text(item: &MetaItem) -> common::Result<(TokenStream2, Option<String>)> {
+    let value = item
+        .value()
+        .ok_or_else(|| error(item.name.span(), "expected `=`"))?;
+    Ok(match common::str_value(item) {
         Some(text) => (quote!(#text), Some(text)),
-        None => (common::value_tokens(item), None),
-    }
+        None => (value.clone(), None),
+    })
 }
 
 /// `alias = "x"` or `alias("x", "y")`.
@@ -143,8 +146,8 @@ fn deprecation_option(item: &MetaItem, slot: &mut Option<Deprecation>) -> common
     match common::item_name(item).as_str() {
         "deprecated" => {
             let doc = slot.get_or_insert_with(Deprecation::default);
-            if item.value.is_some() {
-                let (tokens, text) = const_text(item);
+            if common::has_value(item) {
+                let (tokens, text) = const_text(item)?;
                 doc.constant = text.is_none().then_some(tokens);
                 doc.message = text.unwrap_or_default();
             }
@@ -305,7 +308,7 @@ fn variant_names(
                 "alias" => alias.extend(aliases(item)?),
                 "alias_hidden" => hidden.extend(aliases(item)?),
                 "hide" => hide = true,
-                "help" => match const_text(item) {
+                "help" => match const_text(item)? {
                     (_, Some(text)) => help = Some(text),
                     (tokens, None) => about_constant = Some(tokens),
                 },
@@ -455,16 +458,20 @@ fn variant_struct(
                     if validate.is_some() {
                         return Err(item_error(item, "`validate` is given twice"));
                     }
-                    validate = Some(common::value_tokens(item));
+                    validate = Some(
+                        item.value()
+                            .cloned()
+                            .ok_or_else(|| item_error(item, "expected `=`"))?,
+                    );
                 }
                 "help" => options.push(MetaItem {
                     name: Ident::new("about", item.name.span()),
-                    value: item.value.clone(),
+                    kind: item.kind.clone(),
                     span: item.span,
                 }),
                 "long_help" => options.push(MetaItem {
                     name: Ident::new("long_about", item.name.span()),
-                    value: item.value.clone(),
+                    kind: item.kind.clone(),
                     span: item.span,
                 }),
                 _ => options.push(item.clone()),
@@ -478,7 +485,7 @@ fn variant_struct(
     if let Some(stated) = &stated {
         options.push(MetaItem {
             name: Ident::new("spec", variant.ident.span()),
-            value: Some(quote!(#stated)),
+            kind: MetaKind::Value(quote!(#stated)),
             span: variant.ident.span(),
         });
     }
@@ -488,11 +495,8 @@ fn variant_struct(
         .filter(|a| a.path == "doc")
         .cloned()
         .collect();
-    attrs.push(Attribute {
-        path: "arg".into(),
-        meta: options,
-        span: variant.span,
-    });
+    let arg = quote_spanned!(variant.span=> #[arg(#(#options),*)]);
+    attrs.extend(parse_stream(arg, attributes).map_err(|_| error(variant.span, "invalid options"))?);
     let derived = DeriveInput {
         span: variant.span,
         attrs,
@@ -505,28 +509,7 @@ fn variant_struct(
     // The definition has no derive, so no attribute of ours or of another
     // derive of the enum: only what the compiler itself reads.
     let plain = fields.iter().map(|field: &Field| {
-        let attrs = field.attrs.iter().filter(|a| a.path == "cfg").map(|attr| {
-            let path = Ident::new(&attr.path, attr.span);
-            let metas = attr.meta.iter().map(|item| {
-                let name = &item.name;
-                match item
-                    .value
-                    .as_ref()
-                    .and_then(|v| v.clone().into_iter().next())
-                {
-                    Some(TokenTree::Group(group)) => {
-                        let inner = group.stream();
-                        quote!(#name(#inner))
-                    }
-                    Some(_) => {
-                        let value = item.value.as_ref().unwrap();
-                        quote!(#name = #value)
-                    }
-                    None => quote!(#name),
-                }
-            });
-            quote!(#[#path(#(#metas),*)])
-        });
+        let attrs = field.attrs.iter().filter(|a| a.path == "cfg");
         let ident = field.ident.as_ref().expect("a named field");
         let ty = type_tokens(&field.ty);
         quote!(#(#attrs)* #ident: #ty)

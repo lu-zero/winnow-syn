@@ -4,7 +4,6 @@
 //! attributes: external (default), internal (`tag`), adjacent (`tag` +
 //! `content`) and untagged.  `#[deser(other)]` variants receive unknown tags.
 
-use crate::attrs::Attribute;
 use crate::codegen::*;
 use crate::derive::{DeriveInput, Field, Fields, Variant};
 use crate::deser_attrs::{
@@ -959,18 +958,6 @@ fn unit_enum_serialize(
     })
 }
 
-/// Re-render a parsed `#[deser(...)]` attribute for a helper struct field.
-fn deser_attr_tokens(attr: &Attribute) -> TokenStream {
-    let items = attr.meta.iter().map(|item| {
-        let name = &item.name;
-        match item.value.as_ref() {
-            Some(value) => quote! { #name = #value },
-            None => quote! { #name },
-        }
-    });
-    quote! { #[deser(#(#items),*)] }
-}
-
 /// Generics of a helper struct for a variant: only parameters mentioned in
 /// its field types are kept, with field-aware predicates from `generics`.
 fn variant_helper_generics(
@@ -1242,7 +1229,6 @@ pub fn derive_deserialize(
                     .attrs
                     .iter()
                     .filter(|attr| attr.path == "deser")
-                    .map(deser_attr_tokens)
                     .collect::<Vec<_>>();
                 let name = field.field.ident.as_ref().unwrap();
                 let ty = type_tokens(field.ty());

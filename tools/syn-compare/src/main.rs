@@ -234,12 +234,18 @@ impl VisitMut for ApplyDecisions {
     }
 }
 
+/// Attributes must be emitted exactly as written, so they are not normalized.
+fn with_attrs(attrs: &[impl ToTokens], name: Option<&proc_macro2::Ident>) -> String {
+    quote!(#(#attrs)* #name).to_string()
+}
+
 /// Everything compared for a derive input, as tokens.
 fn summary(
+    attrs: String,
     generics: [TokenStream; 3],
     variants: impl IntoIterator<Item = (String, Vec<(String, TokenStream)>, TokenStream)>,
 ) -> String {
-    let mut out = generics.map(normalize).join(" | ");
+    let mut out = attrs + "\n" + &generics.map(normalize).join(" | ");
     for (name, fields, discriminant) in variants {
         out += &format!("\n{name} = {}", normalize(discriminant));
         for (field, ty) in fields {
@@ -255,8 +261,8 @@ fn syn_summary(input: &syn::DeriveInput) -> String {
         fields
             .iter()
             .map(|f| {
-                let name = f.ident.as_ref().map(ToString::to_string);
-                (name.unwrap_or_default(), f.ty.to_token_stream())
+                let name = with_attrs(&f.attrs, f.ident.as_ref());
+                (name, f.ty.to_token_stream())
             })
             .collect::<Vec<_>>()
     };
@@ -270,11 +276,16 @@ fn syn_summary(input: &syn::DeriveInput) -> String {
             .map(|v| {
                 let discriminant = v.discriminant.as_ref().map(|(_, expr)| expr);
                 let discriminant = quote!(#discriminant);
-                (v.ident.to_string(), fields(&v.fields), discriminant)
+                let name = with_attrs(&v.attrs, Some(&v.ident));
+                (name, fields(&v.fields), discriminant)
             })
             .collect(),
     };
-    summary([quote!(#params), quote!(#args), quote!(#clause)], variants)
+    summary(
+        with_attrs(&input.attrs, None),
+        [quote!(#params), quote!(#args), quote!(#clause)],
+        variants,
+    )
 }
 
 fn winnow_summary(input: &derive::DeriveInput) -> String {
@@ -283,8 +294,8 @@ fn winnow_summary(input: &derive::DeriveInput) -> String {
         fields
             .iter()
             .map(|f| {
-                let name = f.ident.as_ref().map(ToString::to_string);
-                (name.unwrap_or_default(), emit::type_tokens(&f.ty))
+                let name = with_attrs(&f.attrs, f.ident.as_ref());
+                (name, emit::type_tokens(&f.ty))
             })
             .collect::<Vec<_>>()
     };
@@ -296,11 +307,16 @@ fn winnow_summary(input: &derive::DeriveInput) -> String {
             .iter()
             .map(|v| {
                 let discriminant = v.discriminant.clone().unwrap_or_default();
-                (v.ident.to_string(), fields(&v.fields), discriminant)
+                let name = with_attrs(&v.attrs, Some(&v.ident));
+                (name, fields(&v.fields), discriminant)
             })
             .collect(),
     };
-    summary([params, args, clause], variants)
+    summary(
+        with_attrs(&input.attrs, None),
+        [params, args, clause],
+        variants,
+    )
 }
 
 impl<'ast> Visit<'ast> for Comparison<'_> {

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use quote::quote_spanned;
 
-use crate::attrs::{meta_list, Attribute, MetaItem};
+use crate::attrs::{meta_list, Attribute, MetaItem, MetaKind};
 use crate::expr::{expr, Expr, Lit};
 use crate::generics::{where_predicates, WherePredicate};
 use crate::ty::{path_type, ty, PathType, Type};
@@ -453,19 +453,24 @@ impl DeserAttrs {
         Ok(parser.attrs)
     }
 
+    /// Parse every `#[deser(...)]` attribute of an item, up to the first error.
+    /// Duplicates are found across all of them.
+    pub fn from_attrs(attrs: &[Attribute], level: Level) -> PResult<Self> {
+        let mut parser = AttrParser::default();
+        for item in deser_items(attrs) {
+            parser.apply(item.clone(), level)?;
+        }
+        Ok(parser.attrs)
+    }
+
     /// Parse every `#[deser(...)]` attribute of an item, collecting errors
     /// instead of stopping at the first one.
     pub fn parse_attrs(attrs: &[Attribute], level: Level) -> (Self, Diagnostics) {
         let mut parser = AttrParser::default();
         let mut diagnostics = Diagnostics::new();
-        for attr in attrs {
-            if attr.path != "deser" && !attr.path.ends_with("::deser") {
-                continue;
-            }
-            for item in &attr.meta {
-                if let Err(err) = parser.apply(item.clone(), level) {
-                    diagnostics.push_span_error(err_into(err));
-                }
+        for item in deser_items(attrs) {
+            if let Err(err) = parser.apply(item.clone(), level) {
+                diagnostics.push_span_error(err_into(err));
             }
         }
         (parser.attrs, diagnostics)
@@ -697,6 +702,14 @@ impl DeserAttrs {
     }
 }
 
+/// The entries of every `#[deser(...)]` attribute.
+fn deser_items(attrs: &[Attribute]) -> impl Iterator<Item = &MetaItem> {
+    attrs
+        .iter()
+        .filter(|attr| attr.path == "deser" || attr.path.ends_with("::deser"))
+        .flat_map(|attr| &attr.meta)
+}
+
 /// State shared by strict and tolerant attribute parsing.
 #[derive(Default)]
 struct AttrParser {
@@ -823,11 +836,11 @@ impl AttrParser {
             }
             "crate" => {
                 attrs.crate_path = Some(parse_path_item(&item)?);
-                attrs.crate_path_raw = item.value.clone();
+                attrs.crate_path_raw = item.value().cloned();
             }
             "skip_serializing_if" => {
                 attrs.skip_serializing_if = Some(parse_path_item(&item)?);
-                attrs.skip_serializing_if_raw = item.value.clone();
+                attrs.skip_serializing_if_raw = item.value().cloned();
             }
             _ => {
                 return Err(ErrMode::Backtrack(SpanError::new(
@@ -852,7 +865,7 @@ fn set_once(seen: &mut HashSet<String>, name: &str, span: Span) -> PResult<()> {
 }
 
 fn flag(item: &MetaItem, slot: &mut bool) -> PResult<()> {
-    if item.value.is_some() {
+    if !matches!(item.kind, MetaKind::Flag) {
         return Err(ErrMode::Backtrack(SpanError::new(
             item.name.span(),
             "unexpected value",
@@ -863,8 +876,7 @@ fn flag(item: &MetaItem, slot: &mut bool) -> PResult<()> {
 }
 
 fn value(item: &MetaItem) -> PResult<&TokenStream> {
-    item.value
-        .as_ref()
+    item.value()
         .ok_or_else(|| ErrMode::Backtrack(SpanError::new(item.name.span(), "expected a value")))
 }
 
@@ -885,39 +897,32 @@ fn parse_directional<T: Clone, F>(item: &MetaItem, parse_value: F) -> PResult<Di
 where
     F: Fn(&TokenStream) -> PResult<T> + Copy,
 {
-    let tokens = value(item)?;
-    let all = token_vec(tokens.clone());
-    if let [TokenTree::Group(group)] = all.as_slice() {
-        if group.delimiter() == Delimiter::Parenthesis {
-            let inner = token_vec(group.stream());
-            let items = {
-                let mut input: Input<'_> = &inner;
-                meta_list(&mut input)?
-            };
-            let mut rv = Directional::default();
-            for entry in items {
-                let tokens = value(&entry)?;
-                match entry.name.to_string().as_str() {
-                    "serialize" if rv.ser.is_none() => rv.ser = Some(parse_value(tokens)?),
-                    "deserialize" if rv.de.is_none() => rv.de = Some(parse_value(tokens)?),
-                    "serialize" | "deserialize" => {
-                        return Err(ErrMode::Backtrack(SpanError::new(
-                            entry.name.span(),
-                            "duplicate directional attribute",
-                        )));
-                    }
-                    _ => {
-                        return Err(ErrMode::Backtrack(SpanError::new(
-                            entry.name.span(),
-                            "expected `serialize` or `deserialize`",
-                        )));
-                    }
+    if let MetaKind::List(group) = &item.kind {
+        let inner = token_vec(group.stream());
+        let items = meta_list(&mut inner.as_slice())?;
+        let mut rv = Directional::default();
+        for entry in items {
+            let tokens = value(&entry)?;
+            match entry.name.to_string().as_str() {
+                "serialize" if rv.ser.is_none() => rv.ser = Some(parse_value(tokens)?),
+                "deserialize" if rv.de.is_none() => rv.de = Some(parse_value(tokens)?),
+                "serialize" | "deserialize" => {
+                    return Err(ErrMode::Backtrack(SpanError::new(
+                        entry.name.span(),
+                        "duplicate directional attribute",
+                    )));
+                }
+                _ => {
+                    return Err(ErrMode::Backtrack(SpanError::new(
+                        entry.name.span(),
+                        "expected `serialize` or `deserialize`",
+                    )));
                 }
             }
-            return Ok(rv);
         }
+        return Ok(rv);
     }
-    let both = parse_value(tokens)?;
+    let both = parse_value(value(item)?)?;
     Ok(Directional {
         ser: Some(both.clone()),
         de: Some(both),
@@ -993,21 +998,11 @@ fn parse_path_item(item: &MetaItem) -> PResult<PathType> {
 }
 
 fn parse_bound_item(item: &MetaItem) -> PResult<Vec<WherePredicate>> {
-    let tokens = value(item)?;
-    reject_self(tokens)?;
-    let all = token_vec(tokens.clone());
-    let Some(TokenTree::Group(group)) = all.first() else {
-        return Err(ErrMode::Backtrack(err_at(
-            &all.as_slice(),
-            "expected a bound list",
-        )));
+    let MetaKind::List(group) = &item.kind else {
+        let all = token_vec(value(item)?.clone());
+        return Err(ErrMode::Backtrack(err_at(&all, "expected a bound list")));
     };
-    if group.delimiter() != Delimiter::Parenthesis {
-        return Err(ErrMode::Backtrack(err_at(
-            &all.as_slice(),
-            "expected a bound list",
-        )));
-    }
+    reject_self(&group.stream())?;
     let inner = token_vec(group.stream());
     let mut input: Input<'_> = &inner;
     where_predicates(&mut input)
@@ -1016,9 +1011,10 @@ fn parse_bound_item(item: &MetaItem) -> PResult<Vec<WherePredicate>> {
 /// `default` with no value is implicit; a string literal is converted with
 /// `Into::into` so it can be the default of `String` and friends.
 fn parse_default_item(item: &MetaItem) -> PResult<(TypeDefault, Option<TokenStream>)> {
-    let Some(tokens) = item.value.as_ref() else {
+    if let MetaKind::Flag = item.kind {
         return Ok((TypeDefault::Implicit, None));
-    };
+    }
+    let tokens = value(item)?;
     reject_self(tokens)?;
     let parsed = parse_expr_tokens(tokens)?;
     if let Expr::Lit(Lit::Str(_)) = parsed {

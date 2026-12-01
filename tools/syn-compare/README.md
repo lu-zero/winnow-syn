@@ -30,7 +30,8 @@ error.
 What is compared:
 
 - **derive input**: generics, field names and types, variants and
-  discriminants. Attribute contents are not compared.
+  discriminants, and the exact tokens of every attribute. How an attribute is
+  split into entries is not compared.
 - **types, outermost expressions**: the emitted tokens.
 - **patterns, items**: only whether they are accepted. Falling back to
   `Opaque` or `Verbatim` counts as a rejection.

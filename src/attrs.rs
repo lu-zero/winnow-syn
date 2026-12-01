@@ -2,30 +2,72 @@
 
 pub use crate::lit::{unescape, unquote};
 use crate::*;
+use quote::ToTokens;
 
 /// A parsed `#[path(...)]` attribute.
 #[derive(Debug, Clone)]
 pub struct Attribute {
     pub path: SharedStr,
     pub meta: Vec<MetaItem>,
+    /// The whole attribute as it was written, from the `#`.
+    pub tokens: TokenStream,
     pub span: Span,
 }
 
-/// One `flag` or `key = value` entry inside an attribute.
+/// Emits the attribute as it was written.
+impl ToTokens for Attribute {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(self.tokens.clone());
+    }
+}
+
+/// How a [`MetaItem`] was written.
+#[derive(Debug, Clone)]
+pub enum MetaKind {
+    /// `name`
+    Flag,
+    /// `name = value`, with the tokens after the `=`.
+    Value(TokenStream),
+    /// `name(...)`, with the parenthesised group.
+    List(Group),
+}
+
+/// One `name`, `name = value` or `name(...)` entry inside an attribute.
 #[derive(Debug, Clone)]
 pub struct MetaItem {
     pub name: Ident,
-    pub value: Option<TokenStream>,
+    pub kind: MetaKind,
     /// Span covering the whole entry (`flag`, `key = value` or `key(...)`),
     /// not only the key.  Joins the first and last token when the compiler
     /// supports it and falls back to the first token's span otherwise.
     pub span: Span,
 }
 
+/// Emits the entry in the form it was written in.  Only the last segment of a
+/// qualified name is known; [`Attribute::tokens`] has all of it.
+impl ToTokens for MetaItem {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        let name = &self.name;
+        tokens.extend(match &self.kind {
+            MetaKind::Flag => quote::quote!(#name),
+            MetaKind::Value(value) => quote::quote!(#name = #value),
+            MetaKind::List(group) => quote::quote!(#name #group),
+        });
+    }
+}
+
 impl MetaItem {
+    /// The tokens after the `=`.  `None` for `name` and for `name(...)`.
+    pub fn value(&self) -> Option<&TokenStream> {
+        match &self.kind {
+            MetaKind::Value(value) => Some(value),
+            MetaKind::Flag | MetaKind::List(_) => None,
+        }
+    }
+
     /// The value as an unquoted string, if it is a string literal.
     pub fn value_str(&self) -> Option<SharedStr> {
-        let raw = self.value.as_ref()?;
+        let raw = self.value()?;
         let mut iter = raw.clone().into_iter();
         match iter.next()? {
             TokenTree::Literal(lit) => {
@@ -43,19 +85,29 @@ impl MetaItem {
 
     /// Like `value_str`, but also understands raw strings and escapes.
     pub fn unquoted(&self) -> Option<SharedStr> {
-        unquote(self.value.as_ref()?)
+        unquote(self.value()?)
     }
 
     /// The value as a decoded character, for forms like `short = 'o'`.
     pub fn as_char(&self) -> Option<char> {
-        unquote_char(self.value.as_ref()?)
+        unquote_char(self.value()?)
     }
 
-    /// The value as a parenthesised, comma-separated list of string literals,
-    /// for forms like `alias("a", "b")`.  Returns `None` unless every element
-    /// is a string literal; a trailing comma is allowed.
+    /// The string literals of a list like `alias("a", "b")` or
+    /// `alias = ["a", "b"]`.  Returns `None` unless every element is a string
+    /// literal; a trailing comma is allowed.
     pub fn value_str_list(&self) -> Option<Vec<SharedStr>> {
-        string_list_tokens(self.value.as_ref()?)
+        match &self.kind {
+            MetaKind::Flag => None,
+            // `= ("a", "b")` is an expression, not a list.
+            MetaKind::Value(value) => match value.clone().into_iter().next() {
+                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => {
+                    string_list_tokens(value)
+                }
+                _ => None,
+            },
+            MetaKind::List(group) => string_list_tokens(&group.to_token_stream()),
+        }
     }
 
     /// Span covering all tokens of this entry, not just the key.
@@ -181,7 +233,7 @@ pub fn consumed_span(start: &[TokenTree], rest: &[TokenTree]) -> Span {
 impl Attribute {
     /// True for `#[doc = "..."]` (including `///` comments).
     pub fn is_doc(&self) -> bool {
-        self.path == "doc" && self.meta.first().is_some_and(|m| m.value.is_some())
+        self.path == "doc" && self.meta.first().is_some_and(|m| m.value().is_some())
     }
 
     /// The unquoted text of a `#[doc = "..."]` attribute.
@@ -220,25 +272,19 @@ pub fn meta_list(input: &mut Input<'_>) -> PResult<Vec<MetaItem>> {
             *input = &input[2..];
             name = ident(input)?;
         }
-        let value = if input
-            .first()
-            .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == '='))
-        {
-            *input = &input[1..];
-            Some(raw_until_comma_closure(input))
-        } else if input.first().is_some_and(
-            |tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis),
-        ) {
-            // Nested meta like `bound(T: Clone)`: keep the group as the value.
-            let mut out = TokenStream::new();
-            out.extend(std::iter::once(input[0].clone()));
-            *input = &input[1..];
-            Some(out)
-        } else {
-            None
+        let kind = match input.first() {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => {
+                *input = &input[1..];
+                MetaKind::Value(raw_until_comma_closure(input))
+            }
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
+                *input = &input[1..];
+                MetaKind::List(g.clone())
+            }
+            _ => MetaKind::Flag,
         };
         let span = consumed_span(start, input);
-        items.push(MetaItem { name, value, span });
+        items.push(MetaItem { name, kind, span });
         if input
             .first()
             .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == ','))
@@ -294,6 +340,7 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
     Some(Attribute {
         path,
         meta: Vec::new(),
+        tokens: tokens.iter().cloned().collect(),
         span: hash.span(),
     })
 }
@@ -302,6 +349,7 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
 pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
     let mut attrs = Vec::new();
     loop {
+        let start = *input;
         // `#` optionally followed by `!`
         let Some(TokenTree::Punct(hash)) = input.first() else {
             break;
@@ -336,7 +384,7 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
             let value = raw_until_comma_closure(&mut sub);
             vec![MetaItem {
                 name: last,
-                value: Some(value),
+                kind: MetaKind::Value(value),
                 span: consumed_span(meta_start, sub),
             }]
         } else if matches!(&sub[0], TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)
@@ -359,7 +407,13 @@ pub fn attributes(input: &mut Input<'_>) -> PResult<Vec<Attribute>> {
         if !sub.is_empty() {
             return Err(ErrMode::Backtrack(SpanError::at(&sub, "end of attribute")));
         }
-        attrs.push(Attribute { path, meta, span });
+        let tokens = start[..start.len() - input.len()].iter().cloned().collect();
+        attrs.push(Attribute {
+            path,
+            meta,
+            tokens,
+            span,
+        });
     }
     Ok(attrs)
 }
@@ -393,9 +447,9 @@ mod tests {
         .unwrap();
         assert_eq!(attrs.len(), 4);
         assert_eq!(attrs[0].value_str().as_deref(), Some("camelCase"));
-        assert!(attrs[2].value.is_none());
+        assert!(matches!(attrs[2].kind, MetaKind::Flag));
         assert_eq!(
-            attrs[3].value.as_ref().unwrap().to_string(),
+            attrs[3].value().unwrap().to_string(),
             "adapters :: Wrap < u32 , u8 >"
         );
     }
@@ -414,6 +468,41 @@ mod tests {
         assert_eq!(attrs[1].path, "deser");
         assert_eq!(attrs[1].meta[0].value_str().as_deref(), Some("x"));
         assert_eq!(input[0].to_string(), "struct");
+    }
+
+    #[test]
+    fn each_form_of_an_entry_is_kept() {
+        let source = "a, b = (1, 2).0, c = (x), d(x)";
+        let items = deser_meta(source.parse().unwrap()).unwrap();
+        assert!(matches!(items[0].kind, MetaKind::Flag));
+        assert!(matches!(items[1].kind, MetaKind::Value(_)));
+        assert!(matches!(items[2].kind, MetaKind::Value(_)));
+        assert!(matches!(items[3].kind, MetaKind::List(_)));
+        let emitted = quote::quote!(#(#items),*);
+        let expected: TokenStream = source.parse().unwrap();
+        assert_eq!(emitted.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn attributes_are_emitted_as_written() {
+        let source = "#[a] #![b(c::d, e = (1, 2).0)] #[x::y = \"z\"] #[f(g(h),)]";
+        let all = token_vec(source.parse().unwrap());
+        let attrs = attributes(&mut all.as_slice()).unwrap();
+        assert_eq!(attrs.len(), 4);
+        let emitted = quote::quote!(#(#attrs)*);
+        let expected: TokenStream = source.parse().unwrap();
+        assert_eq!(emitted.to_string(), expected.to_string());
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn foreign_attributes_keep_their_arguments() {
+        let source = "#[error(\"{0}\", .x)]";
+        let all = token_vec(source.parse().unwrap());
+        assert!(attributes(&mut all.as_slice()).is_err());
+        let attr = foreign_attribute(&all, &["deser"]).unwrap();
+        let expected: TokenStream = source.parse().unwrap();
+        assert_eq!(attr.to_token_stream().to_string(), expected.to_string());
     }
 
     #[test]
@@ -462,7 +551,7 @@ mod tests {
         .unwrap();
         assert_eq!(items.len(), 4);
         assert_eq!(items[1].name.to_string(), "Serialize");
-        assert!(items[1].value.is_none());
+        assert!(matches!(items[1].kind, MetaKind::Flag));
         assert_eq!(items[2].name.to_string(), "b");
         assert_eq!(items[2].value_str().as_deref(), Some("x"));
         assert_eq!(items[3].name.to_string(), "Deserialize");
@@ -540,6 +629,9 @@ mod tests {
         assert_eq!(items[5].value_str_list(), None);
         assert_eq!(items[5].as_char(), None);
         assert_eq!(items[4].value_str(), None);
+        let items = deser_meta("a = [\"x\"], b = (\"x\")".parse().unwrap()).unwrap();
+        assert_eq!(items[0].value_str_list(), Some(vec!["x".into()]));
+        assert_eq!(items[1].value_str_list(), None);
     }
 
     #[test]
@@ -553,8 +645,7 @@ mod tests {
         assert_eq!(span_key(items[2].span), span_key(items[2].name.span()));
         // `key = value` covers the value token too, when joining is supported.
         let value_span = items[0]
-            .value
-            .as_ref()
+            .value()
             .unwrap()
             .clone()
             .into_iter()
@@ -579,8 +670,7 @@ mod tests {
         };
         let inner: Vec<TokenTree> = bracket.stream().into_iter().collect();
         let value_span = parsed[0].meta[0]
-            .value
-            .as_ref()
+            .value()
             .unwrap()
             .clone()
             .into_iter()

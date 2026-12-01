@@ -384,7 +384,7 @@ fn docs(attrs: &[syn::Attribute]) -> syn::Result<(String, String)> {
     let mut text = Vec::new();
     for attr in attrs.iter().filter(|a| a.path == "doc") {
         for item in &attr.meta {
-            if let Some(tokens) = &item.value {
+            if let Some(tokens) = item.value() {
                 let mut stream = syn::parse::ParseStream::new(tokens.clone(), item.name.span());
                 let expr = stream.parse::<syn::Expr>()?;
                 text.extend(doc_text(&expr)?);

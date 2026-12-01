@@ -15,7 +15,7 @@ use proc_macro2::{Delimiter, Group, Literal, Punct, Spacing, TokenTree};
 use quote::{quote, quote_spanned};
 use winnow::error::ErrMode;
 
-use winnow_syn::attrs::{MetaItem, deser_meta};
+use winnow_syn::attrs::{MetaItem, MetaKind, deser_meta};
 use winnow_syn::expr::{self, Expr, Lit};
 use winnow_syn::ty::{self, Type};
 use winnow_syn::{Ident, Input, SharedStr, Span, SpanError, TokenStream, token_vec};
@@ -101,8 +101,8 @@ pub struct VariantArgs {
 }
 
 fn value_tokens(item: &MetaItem) -> Result<TokenStream, SpanError> {
-    item.value
-        .clone()
+    item.value()
+        .cloned()
         .ok_or_else(|| SpanError::new(item.name.span(), "expected a value"))
 }
 
@@ -115,7 +115,7 @@ fn set_once<T>(slot: &mut Option<T>, value: T, span: Span) -> Result<(), SpanErr
 }
 
 fn set_flag(slot: &mut bool, item: &MetaItem) -> Result<(), SpanError> {
-    if item.value.is_some() {
+    if !matches!(item.kind, MetaKind::Flag) {
         return Err(SpanError::new(
             item.name.span(),
             "flag does not take a value",

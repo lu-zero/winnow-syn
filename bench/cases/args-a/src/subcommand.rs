@@ -1,8 +1,8 @@
 //! The `Subcommand` derive, ported to winnow-syn.
 
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
-use quote::{format_ident, quote};
-use winnow_syn::attrs::{Attribute, MetaItem};
+use quote::{format_ident, quote, quote_spanned};
+use winnow_syn::attrs::{attributes, Attribute, MetaItem, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
 use winnow_syn::emit::{
     apply_variant_style, bound_tokens, lifetime_names, lifetime_tokens, type_tokens, unraw,
@@ -10,7 +10,7 @@ use winnow_syn::emit::{
 };
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::ty::Type;
-use winnow_syn::Ident;
+use winnow_syn::{parse_stream, Ident};
 
 use crate::common;
 
@@ -79,15 +79,15 @@ fn item_span(item: &MetaItem) -> Span {
 }
 
 fn item_end_span(item: &MetaItem) -> Span {
-    item.value
-        .as_ref()
-        .and_then(|v| v.clone().into_iter().last())
+    common::argument(item)
+        .into_iter()
+        .last()
         .map(|tt| tt.span())
         .unwrap_or(item.name.span())
 }
 
 fn str_literal(item: &MetaItem) -> common::Result<(String, Span)> {
-    match item.value.as_ref().and_then(|value| common::literal_string(value)) {
+    match item.value().and_then(common::literal_string) {
         Some(found) => Ok(found),
         None => Err(error(
             item.name.span(),
@@ -97,14 +97,14 @@ fn str_literal(item: &MetaItem) -> common::Result<(String, Span)> {
 }
 
 /// A string literal, a constant expression, and the text the pages can read.
-fn const_text(item: &MetaItem) -> (TokenStream2, Option<String>) {
-    match &item.value {
-        Some(value) => match common::literal_string(value) {
-            Some((text, _)) => (quote!(#text), Some(text)),
-            None => (value.clone(), None),
-        },
-        None => (TokenStream2::new(), None),
-    }
+fn const_text(item: &MetaItem) -> common::Result<(TokenStream2, Option<String>)> {
+    let value = item
+        .value()
+        .ok_or_else(|| error(item.name.span(), "expected `=`"))?;
+    Ok(match common::literal_string(value) {
+        Some((text, _)) => (quote!(#text), Some(text)),
+        None => (value.clone(), None),
+    })
 }
 
 fn literal_token(tt: &TokenTree) -> Option<String> {
@@ -117,17 +117,11 @@ fn literal_token(tt: &TokenTree) -> Option<String> {
 
 /// `alias = "x"` or `alias("x", "y")`.
 fn aliases(item: &MetaItem) -> common::Result<Vec<String>> {
-    let Some(value) = &item.value else {
-        return Err(error(
-            item.name.span(),
-            "expected a string literal or `env!(\"VAR\")`",
-        ));
-    };
-    if let Some((text, _)) = common::literal_string(value) {
+    if let Some((text, _)) = item.value().and_then(common::literal_string) {
         return Ok(vec![text]);
     }
     let mut out = Vec::new();
-    for tt in value.clone() {
+    for tt in common::argument(item) {
         match tt {
             TokenTree::Group(group) => {
                 for inner in group.stream() {
@@ -187,8 +181,8 @@ fn deprecation_option(item: &MetaItem, slot: &mut Option<Deprecation>) -> common
     match common::item_name(item).as_str() {
         "deprecated" => {
             let doc = slot.get_or_insert_with(Deprecation::default);
-            if item.value.is_some() {
-                let (tokens, text) = const_text(item);
+            if !matches!(item.kind, MetaKind::Flag) {
+                let (tokens, text) = const_text(item)?;
                 doc.constant = text.is_none().then_some(tokens);
                 doc.message = text.unwrap_or_default();
             }
@@ -292,7 +286,7 @@ fn docs(attrs: &[Attribute]) -> common::Result<(String, String)> {
     let mut text = Vec::new();
     for attr in attrs.iter().filter(|a| a.path == "doc") {
         for item in &attr.meta {
-            if let Some(value) = &item.value {
+            if let Some(value) = item.value() {
                 if let Some((line, _)) = common::literal_string(value) {
                     text.push(line);
                 }
@@ -347,7 +341,7 @@ fn variant_names(
                 "alias" => alias.extend(aliases(item)?),
                 "alias_hidden" => hidden.extend(aliases(item)?),
                 "hide" => hide = true,
-                "help" => match const_text(item) {
+                "help" => match const_text(item)? {
                     (_, Some(text)) => help = Some(text),
                     (tokens, None) => about_constant = Some(tokens),
                 },
@@ -443,7 +437,7 @@ fn external_variant(variant: &Variant) -> common::Result<Option<Type>> {
     let mut others: Vec<&MetaItem> = Vec::new();
     for attr in variant.attrs.iter().filter(|a| common::ours(a)) {
         for item in &attr.meta {
-            if common::item_name(item) == "external" && item.value.is_none() {
+            if common::item_name(item) == "external" && matches!(item.kind, MetaKind::Flag) {
                 found = Some(item);
             } else {
                 others.push(item);
@@ -500,20 +494,24 @@ fn variant_struct(
             match key.as_str() {
                 "name" | "alias" | "alias_hidden" | "hide" | "deprecated"
                 | "deprecated_warn_at" | "deprecated_remove_at" => {}
-                "validate" if item.value.is_some() => {
+                "validate" if !matches!(item.kind, MetaKind::Flag) => {
                     if validate.is_some() {
                         return Err(error(item.name.span(), "`validate` is given twice"));
                     }
-                    validate = item.value.clone();
+                    validate = Some(
+                        item.value()
+                            .cloned()
+                            .ok_or_else(|| error(item.name.span(), "expected `=`"))?,
+                    );
                 }
                 "help" => options.push(MetaItem {
                     name: Ident::new("about", item.name.span()),
-                    value: item.value.clone(),
+                    kind: item.kind.clone(),
                     span: item.span,
                 }),
                 "long_help" => options.push(MetaItem {
                     name: Ident::new("long_about", item.name.span()),
-                    value: item.value.clone(),
+                    kind: item.kind.clone(),
                     span: item.span,
                 }),
                 _ => options.push(item.clone()),
@@ -526,22 +524,18 @@ fn variant_struct(
     if let Some(stated) = &stated {
         options.push(MetaItem {
             name: Ident::new("spec", variant.ident.span()),
-            value: Some(quote!(#stated)),
+            kind: MetaKind::Value(quote!(#stated)),
             span: variant.ident.span(),
         });
     }
-    let attrs: Vec<Attribute> = variant
+    let mut attrs: Vec<Attribute> = variant
         .attrs
         .iter()
         .filter(|a| a.path == "doc")
         .cloned()
         .collect();
-    let mut attrs = attrs;
-    attrs.push(Attribute {
-        path: "arg".into(),
-        meta: options,
-        span: variant.span,
-    });
+    let arg = quote_spanned!(variant.span=> #[arg(#(#options),*)]);
+    attrs.extend(parse_stream(arg, attributes).map_err(|_| error(variant.span, "invalid options"))?);
     let derived = DeriveInput {
         span: variant.span,
         attrs,
@@ -552,24 +546,7 @@ fn variant_struct(
     };
     let args = crate::args::expand(&derived)?;
     let plain = fields.iter().map(|field: &Field| {
-        let attrs = field.attrs.iter().filter(|a| a.path == "cfg").map(|attr| {
-            let path = Ident::new(&attr.path, attr.span);
-            let metas = attr.meta.iter().map(|item| {
-                let name = &item.name;
-                match item.value.as_ref().and_then(|v| v.clone().into_iter().next()) {
-                    Some(TokenTree::Group(group)) => {
-                        let inner = group.stream();
-                        quote!(#name(#inner))
-                    }
-                    Some(_) => {
-                        let value = item.value.as_ref().unwrap();
-                        quote!(#name = #value)
-                    }
-                    None => quote!(#name),
-                }
-            });
-            quote!(#[#path(#(#metas),*)])
-        });
+        let attrs = field.attrs.iter().filter(|a| a.path == "cfg");
         let ident = field.ident.as_ref().expect("a named field");
         let ty = type_tokens(&field.ty);
         quote!(#(#attrs)* #ident: #ty)

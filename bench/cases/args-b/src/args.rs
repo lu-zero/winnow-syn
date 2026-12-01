@@ -9,7 +9,7 @@
 use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use std::collections::HashSet;
-use winnow_syn::attrs::{unquote, Attribute, MetaItem};
+use winnow_syn::attrs::{unquote, Attribute, MetaItem, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field as SynField, Fields};
 use winnow_syn::emit::{self, type_tokens};
 use winnow_syn::generics::Generics;
@@ -39,27 +39,17 @@ fn tokens(item: &MetaItem) -> TokenStream {
     common::value_tokens(item)
 }
 
-/// Whether this item has a top-level parenthesised value (`key(...)`).
-fn parenthesized(tokens: &TokenStream) -> bool {
-    matches!(
-        tokens.clone().into_iter().next(),
-        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-    )
+/// The contents of `key(...)`.
+fn list_contents(item: &MetaItem) -> Option<TokenStream> {
+    match &item.kind {
+        MetaKind::List(group) => Some(group.stream()),
+        MetaKind::Flag | MetaKind::Value(_) => None,
+    }
 }
 
-fn group_contents(tokens: &TokenStream) -> Option<TokenStream> {
-    let mut iter = tokens.clone().into_iter();
-    let group = match iter.next()? {
-        TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis => g,
-        _ => return None,
-    };
-    iter.next().is_none().then(|| group.stream())
-}
-
-/// Tokens after `key =` (the parenthesised group is handled separately).
+/// The tokens after `key =`.
 fn eq_value(item: &MetaItem) -> Option<TokenStream> {
-    let value = tokens(item);
-    (item.value.is_some() && !parenthesized(&value)).then_some(value)
+    item.value().cloned()
 }
 
 fn first_span(tokens: &TokenStream, fallback: Span) -> Span {
@@ -331,7 +321,7 @@ fn opt_char(c: Option<char>) -> TokenStream2 {
 /// `alias = "x"` or `alias("x", "y")`, with `env!` allowed in each name.
 fn aliases(item: &MetaItem) -> Result<Vec<String>> {
     let value = tokens(item);
-    if let Some(inner) = group_contents(&value) {
+    if let Some(inner) = list_contents(item) {
         let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
         parts
             .iter()
@@ -395,7 +385,7 @@ fn text_lit(stream: &TokenStream, fallback: Span) -> Result<(String, Span)> {
 /// `short_alias = 'x'` or `short_alias('x', 'y')`.
 fn letters(item: &MetaItem) -> Result<Vec<char>> {
     let value = tokens(item);
-    if let Some(inner) = group_contents(&value) {
+    if let Some(inner) = list_contents(item) {
         let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
         let result: Vec<char> = parts
             .iter()
@@ -430,7 +420,7 @@ fn letters(item: &MetaItem) -> Result<Vec<char>> {
 /// `key("a", "b", message = "…")` or `key = "a"`.
 fn related(item: &MetaItem) -> Result<Vec<(String, Option<String>)>> {
     let value = tokens(item);
-    if let Some(inner) = group_contents(&value) {
+    if let Some(inner) = list_contents(item) {
         let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
         let mut names = Vec::new();
         let mut message = None;
@@ -463,7 +453,7 @@ fn related(item: &MetaItem) -> Result<Vec<(String, Option<String>)>> {
 /// `key("text", name = "…", …)`: the text and what each named option is given.
 fn titled<const N: usize>(item: &MetaItem, names: [&str; N]) -> Result<(String, [String; N])> {
     let value = tokens(item);
-    let inner = group_contents(&value)
+    let inner = list_contents(item)
         .ok_or_else(|| err(item.name.span(), "expected a parenthesised value"))?;
     let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
     let mut iter = parts.iter().filter(|part| !part.is_empty());
@@ -1768,7 +1758,7 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                 options.disable_help_subcommand = true;
             } else if is(item, "output") {
                 // Only documentation builds read these.  Still check the shape.
-                let inner = group_contents(&tokens(item))
+                let inner = list_contents(item)
                     .ok_or_else(|| err(item.name.span(), "expected `output(\"name\", ...)`"))?;
                 let parts =
                     winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
@@ -1795,7 +1785,7 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                     }
                 }
             } else if is(item, "exit_code") {
-                let inner = group_contents(&tokens(item))
+                let inner = list_contents(item)
                     .ok_or_else(|| err(item.name.span(), "expected `exit_code(n, \"meaning\")`"))?;
                 let parts =
                     winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
@@ -1811,7 +1801,7 @@ fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
                     text_lit(&stream, item.name.span())?;
                 }
             } else if is(item, "group") {
-                let inner = group_contents(&tokens(item))
+                let inner = list_contents(item)
                     .ok_or_else(|| err(item.name.span(), "expected `group(\"name\", ...)`"))?;
                 let parts =
                     winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
@@ -1943,7 +1933,7 @@ const UNKNOWN_OPTION: &str = "unknown `arg` option; expected one of `short`, `lo
 // ---- field options ---------------------------------------------------------
 
 fn parse_choices(item: &MetaItem) -> Result<(Vec<String>, Vec<String>)> {
-    let inner = group_contents(&tokens(item))
+    let inner = list_contents(item)
         .ok_or_else(|| err(item.name.span(), "expected `choices(...)`"))?;
     let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
     let mut names = Vec::new();
@@ -2196,7 +2186,7 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "value_terminator") {
             value_terminator = Some(text_lit(&tokens(item), item.name.span())?.0);
         } else if is(item, "default_from") {
-            let inner = group_contents(&tokens(item)).ok_or_else(|| {
+            let inner = list_contents(item).ok_or_else(|| {
                 err(
                     item.name.span(),
                     "expected `default_from(field, …, function)`",
@@ -2233,7 +2223,7 @@ fn field(f: &SynField) -> Result<Field> {
         } else if is(item, "default_note") {
             default_note = Some(Said::read(&tokens(item), item.name.span())?);
         } else if is(item, "default_if") {
-            let inner = group_contents(&tokens(item))
+            let inner = list_contents(item)
                 .ok_or_else(|| ranged(item, "expected `default_if(\"--flag\", \"value\")` or `default_if(\"--flag\", \"its value\", \"value\")`"))?;
             let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
             let mut words = Vec::new();
@@ -2304,7 +2294,7 @@ fn field(f: &SynField) -> Result<Field> {
             }
         } else if is(item, "required_if") || is(item, "required_if_all") {
             let all = is(item, "required_if_all");
-            let inner = group_contents(&tokens(item))
+            let inner = list_contents(item)
                 .ok_or_else(|| err(item.name.span(), "expected a parenthesised value"))?;
             let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
             let mut words = Vec::new();
@@ -2335,7 +2325,7 @@ fn field(f: &SynField) -> Result<Field> {
                 required_ifs.push(condition);
             }
         } else if is(item, "requires_if") {
-            let inner = group_contents(&tokens(item))
+            let inner = list_contents(item)
                 .ok_or_else(|| err(item.name.span(), "expected a parenthesised value"))?;
             let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
             let mut words = Vec::new();

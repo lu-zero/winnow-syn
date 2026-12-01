@@ -100,8 +100,8 @@ pub struct VariantArgs {
 }
 
 fn value_tokens(item: &crate::attrs::MetaItem) -> Result<TokenStream, SpanError> {
-    item.value
-        .clone()
+    item.value()
+        .cloned()
         .ok_or_else(|| SpanError::new(item.name.span(), "expected a value"))
 }
 
@@ -114,7 +114,7 @@ fn set_once<T>(slot: &mut Option<T>, value: T, span: Span) -> Result<(), SpanErr
 }
 
 fn set_flag(slot: &mut bool, item: &crate::attrs::MetaItem) -> Result<(), SpanError> {
-    if item.value.is_some() {
+    if !matches!(item.kind, crate::attrs::MetaKind::Flag) {
         return Err(SpanError::new(
             item.name.span(),
             "flag does not take a value",

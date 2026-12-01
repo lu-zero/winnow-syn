@@ -65,7 +65,7 @@ fn literal_text(item: &MetaItem) -> Option<String> {
     if let Some(text) = item.unquoted() {
         return Some(text.to_string());
     }
-    let mut iter = item.value.clone()?.into_iter();
+    let mut iter = item.value()?.clone().into_iter();
     if !matches!(iter.next(), Some(TokenTree::Ident(ref id)) if id == "env") {
         return None;
     }
@@ -94,7 +94,7 @@ fn help_value(item: &MetaItem) -> Result<(String, Option<TokenStream>)> {
             .replace('\n', " ");
         return Ok((text, None));
     }
-    let tokens = common::value_tokens(item);
+    let tokens = item.value().cloned().unwrap_or_default();
     if tokens.is_empty() {
         return Err(Error::new(
             common::value_span(item),

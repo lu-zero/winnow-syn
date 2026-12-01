@@ -2,7 +2,7 @@
 
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{quote, quote_spanned};
-use winnow_syn::attrs::{Attribute, MetaItem};
+use winnow_syn::attrs::{Attribute, MetaItem, MetaKind};
 use winnow_syn::derive::DeriveInput;
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::{SharedStr, TokenStream};
@@ -93,7 +93,7 @@ pub fn about(attrs: &[Attribute]) -> String {
     let mut out = String::new();
     for attr in attrs.iter().filter(|a| a.path == "doc") {
         for item in &attr.meta {
-            if let Some((value, _)) = item.value.as_ref().and_then(literal_string) {
+            if let Some((value, _)) = item.value().and_then(literal_string) {
                 if out.is_empty() && value.trim().is_empty() {
                     continue;
                 }
@@ -124,6 +124,15 @@ pub fn split_for_impl(g: &Generics) -> (TokenStream2, TokenStream2, TokenStream2
     winnow_syn::emit::generics_for_impl(g)
 }
 
+/// The tokens after `key =`, or the group of `key(...)`.
+pub fn argument(item: &MetaItem) -> TokenStream {
+    match &item.kind {
+        MetaKind::Flag => TokenStream::new(),
+        MetaKind::Value(value) => value.clone(),
+        MetaKind::List(group) => quote!(#group),
+    }
+}
+
 /// Every value a field or variant can be named by, from `name`/`alias` and
 /// `alias("...", ...)` / `alias_hidden(...)`.
 pub fn spellings(attrs: &[Attribute], default: String) -> (Vec<String>, Vec<String>) {
@@ -134,16 +143,16 @@ pub fn spellings(attrs: &[Attribute], default: String) -> (Vec<String>, Vec<Stri
         for item in &attr.meta {
             match item_name(item).as_str() {
                 "name" => {
-                    if let Some((s, _)) = item.value.as_ref().and_then(literal_string) {
+                    if let Some((s, _)) = item.value().and_then(literal_string) {
                         explicit = Some(s);
                     }
                 }
                 "alias" | "alias_hidden" => {
                     let target = if item_name(item) == "alias_hidden" { &mut hidden } else { &mut names };
-                    if let Some((s, _)) = item.value.as_ref().and_then(literal_string) {
+                    if let Some((s, _)) = item.value().and_then(literal_string) {
                         target.push(s);
-                    } else if let Some(tokens) = item.value.as_ref() {
-                        for tt in tokens.clone() {
+                    } else {
+                        for tt in argument(item) {
                             if let TokenTree::Group(g) = tt {
                                 let mut iter = g.stream().into_iter();
                                 while let Some(TokenTree::Literal(lit)) = iter.next() {

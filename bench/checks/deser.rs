@@ -29,7 +29,38 @@ struct Envelope<'a> {
     events: Vec<Event>,
 }
 
+#[derive(Debug, derive_under_test::Serialize, derive_under_test::Deserialize)]
+#[deser(tag = "type")]
+enum Tagged {
+    Item {
+        #[deser(rename(serialize = "out", deserialize = "in"))]
+        renamed: u32,
+        #[deser(default = (1, 2).0)]
+        defaulted: u32,
+    },
+}
+
+#[derive(Debug, derive_under_test::Deserialize)]
+struct Defaults {
+    #[deser(default = (3, 4).1)]
+    value: u32,
+}
+
 fn main() {
+    let tagged = Tagged::Item { renamed: 1, defaulted: 5 };
+    println!("{}", deser_json::to_string(&tagged).unwrap());
+    for input in [
+        r#"{"type":"Item","in":2}"#,
+        r#"{"type":"Item","in":2,"defaulted":3}"#,
+        r#"{"type":"Item","out":2}"#,
+    ] {
+        match deser_json::from_str::<Tagged>(input) {
+            Ok(value) => println!("{value:?}"),
+            Err(error) => println!("error: {error}"),
+        }
+    }
+    println!("{:?}", deser_json::from_str::<Defaults>("{}").unwrap());
+
     let envelope = Envelope {
         account: Account { account_id: 7, balance: 1.5, is_closed: true, internal: 9 },
         note: Some("hi"),

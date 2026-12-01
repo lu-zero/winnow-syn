@@ -10,15 +10,14 @@
 //! helpers in `__deser::__derive`, exactly like deser-derive does.
 
 use crate::deser_attrs::{DeserAttrs, Level, Name, TypeDefault, VariantName};
-use proc_macro2::{Punct, Spacing};
 use quote::{quote, quote_spanned};
 use std::collections::HashSet;
-use winnow_syn::attrs::{Attribute, MetaItem};
+use winnow_syn::attrs::Attribute;
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
 pub use winnow_syn::emit::*;
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::ty::Type;
-use winnow_syn::{Delimiter, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
+use winnow_syn::{Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
 
 /// Result type for code generation.  Errors carry the span of the offending
 /// input token so a proc macro can turn them into a compile error.
@@ -59,24 +58,12 @@ pub fn expand_both(input: &DeriveInput) -> CodegenResult<TokenStream> {
     Ok(quote! { #ser #de })
 }
 
-/// `#[deser(...)]` attributes are collected into one meta list so that the
-/// frozen parser's duplicate checks work across several attributes.
+/// The `#[deser(...)]` attributes of one item.
 pub(crate) fn attrs_at(attrs: &[Attribute], level: Level, span: Span) -> CodegenResult<DeserAttrs> {
-    let mut inner = TokenStream::new();
-    for (index, attr) in attrs.iter().filter(|a| is_deser_path(&a.path)).enumerate() {
-        if index > 0 {
-            let mut comma = Punct::new(',', Spacing::Alone);
-            comma.set_span(attr.span);
-            inner.extend(std::iter::once(TokenTree::Punct(comma)));
-        }
-        inner.extend(meta_tokens(&attr.meta));
-    }
-    let parsed = DeserAttrs::parse(inner, level).map_err(|mode| match mode.into_inner() {
+    DeserAttrs::from_attrs(attrs, level).map_err(|mode| match mode.into_inner() {
         Ok(err) => err,
         Err(_) => SpanError::new(span, "incomplete deser attribute"),
-    })?;
-    let _ = span;
-    Ok(parsed)
+    })
 }
 
 /// Container attributes, parsed at container level.
@@ -107,39 +94,6 @@ pub(crate) fn field_attrs(field: &Field) -> CodegenResult<DeserAttrs> {
 
 pub(crate) fn variant_attrs(variant: &Variant) -> CodegenResult<DeserAttrs> {
     attrs_at(&variant.attrs, Level::Variant, variant.span)
-}
-
-fn is_deser_path(path: &str) -> bool {
-    path == "deser" || path.ends_with("::deser")
-}
-
-/// Rebuild the inner tokens of `#[deser(...)]` from the attribute AST.  A
-/// nested `key(...)` group is kept as a group (the grammar stores it in
-/// `MetaItem::value`); a `key = value` item gets its `=` back.
-fn meta_tokens(items: &[MetaItem]) -> TokenStream {
-    let mut out = TokenStream::new();
-    for (index, item) in items.iter().enumerate() {
-        if index > 0 {
-            let mut comma = TokenTree::Punct(Punct::new(',', Spacing::Alone));
-            comma.set_span(item.name.span());
-            out.extend(std::iter::once(comma));
-        }
-        let name = &item.name;
-        match item.value.as_ref() {
-            None => out.extend(quote! { #name }),
-            Some(value)
-                if value
-                    .clone()
-                    .into_iter()
-                    .next()
-                    .is_some_and(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)) =>
-            {
-                out.extend(quote! { #name #value })
-            }
-            Some(value) => out.extend(quote! { #name = #value }),
-        }
-    }
-    out
 }
 
 /// Attributes deser rejects with a hint are rejected by the derive too.

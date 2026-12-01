@@ -14,12 +14,13 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 
 ## Current status (authoritative)
 
-- [x] Grammar, derive input: compared with syn 3.0.6 on 153,575 items that
+- [x] Grammar, derive input: compared with syn 3.0.6 on 153,571 items that
       carry a derive, from the latest version of each crate in the local
-      registry. `derive_input_with_helpers` accepts 153,568 and none differ,
+      registry. `derive_input_with_helpers` accepts 153,564 and none differ,
       allowing for the two decisions below. The 7 rejections have attributes on
       generic parameters. The comparison covers generics, field names and
-      types, variants and discriminants, but not attribute contents.
+      types, variants, discriminants and the exact tokens of every attribute,
+      but not how attributes are split into entries.
 - [~] Grammar, the rest: on 86 crates (1.12M lines), 265,793 of 265,796 types
       round-trip and the other 3 only lose parameter names, which is one of
       those decisions. 98.57% of outermost
@@ -36,6 +37,12 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
       new features and a changed internal trait keep `args-a` and `args-b` from
       building with it. Also test a const parameter default, which `args-syn`
       changes.
+- [ ] Qualified names inside attributes: `MetaItem` only keeps the last
+      segment, so the deser ports read `#[deser(foo::skip)]` as `skip` and
+      leave the field out. syn rejects it.
+- [ ] Attribute forms that syn rejects: of 108 that were tried with the
+      winnow-args derive, 21 are still accepted by `args-a` or `args-b`. For
+      example, `long("x")` is read as `long`, which loses the name.
 - [ ] The deser conformance test is reported as passed when the deser checkout
       is missing, and only needs one attribute and one item to parse.
 - [x] Semantics and codegen: direction filtering, level/kind validation,
@@ -180,6 +187,8 @@ changes the harness.
 
 ### Attributes (the `attr.rs` surface)
 
+- [x] Attributes keep their original tokens, including those of other macros.
+      Entries keep their form: `name`, `name = value` or `name(...)`
 - [x] Outer and inner `#`/`#!` attributes, attribute paths with `::`
 - [x] Meta list entries: flags, `key = value`, and nested `key(...)` groups
       (needed by `bound(T: Clone)`), trailing commas, raw token values

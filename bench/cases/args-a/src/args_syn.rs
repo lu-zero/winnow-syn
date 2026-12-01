@@ -6,6 +6,7 @@
 use proc_macro2::{Delimiter, Group, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::ToTokens;
 use std::marker::PhantomData;
+use winnow_syn::attrs::MetaKind;
 use winnow_syn::TokenStream;
 
 pub use crate::common::Error;
@@ -925,24 +926,15 @@ pub struct Meta<'a> {
 
 impl<'a> Meta<'a> {
     pub fn new(item: &winnow_syn::attrs::MetaItem) -> Self {
-        let value = item.value.clone();
-        let mut input_tokens = TokenStream2::new();
-        if let Some(tokens) = &value {
-            let is_group = matches!(
-                tokens.clone().into_iter().next(),
-                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-            );
-            if !is_group {
-                input_tokens.extend(std::iter::once(TokenTree::Punct(proc_macro2::Punct::new(
-                    '=',
-                    proc_macro2::Spacing::Alone,
-                ))));
-            }
-            input_tokens.extend(tokens.clone());
-        }
-        let end_span = value
-            .as_ref()
-            .and_then(|tokens| tokens.clone().into_iter().last())
+        let input_tokens = match &item.kind {
+            MetaKind::Flag => TokenStream2::new(),
+            MetaKind::Value(value) => quote::quote!(= #value),
+            MetaKind::List(group) => quote::quote!(#group),
+        };
+        let end_span = input_tokens
+            .clone()
+            .into_iter()
+            .last()
             .map(|tt| tt.span())
             .unwrap_or(item.name.span());
         let input = ParseStream::new(input_tokens, item.name.span());
@@ -951,7 +943,7 @@ impl<'a> Meta<'a> {
             path: MetaPath {
                 ident: item.name.clone(),
             },
-            value,
+            value: item.value().cloned(),
             full_span: item.span,
             end_span,
         }
@@ -963,15 +955,8 @@ impl<'a> Meta<'a> {
 
     pub fn value(&self) -> Result<ParseStream<'a>> {
         match &self.value {
-            Some(tokens)
-                if !matches!(
-                    tokens.clone().into_iter().next(),
-                    Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-                ) =>
-            {
-                Ok(ParseStream::new(tokens.clone(), self.path.ident.span()))
-            }
-            _ => Err(error(self.path.ident.span(), "expected a value")),
+            Some(tokens) => Ok(ParseStream::new(tokens.clone(), self.path.ident.span())),
+            None => Err(error(self.path.ident.span(), "expected a value")),
         }
     }
 

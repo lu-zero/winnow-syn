@@ -61,7 +61,7 @@ fn about(attrs: &[Attribute]) -> String {
     let mut out = String::new();
     for attr in attrs.iter().filter(|a| a.path == "doc") {
         for item in &attr.meta {
-            if let Some(value) = item.value.as_ref().and_then(|v| {
+            if let Some(value) = item.value().and_then(|v| {
                 let mut iter = v.clone().into_iter();
                 match iter.next()? {
                     TokenTree::Literal(lit) => {
@@ -115,9 +115,7 @@ fn container(input: &DeriveInput) -> Result<(Case, bool, String), SpanError> {
             match item_name(item).as_str() {
                 "ignore_case" => ignore_case = true,
                 "rename_all" => {
-                    let value = item
-                        .value
-                        .as_ref()
+                    let value = item.value()
                         .and_then(|v| common::literal_string(v));
                     case = match value.as_ref().map(|(s, _)| s.as_str()) {
                         Some("kebab-case") => Case::Kebab,
@@ -135,7 +133,7 @@ fn container(input: &DeriveInput) -> Result<(Case, bool, String), SpanError> {
                     };
                 }
                 "spec" => {
-                    spec_name = item.value.as_ref().and_then(|v| {
+                    spec_name = item.value().and_then(|v| {
                         let mut iter = v.clone().into_iter();
                         match iter.next()? {
                             TokenTree::Literal(lit) => {
@@ -184,7 +182,7 @@ fn variant_info(variant: &Variant, case: Case, ident: &winnow_syn::Ident) -> Res
     for attr in variant.attrs.iter().filter(|a| ours(a)) {
         for item in &attr.meta {
             let value_str = || {
-                item.value.as_ref().and_then(|v| {
+                item.value().and_then(|v| {
                     let mut iter = v.clone().into_iter();
                     match iter.next()? {
                         TokenTree::Literal(lit) => {
@@ -200,8 +198,8 @@ fn variant_info(variant: &Variant, case: Case, ident: &winnow_syn::Ident) -> Res
                 "alias" => {
                     if let Some(s) = value_str() {
                         aliases.push(s);
-                    } else if let Some(tokens) = item.value.as_ref() {
-                        for tt in tokens.clone() {
+                    } else {
+                        for tt in common::argument(item) {
                             if let TokenTree::Literal(lit) = tt {
                                 let s = lit.to_string();
                                 if let Some(s) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
@@ -212,20 +210,18 @@ fn variant_info(variant: &Variant, case: Case, ident: &winnow_syn::Ident) -> Res
                     }
                 }
                 "alias_hidden" => {
-                    if let Some(tokens) = item.value.as_ref() {
-                        for tt in tokens.clone() {
-                            if let TokenTree::Literal(lit) = tt {
-                                let s = lit.to_string();
-                                if let Some(s) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-                                    hidden.push(s.to_string());
-                                }
+                    for tt in common::argument(item) {
+                        if let TokenTree::Literal(lit) = tt {
+                            let s = lit.to_string();
+                            if let Some(s) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                                hidden.push(s.to_string());
                             }
                         }
                     }
                 }
                 "hide" => hide = true,
                 "help" => {
-                    let tokens = item.value.as_ref().ok_or_else(|| {
+                    let tokens = item.value().ok_or_else(|| {
                         SpanError::new(item.name.span(), "expected a help expression")
                     })?;
                     help = Some(quote!(#tokens));

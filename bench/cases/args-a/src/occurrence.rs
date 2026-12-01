@@ -3,7 +3,7 @@
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
 use std::collections::HashMap;
-use winnow_syn::attrs::MetaItem;
+use winnow_syn::attrs::{MetaItem, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
 use winnow_syn::emit::{type_tokens, unraw};
 use winnow_syn::ty::{PathSegment, Type};
@@ -101,10 +101,10 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                             Error::new(item.name.span(), "expected a character literal")
                         })?);
                     }
-                    "long" => match item.value.as_ref() {
-                        None => longs.push(kebab_case(&unraw(&ident.to_string()))),
-                        Some(value) => {
-                            let name = unquote(value).ok_or_else(|| {
+                    "long" => match &item.kind {
+                        MetaKind::Flag => longs.push(kebab_case(&unraw(&ident.to_string()))),
+                        MetaKind::Value(_) | MetaKind::List(_) => {
+                            let name = string_value(item).ok_or_else(|| {
                                 Error::new(item.name.span(), "expected a string literal")
                             })?;
                             longs.push(name);
@@ -740,14 +740,11 @@ fn kebab_case(ident: &str) -> String {
 
 /// `alias = "x"` or `alias("x", "y")`.
 fn aliases(item: &MetaItem) -> Vec<String> {
-    let Some(tokens) = item.value.as_ref() else {
-        return Vec::new();
-    };
-    if let Some(s) = unquote(tokens) {
+    if let Some(s) = string_value(item) {
         return vec![s];
     }
     let mut out = Vec::new();
-    for tt in tokens.clone() {
+    for tt in common::argument(item) {
         if let TokenTree::Group(g) = tt {
             for value in g.stream() {
                 if let TokenTree::Literal(lit) = value {
@@ -762,7 +759,7 @@ fn aliases(item: &MetaItem) -> Vec<String> {
 }
 
 fn string_value(item: &MetaItem) -> Option<String> {
-    item.value.as_ref().and_then(unquote)
+    item.value().and_then(unquote)
 }
 
 /// Unquote a string literal, including `\u{...}` escapes (which winnow-syn's
@@ -828,7 +825,7 @@ fn unquote(tokens: &TokenStream) -> Option<String> {
 
 /// The value of a character literal such as `short = 'o'`.
 fn char_value(item: &MetaItem) -> Option<char> {
-    let mut iter = item.value.as_ref()?.clone().into_iter();
+    let mut iter = item.value()?.clone().into_iter();
     let lit = match iter.next()? {
         TokenTree::Literal(lit) => lit,
         _ => return None,

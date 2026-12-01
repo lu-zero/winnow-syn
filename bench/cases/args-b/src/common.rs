@@ -6,7 +6,7 @@
 
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{quote, quote_spanned};
-use winnow_syn::attrs::{unquote, unquote_char, Attribute, MetaItem};
+use winnow_syn::attrs::{unquote, unquote_char, Attribute, MetaItem, MetaKind};
 use winnow_syn::derive::{DeriveInput, Field, Variant};
 use winnow_syn::emit::apply_variant_style;
 use winnow_syn::ty::Type;
@@ -71,28 +71,32 @@ pub fn item_name(item: &MetaItem) -> String {
 }
 
 pub fn has_value(item: &MetaItem) -> bool {
-    item.value.is_some()
+    !matches!(item.kind, MetaKind::Flag)
 }
 
-/// Raw tokens after `key =` or inside `key(...)`.
+/// The tokens after `key =`, or the group of `key(...)`.
 pub fn value_tokens(item: &MetaItem) -> TokenStream {
-    item.value.clone().unwrap_or_default()
+    match &item.kind {
+        MetaKind::Flag => TokenStream::new(),
+        MetaKind::Value(value) => value.clone(),
+        MetaKind::List(group) => quote!(#group),
+    }
 }
 
 /// The first token's span, for diagnostics that point at a value literal.
 pub fn value_span(item: &MetaItem) -> Span {
-    item.value
-        .as_ref()
-        .and_then(|v| v.clone().into_iter().next())
+    value_tokens(item)
+        .into_iter()
+        .next()
         .map(|tt| tt.span())
         .unwrap_or(item.name.span())
 }
 
 /// The last token's span, for ranged diagnostics over a whole meta item.
 pub fn item_end_span(item: &MetaItem) -> Span {
-    item.value
-        .as_ref()
-        .and_then(|v| v.clone().into_iter().last())
+    value_tokens(item)
+        .into_iter()
+        .last()
         .map(|tt| tt.span())
         .unwrap_or(item.name.span())
 }
