@@ -317,7 +317,7 @@ pub fn parse_stream<T>(
 pub mod attrs;
 #[cfg(feature = "derive")]
 pub mod derive;
-#[cfg(feature = "expr")]
+#[cfg(feature = "types")]
 pub mod emit;
 #[cfg(feature = "diagnostics")]
 pub mod error;
