@@ -38,7 +38,8 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-{case} = "1"
+# The only version in the case's vendored source.
+{case} = "*"
 
 [profile.optimized]
 inherits = "release"
@@ -307,7 +308,7 @@ class Runtime:
         )
         if result.returncode != 0:
             raise SystemExit(f"building the runtime crates failed:\n{result.stderr[-3000:]}")
-        wanted = {"deser", "deser_json", "winnow_args"}
+        wanted = {"deser", "deser_json", "thiserror", "winnow_args"}
         externs, directories = {}, set()
         for message in map(json.loads, result.stdout.splitlines()):
             if message["reason"] != "compiler-artifact":

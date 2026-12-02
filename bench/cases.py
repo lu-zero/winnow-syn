@@ -54,6 +54,8 @@ CASES = [
     Case("deser-syn", "deser", released="deser-derive-0.10.2", **SYN),
     Case("deser-a", "deser", **LIBRARY),
     Case("deser-b", "deser", **LIBRARY),
+    Case("thiserror-syn", "thiserror", released="thiserror-impl-2.0.21", **SYN),
+    Case("thiserror-b", "thiserror", **LIBRARY),
     Case("probe-syn", "probe", **SYN),
     Case(
         "probe-compat", "probe", parser=("winnow", "winnow_syn_compat"),

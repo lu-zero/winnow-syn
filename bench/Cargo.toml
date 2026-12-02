@@ -11,5 +11,6 @@ members = [
     "cases/deser-b",
     "cases/probe-compat",
     "cases/probe-syn",
+    "cases/thiserror-b",
     "runtime",
 ]
