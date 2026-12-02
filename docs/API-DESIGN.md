@@ -129,91 +129,111 @@ pub enum MetaKind {
 }
 ```
 
-**Proposed first:** give `Attribute` the same shape as an entry, and parse its
-arguments only when the derive asks for them. This comes from what
-[`thiserror` needs](./ROADMAP.md#what-thiserror-needs):
+**Proposed:** an attribute's arguments are read by the derive's own winnow
+parser, written with ordinary combinators as in
+[section 1](#1-parsing-one-entry-point-ordinary-combinators). The library keeps
+the tokens and supplies small parsers. It has no entry type, no callback and no
+list of entries split in advance.
 
 ```rust
 pub struct Attribute {
-    pub path: AttrPath,      // was text
-    pub kind: MetaKind,      // Flag, Value or List; replaces `meta`
-    pub tokens: TokenStream,
+    pub path: AttrPath,
     pub span: Span,
-    // private: the result of `entries`
+    // private: all of `#[...]` as written, and the arguments as tokens it owns
 }
 
 impl Attribute {
-    /// The arguments as a list of entries, parsed the first time.
-    pub fn entries(&self) -> Result<&[MetaItem]>;
-    /// All arguments, with the derive's own grammar.
-    pub fn parse_args<T>(&self, parser: impl FnOnce(&mut Input<'_>) -> Result<T>)
-        -> Result<T>;
+    /// `#[path]`, `#[path = ...]` or `#[path(...)]`.
+    pub fn kind(&self) -> MetaKind;
+    /// The tokens inside `(...)`, all read by `parser`. An error for the other forms.
+    pub fn parse_args<'a, T>(&'a self, parser: impl Parser<Input<'a>, T, SpanError>) -> Result<T>;
 }
+
+// Small parsers for the pieces every attribute grammar has:
+pub fn key(input: &mut Input<'_>) -> Result<Key>;      // an option's name
+pub fn eq<'a, T>(value: impl Parser<Input<'a>, T, SpanError>) -> impl Parser<Input<'a>, T, SpanError>;
+pub fn parens<'a, T>(inner: impl Parser<Input<'a>, T, SpanError>) -> impl Parser<Input<'a>, T, SpanError>;
+// Values use the typed parsers that exist: lit_str, ty, path, expr.
 ```
 
-- **Form:** `#[source]`, `#[source()]` and `#[source = 1]` are different, so a
-  derive can accept one and reject or ignore the others. `List` keeps its
-  delimiter, because an attribute can also use `[…]` and `{…}`.
-- **Both methods need a list.** For `#[error]` and `#[error = "x"]`, they return
-  an error at the path. Both also have to read all of the arguments.
-- **`entries` keeps its result**, so a derive can read an attribute many times,
-  as `deser-b` does, and borrow the entries, as `args-a` and `args-b` do. It
-  needs a `OnceCell`, whose cost has to be measured. `parse_args` does not keep
-  anything.
-- **`parse_args` takes a function or closure**, like `parse_stream`. Any winnow
-  parser works in a closure, without the lifetime problem in
-  [section 1](#1-parsing-one-entry-point-ordinary-combinators).
-- **Errors at the end of the arguments point to the closing delimiter.** A
-  `SpanError` at the end of its input has no token to point to and uses
-  `call_site`. It needs a private flag, so that these methods can replace the
-  span and `group_with` can do the same.
-- **`derive_input` accepts any attribute with a valid path and form**, also with
-  a leading `::`. `derive_input_with_helpers` and the special case for other
-  macros' attributes can go.
-
-**What changes for a derive:** a mistake in an attribute is only found when the
-derive reads it, as with syn. Code that does not handle the error of `entries`
-can still hide it, so each use in the four ports has to be checked. Today they
-read `meta` in 1 place in each deser port and in 17 in each args port, by text
-search. A derive also has to check the form: today `#[deser]` and
-`#[deser = "x"]` both give it a list of entries. What syn's derives do for each
-form has to be checked first.
-
-**Proposed for entries:** one method for each form that an option can have. Each one is an
-error for every other form, points at the entry, and must use all of its input.
-The caller gives the parser for the value, so the library does not decide which
-values exist:
+A derive writes the grammar of its options and gets them typed, in one pass:
 
 ```rust
-impl MetaItem {
-    pub fn expect_flag(&self) -> Result<()>;                        // skip
-    pub fn parse_value<T>(&self, parser: Parser<T>) -> Result<T>;   // rename = "x"
-    pub fn parse_list<T>(&self, parser: Parser<T>) -> Result<T>;    // bound(T: Clone)
-    pub fn parse_optional<T>(&self, parser: Parser<T>) -> Result<Option<T>>; // long, long = "x"
+enum Opt { Name(LitStr), Validate(TokenStream), Group(Vec<GroupOpt>), Skip }
+
+fn option(input: &mut Input<'_>) -> Result<Opt> {
+    dispatch! { key;
+        "name"     => cut_err(eq(lit_str)).map(Opt::Name),
+        "validate" => cut_err(eq(expr.take())).map(|t| Opt::Validate(tokens(t))),
+        "group"    => cut_err(parens(separated(0.., group_opt, ','))).map(Opt::Group),
+        "skip"     => empty.value(Opt::Skip),
+        _          => fail.context("unknown option"),
+    }
+    .parse_next(input)
+}
+
+let opts: Vec<Opt> = attr.parse_args(terminated(separated(0.., option, ','), opt(',')))?;
+```
+
+- **Each value ends where its own grammar ends.** `expr` stops at the comma
+  after `a < b`. A scan of tokens cannot: only the grammar tells a comparison
+  from generic arguments. The scan in `attrs.rs` goes away.
+- **`Attribute` owns its argument tokens**, so `parse_args` lends them for the
+  whole parse, and a parser can return slices of them (`expr.take()`).
+- **One pass gives typed options.** A derive that reads an attribute in many
+  places today parses it once into its own types. There is nothing to cache.
+- **Errors** come from `cut_err` after the key and from `.context`. Errors at
+  the end of the arguments point to the closing delimiter, as `parse_inside`
+  already does. A port that must match syn's wording maps them, as
+  `thiserror-b` already does.
+- **`derive_input` keeps every attribute whole.** `meta`, `MetaItem`, the
+  helper list of `derive_input_with_helpers` and the special case for other
+  macros' attributes go away. `doc_text` reads the `= "..."` form.
+- **Forms:** a derive that accepts `#[x]` or `#[x = ...]` reads `kind()`.
+
+**Checked against facet** ([its needs](./ROADMAP.md#what-facet-needs)): its
+derive cannot know the grammar of every option, because other crates declare
+them and they are checked in a later macro stage. So this design also needs:
+
+- **`opaque`**: the tokens of a value up to the next comma, for a derive that
+  forwards a value it does not know. It is a heuristic, so it is named and
+  documented, never the default. It should backtrack on a `<` without a `>`,
+  as unsynn does, which our scan does not.
+- **`key` returns an `AttrPath`**, so that `xml::ns` and `ns::key` dispatch on
+  both parts. A key that is a keyword, like facet's `where`, needs its own arm.
+- **`parse_args` works for any token input**, not only for attributes: facet
+  has about ten small proc macros whose input is generated tokens.
+
+facet's grammar written this way is short:
+
+```rust
+dispatch! { peek(key);
+    k if k.is("where") => preceded(key, rest).map(Entry::bounds),
+    _ => (key, opt(alt((parens(rest), eq(opaque))))).map(Entry::new),
 }
 ```
 
-`Parser<T>` stands for a winnow parser. Its exact type is an
-[open question](#open-questions), with the same limit on lifetimes as in
-[section 1](#1-parsing-one-entry-point-ordinary-combinators). The methods are
-generic, so the derive compiles a copy for each use, and their size and build
-time have to be measured.
+To decide before any code:
 
-A derive still matches on the name, so it decides what an unknown option means.
-A helper has to go through the entries of all its attributes, reject qualified
-names and repeated options, and collect the errors.
+- **One public input type.** Public parsers take `&[TokenTree]` and internal
+  ones a `TokenSlice`, with helpers that only convert. Choose one. This also
+  decides whether `keyword("x")` can be used as a parser for any lifetime.
+- **How `key` is matched in `dispatch!`** without allocating for each option.
+  Comparing an `Ident` with text can allocate in a proc macro. Prototype it.
+- **Build time.** Each derive compiles its grammar from generic combinators.
+  Measure it on `thiserror-b`, then on one derive of `args-b`, before the rest.
 
-**Not proposed any more:** lookups by name such as `attrs.string("arg",
-"rename")`. They return `None` for a missing option and for `rename("x")`, which
-hides the mistake. They also search all entries again for every option, and
-cannot report unknown ones.
+**Not proposed any more:**
 
-Next:
-
-- Use one set of types for `attrs` and `meta`. First find out why the ports do
-  not need the typed values in `meta`.
-- The ports accept both `deser` and `a::deser` as their attribute. With an
-  `AttrPath`, matching has to say which one it means.
+- Lookups by name such as `attrs.string("arg", "rename")`. They return `None`
+  for a missing option and for `rename("x")`, which hides the mistake. They
+  also search all entries again for every option, and cannot report unknown
+  ones.
+- Methods on entries (`expect_flag`, `parse_value`, ...) and a cached
+  `entries()`. They keep a library-owned list of entries split in advance.
+- A callback over entries, like syn's `parse_nested_meta`. It was tried (not
+  committed): it parsed every attribute twice, and needed extra methods because
+  its parser could not borrow the tokens.
 
 ### 3. Derive input: accessors for the shapes derives actually use
 
@@ -292,13 +312,11 @@ This rejects `long("x")`, but only because `has_value` is also true for a list.
 The `Args` derive uses `eq_value` instead, which is `None` for a list, and so it
 reads `long("x")` as `long`.
 
-Proposed, with the forms checked in one place (`string` is a parser):
+Proposed, as one arm of the derive's grammar. `long("x")` is an error at the
+`(`, because neither `= ...` nor the next `,` follows:
 
 ```rust
-"long" => longs.push(match item.parse_optional(string)? {
-    Some(name) => name,
-    None => common::Case::Kebab.apply(unraw(&ident.to_string())),
-}),
+"long" => opt(eq(lit_str)).map(Opt::Long),
 ```
 
 ## Open questions
@@ -310,12 +328,9 @@ Proposed, with the forms checked in one place (`string` is a parser):
    be parsed after it. It also cannot take the helper attribute names. The other
    choice is plain parsers with `parse_stream` or `parse_all`. Try both on the
    same code before choosing.
-2. **What type do the entry methods take:** a function pointer, a closure or a
-   `Parser`? A function pointer avoids a copy for each parser, but cannot
-   capture anything. Measure each one in a derive.
-3. **Where is the attribute loop:** in the derive, as now, or in the library?
-   The library could then always find duplicates and report all errors.
-4. **Can `item` replace the scanning in `open_enum.rs`** without losing any
+2. **Who finds repeated options?** With typed options, the derive can, when it
+   collects them. A library combinator for it needs a second caller first.
+3. **Can `item` replace the scanning in `open_enum.rs`** without losing any
    tokens? If not, what it cannot write back goes on the checklist.
 
 ## Steps
@@ -324,15 +339,17 @@ Each step is tested on **both** deser and args, so that it does not only fit
 one of them. **A derive's features never change to make a step work.**
 
 1. **Attribute types** (done): the form, the tokens and the whole name.
-2. **Parse arguments on request**, so that helper attributes can have any
-   grammar. This is step 1 of the [roadmap](./ROADMAP.md), which also says
-   which derives to port next. Agree on the types first.
+2. **Attribute grammars** ([section 2](#2-attributes-read-each-entry-once-in-the-form-it-must-have)),
+   so that helper attributes can have any grammar. This is step 1 of the
+   [roadmap](./ROADMAP.md). Agree on the types and the input type first, then
+   prototype `key` and measure the build time on `thiserror-b`.
 3. **Sort the open findings** into gap, API and port, starting with how often
    `deser-b` reads its attributes. Agree on the API before changing the ports.
-4. **Entry methods:** use them in one derive of `args-b` and in the attribute
-   parser of `deser-b`. Continue only if the code gets shorter, the checks
-   below pass, and the derive is not bigger or slower.
-5. **One attribute pass in `deser-b`**, with a typed result for code generation.
+4. **Grammars in the ports:** one derive of `args-b`, with winnow-args' tests
+   for a `<` in a closure, then the attribute parser of `deser-b`. Continue
+   only if the code gets shorter, the checks below pass, and the derive is not
+   bigger or slower.
+5. **The rest of `args-b` and `deser-b`**, each with one typed pass.
 6. **One attribute API, then generics, emission and diagnostics.** Delete each
    old function when nothing uses it any more.
 
