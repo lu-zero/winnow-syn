@@ -521,6 +521,11 @@ mod tests {
         {
             let expr = crate::expr::parse_expr("vec![1, 2]".parse().unwrap()).unwrap();
             assert_eq!(quote! { #expr }.to_string(), expr_tokens(&expr).to_string());
+            let source = "s.parse::<Vec<u8>>()";
+            let expr = crate::expr::parse_expr(source.parse().unwrap()).unwrap();
+            let expected: TokenStream = source.parse().unwrap();
+            let compact = |tokens: TokenStream| tokens.to_string().replace(' ', "");
+            assert_eq!(compact(expr_tokens(&expr)), compact(expected));
         }
 
         let g = parse_generics("<T> where T: 'static + Clone".parse().unwrap()).unwrap();

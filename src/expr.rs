@@ -329,6 +329,8 @@ pub enum Expr {
         recv: Box<Expr>,
         dot: Span,
         method: Ident,
+        /// The arguments of `::<...>`, empty without one.
+        turbofish: Vec<Type>,
         args: Vec<Expr>,
     },
     Field {
@@ -816,7 +818,7 @@ pub(crate) fn expr_path_type(input: &mut Input<'_>) -> Result<PathType> {
 }
 
 /// Index just past the `>` closing the `<` at `at`, if there is one.
-fn angle_end(input: &Input<'_>, at: usize) -> Option<usize> {
+pub(crate) fn angle_end(input: &Input<'_>, at: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (n, tt) in input.iter().enumerate().skip(at) {
         match tt {

@@ -160,11 +160,19 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             quote! { #func ( #(#args),* ) }
         }
         Expr::MethodCall {
-            recv, method, args, ..
+            recv,
+            method,
+            turbofish,
+            args,
+            ..
         } => {
             let recv = expr_tokens(recv);
+            let generics = (!turbofish.is_empty()).then(|| {
+                let types = turbofish.iter().map(type_tokens);
+                quote! { :: < #(#types),* > }
+            });
             let args = args.iter().map(expr_tokens);
-            quote! { #recv . #method ( #(#args),* ) }
+            quote! { #recv . #method #generics ( #(#args),* ) }
         }
         Expr::Field { base, member, .. } => {
             let base = expr_tokens(base);

@@ -91,6 +91,28 @@ fn peek_range(input: &Input<'_>) -> Option<(RangeOp, Span, usize)> {
     None
 }
 
+/// The `::<...>` after a method name, read with the path grammar as `name<...>`.
+fn method_turbofish(name: &Ident, input: &mut Input<'_>) -> Result<Vec<Type>> {
+    let starts = input.len() > 2
+        && is_punct(&input[0], ':')
+        && is_punct(&input[1], ':')
+        && is_punct(&input[2], '<');
+    if !starts {
+        return Ok(Vec::new());
+    }
+    let end = angle_end(input, 2).ok_or_else(|| SpanError::at(&&input[2..], "`>`"))?;
+    let tokens: Vec<TokenTree> = std::iter::once(TokenTree::Ident(name.clone()))
+        .chain(input[2..end].iter().cloned())
+        .collect();
+    let mut segment: Input<'_> = &tokens;
+    let mut path = crate::ty::path_type(&mut segment)?;
+    if !segment.is_empty() || path.segments.len() != 1 {
+        return Err(SpanError::at(&&input[2..], "generic arguments"));
+    }
+    *input = &input[end..];
+    Ok(path.segments.pop().map(|s| s.args).unwrap_or_default())
+}
+
 fn is_brace_group(tt: &TokenTree) -> bool {
     matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
 }
@@ -472,6 +494,7 @@ fn parse_postfix(input: &mut Input<'_>) -> Result<Expr> {
                 Some(TokenTree::Ident(i)) => {
                     let name = i.clone();
                     *input = &input[1..];
+                    let turbofish = method_turbofish(&name, input)?;
                     if input.first().is_some_and(|tt| {
                         matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)
                     }) {
@@ -480,9 +503,16 @@ fn parse_postfix(input: &mut Input<'_>) -> Result<Expr> {
                             recv: Box::new(expr),
                             dot,
                             method: name,
+                            turbofish,
                             args,
                         };
                         continue;
+                    }
+                    if !turbofish.is_empty() {
+                        return Err(SpanError::at(
+                            &*input,
+                            "`(` after the method's generic arguments",
+                        ));
                     }
                     Member::Named(name)
                 }
@@ -724,6 +754,37 @@ mod tests {
         match parse_expr(src.parse().unwrap()) {
             Ok(e) => e,
             Err(e) => panic!("failed: {src}: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn method_turbofish() {
+        let Expr::MethodCall { turbofish, .. } = p("s.collect::<Vec<_>>()") else {
+            panic!("expected a method call")
+        };
+        assert!(matches!(&turbofish[..], [Type::Path(path)] if path.segments[0].ident == "Vec"));
+        assert!(matches!(
+            p("s.parse::<u8>().map(|n| n)"),
+            Expr::MethodCall { .. }
+        ));
+        assert!(parse_expr("a.b::<u8>".parse().unwrap()).is_err());
+    }
+
+    /// An attribute value ends at its own comma, with a turbofish or a `<` anywhere in it.
+    #[test]
+    fn expressions_end_at_the_next_comma() {
+        for value in [
+            "|s: &str| if s.len() < 3 { s.parse::<u8>() } else { Ok(9) }",
+            "|s: &str| s.parse::<std::collections::BTreeMap<String, u8>>().map_err(|e| e.to_string())",
+            "|cli: &Below| if cli.n < 10 { Ok(()) } else { Err(Error::invalid(\"too big\")) }",
+            "move |a, b| a < b",
+            "{ s.parse::<u8>() }",
+        ] {
+            let tokens: Vec<TokenTree> = format!("{value}, next = 1").parse::<TokenStream>().unwrap().into_iter().collect();
+            let mut input: Input<'_> = &tokens;
+            crate::expr::expr(&mut input).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+            let rest: TokenStream = input.iter().cloned().collect();
+            assert_eq!(rest.to_string(), ", next = 1", "{value}");
         }
     }
 

@@ -430,11 +430,13 @@ impl TokenSpans for crate::expr::Expr {
                 recv,
                 dot,
                 method,
+                turbofish,
                 args,
             } => {
                 recv.collect_token_spans(out);
                 dot.collect_token_spans(out);
                 method.collect_token_spans(out);
+                turbofish.collect_token_spans(out);
                 args.collect_token_spans(out);
             }
             Expr::Field { base, dot, member } => {
