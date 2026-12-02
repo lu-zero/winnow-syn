@@ -133,6 +133,51 @@ Its UI tests check the text and position of errors, so the port tests these
 too. They need `trybuild`, and its tests also use `anyhow`, `ref-cast` and
 `rustversion`.
 
+### What `facet` needs
+
+From reading facet 0.46.5: `facet-macros-impl` (12,506 lines), `facet-macro-parse`
+(2,088), `facet-macro-types` (983) and `facet-macros` (176). It is built on
+**unsynn 0.3**, not syn, so the port is compared with a lighter parser than in
+the other steps.
+
+How it reads `#[facet(...)]`, in two stages:
+
+1. **The derive** splits each attribute into entries of namespace, key and
+   argument tokens, without knowing their grammar: `sensitive`,
+   `rename = "x"`, `xml::ns = "..."`, `args::short = 'v'`, `invariants(f)`,
+   `where T: Clone`. Its unsynn grammar is `Option<Ident ::> Ident` then
+   `(...)`, or `=` and a value up to the next comma, or `where` and the rest.
+   It reads a few built-in keys itself, as text: `rename` is
+   `args.to_string().trim_matches('"')`, so `rename = foo` is accepted too.
+   It emits every entry as a macro call, `::facet::__attr!(...)` or
+   `::facet::__ext!(ns::key { ... })`.
+2. **The grammar** of each namespace is declared as Rust types with
+   `define_attr_grammar!` in the crate that owns the namespace (facet's own
+   `builtin` is one). The proc macro `__make_parse_attr` compiles it into a
+   `macro_rules!` dispatcher, which calls the proc macros `__dispatch_attr`,
+   `__build_struct_fields`, `__attr_error` and others. Most values are passed
+   to rustc as expressions, checked by type in the generated code: only
+   strings, `char`, `bool` and integers are read by the macros.
+
+| need | winnow-syn today |
+|---|---|
+| **the end of a value whose grammar the derive does not know**, because it is declared in another crate | The comma scan in `attrs.rs`. unsynn's `VerbatimUntil<Comma>` skips `<...>` too, but backtracks when no `>` follows, so `a < b, c` ends at the comma there and not in our scan. Both take `a < b, c > d` as one value. |
+| keys with a namespace (`xml::ns`), and `where` as a key | `AttrPath` has the namespace. A keyword key needs a check. |
+| about ten small proc macros whose input is generated tokens (`__ext`, `__dispatch_attr`, ...), written with iterators or unsynn | `parse_stream` with combinators; their input is not an attribute. |
+| typo suggestions for unknown keys (`strsim`) | Nothing; a port keeps its own. |
+| doc comments in any string form, including raw strings | `doc_text`. facet has a workaround for raw strings. |
+| `#[repr(...)]`, generic parameters with bounds and defaults, `where` clauses | Supported; check them against facet's own parser. |
+
+Its tests are not all in the package: they use `facet_testhelpers`,
+`facet_testattrs` (an extension grammar, a good test of stage 2) and
+`facet_reflect`, so they come from its repository, at the tag
+`facet-v0.46.5`. That tag's sources are the same as the published crates. The
+package has 31 test files (6,637 lines), and `compile_tests.rs` checks error
+messages with 9 cases behind the `slow-tests` feature.
+
+0.46.5 is the newest stable release. In 0.50.0-rc.7 the macro crates still use
+only unsynn, with 21 commits (+514, -133 lines) since 0.46.5.
+
 ### Out of reach for now
 
 8 derive crates use `darling`, and 4 use `synstructure`, including `yoke` and
@@ -150,9 +195,10 @@ syn 3. If the derive still uses syn 2, port it to syn 3 first.
 |---|---|---|---|
 | **1** | the form of an attribute, and arguments parsed on request with any grammar | all 1,424 rejected types, and the four current ports | It is the only gap that rejects input, and a small change to the parser. |
 | **2** | what [`thiserror` needs](#what-thiserror-needs) | **`thiserror`** 2.0.21: 2,468 lines, syn 3, 58 tests in its package | Most downloads of the derives checked, and 99% of its crates are affected. It is small, and shows if the API works for a grammar that is not a list. |
-| **3** | spans for code in strings, comparing nodes, combining errors, changing generics | **`serde_derive`** 1.0.229: 8,975 lines, syn 3 | Most real uses. Its input already parses, so it tests the API. Its tests are not in the package and have to come from its repository. Start with bounds and borrowed lifetimes, which need most of these, before deciding on the whole derive. |
-| **4** | type lists, `!name`, and finding type parameters | **`derive_more`** 2.1.1, one derive at a time with its feature flags: syn 2, 934 tests | It has the second most rejected types, and its grammars differ from `thiserror`'s. |
-| **5** | walking and changing types | **`zeroize_derive`** 1.5.0: 870 lines, syn 2, 37 tests in `zeroize` | It is the smallest candidate that uses syn's visitors. Check that it needs them before starting. |
+| **3** | what [`facet` needs](#what-facet-needs), with the attribute grammars of [step 1](./API-DESIGN.md#2-attributes-read-each-entry-once-in-the-form-it-must-have) from the start | **`facet`** 0.46.5: 15,753 lines of macros, unsynn 0.3, tests from its repository | It is built for unsynn, not syn, so it shows how such a derive ports, against a lighter baseline. Its attribute grammars are declared by other crates, the strongest test of the attribute API. |
+| **4** | spans for code in strings, comparing nodes, combining errors, changing generics | **`serde_derive`** 1.0.229: 8,975 lines, syn 3 | Most real uses. Its input already parses, so it tests the API. Its tests are not in the package and have to come from its repository. Start with bounds and borrowed lifetimes, which need most of these, before deciding on the whole derive. |
+| **5** | type lists, `!name`, and finding type parameters | **`derive_more`** 2.1.1, one derive at a time with its feature flags: syn 2, 934 tests | It has the second most rejected types, and its grammars differ from `thiserror`'s. |
+| **6** | walking and changing types | **`zeroize_derive`** 1.5.0: 870 lines, syn 2, 37 tests in `zeroize` | It is the smallest candidate that uses syn's visitors. Check that it needs them before starting. |
 
 After each step, run the survey again. Its results can change the order.
 
