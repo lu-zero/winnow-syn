@@ -25,8 +25,47 @@ impl<'t> Parser<Tokens<'t>, &'t Punct, SpanError> for P {
     }
 }
 
-pub(crate) fn path_sep(input: &mut Tokens<'_>) -> Result<()> {
-    (P(':'), P(':')).void().parse_next(input)
+/// What the next token is, for `dispatch!`.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Next {
+    Punct(char),
+    Group(Delimiter),
+    Other,
+    End,
+}
+
+/// Looks at the next token.  This never fails, unlike `peek(any)`, so nothing
+/// makes an error when a part of the grammar is missing.
+pub(crate) fn next(input: &mut Tokens<'_>) -> Result<Next> {
+    Ok(match input.first() {
+        Some(TokenTree::Punct(punct)) => Next::Punct(punct.as_char()),
+        Some(TokenTree::Group(group)) => Next::Group(group.delimiter()),
+        Some(TokenTree::Ident(_) | TokenTree::Literal(_)) => Next::Other,
+        None => Next::End,
+    })
+}
+
+pub(crate) fn at(input: &Tokens<'_>, c: char) -> bool {
+    matches!(input.first(), Some(TokenTree::Punct(punct)) if punct.as_char() == c)
+}
+
+/// Takes `c` if it comes next, where `opt(P(c))` would make an error first.
+pub(crate) fn eat(input: &mut Tokens<'_>, c: char) -> bool {
+    let found = at(input, c);
+    if found {
+        input.next_token();
+    }
+    found
+}
+
+/// The same for `::`.
+pub(crate) fn eat_path_sep(input: &mut Tokens<'_>) -> bool {
+    let found = matches!(&**input, [TokenTree::Punct(a), TokenTree::Punct(b), ..]
+        if a.as_char() == ':' && b.as_char() == ':');
+    if found {
+        input.next_slice(2);
+    }
+    found
 }
 
 pub(crate) fn ident<'t>(input: &mut Tokens<'t>) -> Result<&'t Ident> {

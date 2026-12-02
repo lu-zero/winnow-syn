@@ -38,6 +38,7 @@ pub struct SpanError {
     pub expected: &'static str,
     pub message: Option<SharedStr>,
     /// The input ended, so `span` is only a fallback.
+    #[cfg(feature = "attrs")]
     at_end: bool,
     /// No other parser can match instead.
     cut: bool,
@@ -49,6 +50,7 @@ impl SpanError {
             span,
             expected,
             message: None,
+            #[cfg(feature = "attrs")]
             at_end: false,
             cut: false,
         }
@@ -58,15 +60,13 @@ impl SpanError {
     /// static label for callers that only read that field.
     pub fn new_owned(span: Span, message: impl Into<String>) -> Self {
         Self {
-            span,
-            expected: "error",
             message: Some(SharedStr::Owned(message.into())),
-            at_end: false,
-            cut: false,
+            ..Self::new(span, "error")
         }
     }
 
     /// Points an error at the end of its input to `end`, which comes next.
+    #[cfg(feature = "attrs")]
     pub(crate) fn or_at(mut self, end: Span) -> Self {
         if std::mem::take(&mut self.at_end) {
             self.span = end;
@@ -88,6 +88,7 @@ impl SpanError {
             .map(TokenTree::span)
             .unwrap_or_else(Span::call_site);
         Self {
+            #[cfg(feature = "attrs")]
             at_end: input.is_empty(),
             ..Self::new(span, expected)
         }
