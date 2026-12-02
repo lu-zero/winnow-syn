@@ -1,93 +1,45 @@
-# Winnow style review
+# How the parsers use winnow
 
-Sources read: `../../winnow` (examples `ini`, `c_expression`, `http`; the
-`_topic` docs `performance`, `error`, `stream`, `why`, `lexing`, `language`,
-`partial` and `mod`), `../../portage-cli` (`portage-atom/src/dep_entry.rs`,
-`cpn.rs`, `dep.rs`) and `../../brush`
-(`brush-parser/src/parser/winnow_str/{helpers,and_or,redirections,types}.rs`).
+winnow-syn uses winnow 1.x, which it pins in `Cargo.toml`. `src/attrs.rs` follows these rules, and the other parsers are
+being converted one at a time. Follow them in new code.
 
-## What the reference projects do
+Proc macros and their dependencies are built **without optimization** by default, even with `--release`. There, every
+combinator is a real call, compiled again for each set of types. So the choices below are about `dev` builds first.
+`just bench` measures them.
 
-- Parser functions take `&mut Stream` and return `ModalResult<T>` /
-  `ModalResult<T, Error>`; they end in `.parse_next(i)`, composing `repeat`,
-  `separated_pair`, `delimited`, `preceded`, `terminated`, `opt`, `peek`,
-  `take_while` and `one_of`.
-- `dispatch! { peek(any); '|' => any_of, '(' => all_of, _ => fallback }`
-  routes on the next token instead of a hand-written `match`.
-- `.context(StrContext::Label("dependency atom"))` attaches structured labels
-  to errors, and `cut_err` commits after a branch that cannot be abandoned.
-- The `c_expression` example uses winnow's `expression()` combinator for Pratt
-  parsing instead of a hand-rolled precedence loop.
-- `Stream` is `&str` or `&[u8]`; `parse_peek` is used in unit tests.
-- The special topics say: prefer `dispatch` when enough `alt` cases have
-  unique prefixes; parse a simplified subset first and fall back to the full
-  grammar; watch large return types (especially tuples of parsers); wrap long
-  combinator chains in a closure to keep `impl Trait` build times low.
-- `stream` names `&[MyItem]` / `TokenSlice<MyItem>` as the first level of
-  custom-token parsing, and `error` allows a custom `ParserError` (with
-  optional `AddContext` / `FromExternalError`) when `ContextError` is not enough.
-- `lexing` offers parse-direct-to-AST versus `TokenSlice` plus a separate
-  parser; `why` describes winnow as an introspectable toolbox of helpers,
-  which explicitly includes hand-written parsers where that fits.
-- Brush uses `LocatingSlice<&str>` with `checkpoint`/`reset`/`next_slice` to
-  recover raw source slices, `impl ModalParser<...>` as the return type of
-  combinator factories, and an explicit `ParseContext` argument passed to
-  those factories. It uses `dispatch!` for larger token sets, where the peek
-  amortizes over many arms, but keeps `alt()` for two alternatives with the
-  note "dispatch! is slower due to peek overhead". So `dispatch!` is often
-  the better choice, not a universal replacement for `alt()`; the break-even
-  point is the cost of lookahead versus the number of branches.
+## Input and errors
 
-## What we do
+- Parse `Tokens<'t> = TokenSlice<'t, TokenTree>` from `src/tokens.rs`. It borrows tokens instead of cloning each one it
+  looks at. Parsers that still take `Input<'a> = &'a [TokenTree]` call new ones through `tokens::borrowed`.
+- Return `winnow::Result<T>` (`crate::Result`), with `SpanError` as the error. There is no `ErrMode`.
+- `SpanError` can commit by itself, because it implements `ModalError`, so `cut_err` works without `ErrMode`. Commit
+  after the token that decides the rule. Otherwise `opt`, `alt` and loops treat a real mistake as "no match".
+- `tokens::parse_inside` and `tokens::inside` parse the contents of a group to its end. An error at the end of the
+  contents points to the closing delimiter.
 
-- `Input<'a> = &'a [TokenTree]`, `PResult<T> = winnow::ModalResult<T, SpanError>`.
-- Hand-written functions over `&mut Input<'_>` with `any.verify_map`, `peek`,
-  `group_with`, `raw_until_comma`, `split_commas` and `angle_args` as the
-  shared primitives.
-- `match input.first()` dispatch in `ty.rs`, `expr.rs`/`expr_ops.rs`, `pat.rs`,
-  `meta.rs` and `derive.rs`.
-- A hand-rolled Pratt loop and operator tables in `expr_ops.rs`.
-- `SpanError` carries one `span` and one static `expected` string; parsing
-  uses `ErrMode::Backtrack` throughout, with no `StrContext` labels or
-  `cut_err`.
+## Choosing what comes next
 
-## Why the difference is mostly justified
+- Use `dispatch!` on `tokens::next`. It returns the kind of the next token, including `Next::End`, and never fails.
+  `peek(any)` fails at the end of the input, so its `_` arm would never run there.
+- Every `dispatch!` arm needs a comma after it, even one that ends in `}`. Arms take ownership of the variables they
+  use, so borrow them before the macro.
+- Use `alt` only when the next token does not decide. It tries its branches in order and makes an error for each one
+  that fails.
 
-We parse `proc_macro2::TokenTree`, not text. Groups are single tokens, literal
-spans matter, and generated code needs the original tokens verbatim (`raw`
-fields on attributes and meta). The AST owns its values rather than borrowing
-from the input, so byte-slice parser helpers do not transfer directly.
-Hand-written slice restores are cheap and explicit for token streams.
+## Optional tokens and lists
 
-## Modernization candidates
+- Take an optional token with `tokens::eat` or `tokens::eat_path_sep`, not `opt(P(..))`. `opt` makes an error and
+  then throws it away, and most optional tokens are missing.
+- Write lists as plain loops. `repeat`, `separated` and `repeat_till` compile a loop for every kind of range they
+  could get, and unoptimized code keeps all of them.
+- Compute spans with `peek_finish` and `consumed_span` (in `src/attrs.rs`) instead of `.with_taken()`, and build
+  text with a loop instead of `.join()`. Both adapters cost more code than they save.
 
-| candidate | benefit | risk | decision |
-|---|---|---|---|
-| Use `winnow::ModalResult` for `PResult` | idiomatic, no behavior change | none | **applied** |
-| `impl ModalParser<...>` return types for `punct`/`keyword` | idiomatic combinator factories | none | **applied** |
-| `dispatch!` for token routing in `ty`/`expr`/`pat`/`meta` | less match boilerplate | medium: arms must be parser-shaped, no functional gain; `dispatch!` shines with many alternatives, but our token matches are already a zero-lookahead dispatch | defer until a new token grammar is added |
-| `StrContext` labels / `AddContext` on `SpanError` | richer diagnostics, enables `.context()` | medium: error type would need a label stack | defer; static `expected` covers derive diagnostics |
-| `cut_err` after committed keywords | better errors on malformed input | medium: changes backtracking, needs the 397-test gate | defer unless a concrete bad error appears |
-| `expression()` instead of the hand-rolled Pratt loop | removes ~200 lines | high: changes AST construction and precedence | defer; current loop is tested and stable |
-| `Stream::checkpoint/reset` for the three manual backtracks | uniform API | low benefit; slice restore is cheaper; brush uses it heavily only because shell parsing rewinds constantly | no |
-| `use winnow::prelude::*` everywhere | cosmetic | none | no |
+## Changing a parser
 
-## Verdict
+1. Save what the current parser does on real inputs: each result or error, with its position. The tests miss cases.
+2. Write down the grammar of the rule, and where it commits.
+3. Convert the rule, compare the saved results, and run `just bench`. Explain every difference, or undo it.
 
-Our usage is not outdated so much as *different input*: a token-tree AST with
-verbatim token preservation. The low-risk idioms — `winnow::ModalResult` and
-`impl ModalParser` for combinator factories — are now in place. The special
-topics confirm our shape: `&[TokenTree]` is the documented first level of
-custom-token parsing, parsing direct to an owned AST is a supported mode,
-simplified-subset-with-fallback is a recommended trick, and closure-wrapped
-combinators keep `impl Trait` types small. Everything else
-trades a measurable risk for style points, which is not a good trade behind a
-397-test behavioral gate. Brush confirms that `dispatch!` is a win for larger
-branching grammars, not a universal replacement for `alt()`. Revisit
-`dispatch!` and `expression()` only if the grammar grows again.
-
-The native `winnow-args-derive` port is the practical check on this choice: it
-reads `winnow_syn::attrs`/`derive`/`emit` directly, with no `ParseStream`,
-`Punctuated` or `MetaExt` shim, and passes the same 437 tests as the syn-based
-derive. `just bench` measures what that costs or saves. A winnow-shaped API is
-sufficient for the port without imitating syn's callback API.
+These rules follow from measurements of the attribute parser, recorded in the messages of the commits that changed it.
+Measure again before using one somewhere it was not measured.

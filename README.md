@@ -127,7 +127,7 @@ change radically before it should be depended on.
 - [bench/README.md](bench/README.md) — the benchmark, and how it is kept fair
 - [docs/SYN-FACADE.md](docs/SYN-FACADE.md) — the syn 3 facade in `compat/`, a migration aid
 - [tools/syn-compare](tools/syn-compare/README.md) — compares results with syn on real crates
-- [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — style review against sibling winnow projects
+- [docs/WINNOW-STYLE.md](docs/WINNOW-STYLE.md) — how the parsers use winnow, and why
 
 Current status: 136 library + 25 integration tests pass, the full `deser`
 checkout parses (1356 attributes, 1681 derive-shaped items), and `quote!`

@@ -96,7 +96,7 @@ Combinator factories should cover the shapes that every grammar needs:
 
 ```rust
 pub fn delimited<D, O>(open: char, close: char, inner: impl Parser<...>) -> impl Parser<...>;
-pub fn comma_separated<O>(inner: impl Parser<...>) -> impl ModalParser<Vec<Spanned<O>>>;
+pub fn comma_separated<O>(inner: impl Parser<...>) -> impl Parser<..., Vec<Spanned<O>>, SpanError>;
 ```
 
 `comma_separated` would replace `split_commas` in `args-b`. `group_with`,

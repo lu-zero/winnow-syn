@@ -104,7 +104,7 @@ This section is the current status, and the [Rosetta table](./ROSETTA.md) lists 
 - [ ] syn-only infrastructure deliberately out of scope: `Parse`,
       `parse_macro_input!`, `parse_quote!`, `Punctuated`, `Lookahead`, `Token!`,
       `custom_keyword!`/`custom_punctuation!`, `syn::File`, visitors/folders,
-      `extra-traits` and blanket `Spanned` (see [WINNOW-STYLE.md](./WINNOW-STYLE.md)).
+      `extra-traits` and blanket `Spanned`.
       Not parity blockers for the two ports, but see the API backlog: several
       of these names stand for real ergonomic gaps.
 
