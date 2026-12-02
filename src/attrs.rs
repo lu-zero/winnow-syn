@@ -6,12 +6,13 @@ use crate::tokens::{
 };
 use crate::{
     parse_stream, token_vec, Angles, Delimiter, Group, Ident, Input, Result, SharedStr, Span,
-    TokenStream, TokenTree,
+    SpanError, TokenStream, TokenTree,
 };
 use quote::ToTokens;
 use winnow::combinator::{cut_err, dispatch, empty, preceded};
 use winnow::prelude::*;
 use winnow::stream::Stream;
+use winnow::token::any;
 
 /// A parsed `#[path(...)]` attribute.
 #[derive(Debug, Clone)]
@@ -128,7 +129,7 @@ pub enum MetaKind {
     Flag,
     /// `name = value`, with the tokens after the `=`.
     Value(TokenStream),
-    /// `name(...)`, with the parenthesised group.
+    /// `name(...)`, with the group.  Only an attribute can use `[...]` or `{...}`.
     List(Group),
 }
 
@@ -349,6 +350,42 @@ impl Attribute {
             .then(|| self.meta.first()?.unquoted())
             .flatten()
     }
+
+    /// How the attribute was written: `#[path]`, `#[path = value]` or
+    /// `#[path(...)]`.  Unlike an entry, its list can use any delimiter.
+    pub fn kind(&self) -> Result<MetaKind> {
+        let tokens = token_vec(self.tokens.clone());
+        let Some(TokenTree::Group(brackets)) = tokens.last() else {
+            return Err(SpanError::new(self.span, "`#[...]`"));
+        };
+        let body = attribute_body(brackets);
+        parse_inside(
+            &body,
+            brackets.span_close(),
+            "end of attribute",
+            |input: &mut Tokens<'_>| {
+                segments(input)?;
+                dispatch! { next;
+                    Next::Punct('=') => preceded(P('='), rest).map(MetaKind::Value),
+                    Next::Group(_) => any_group.map(MetaKind::List),
+                    _ => empty.map(|()| MetaKind::Flag),
+                }
+                .parse_next(input)
+            },
+        )
+    }
+}
+
+fn rest(input: &mut Tokens<'_>) -> Result<TokenStream> {
+    Ok(input.finish().iter().cloned().collect())
+}
+
+fn any_group(input: &mut Tokens<'_>) -> Result<Group> {
+    any.verify_map(|token: &TokenTree| match token {
+        TokenTree::Group(group) => Some(group.clone()),
+        _ => None,
+    })
+    .parse_next(input)
 }
 
 /// Unquoted text of every `#[doc = "..."]` attribute, in source order.
@@ -566,6 +603,21 @@ mod tests {
         let emitted = quote::quote!(#(#attrs)*);
         let expected: TokenStream = source.parse().unwrap();
         assert_eq!(emitted.to_string(), expected.to_string());
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn kind_of_a_foreign_attribute() {
+        let kind = |source: &str| {
+            let all = token_vec(source.parse().unwrap());
+            foreign_attribute(&all, &[]).unwrap().kind().unwrap()
+        };
+        assert!(matches!(kind("#[a::b]"), MetaKind::Flag));
+        assert!(matches!(kind("#[a = b c]"), MetaKind::Value(v) if v.to_string() == "b c"));
+        assert!(matches!(kind("#[a{1}]"), MetaKind::List(g) if g.delimiter() == Delimiter::Brace));
+        let all = token_vec("#[a(1) 2]".parse().unwrap());
+        let error = foreign_attribute(&all, &[]).unwrap().kind().unwrap_err();
+        assert_eq!(error.expected, "end of attribute");
     }
 
     #[cfg(feature = "derive")]

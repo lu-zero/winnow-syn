@@ -499,19 +499,7 @@ fn arg_to_type(tokens: &TokenStream) -> Result<Type> {
 fn mapped_to_type(arg: crate::path::MappedArg<Type>) -> Type {
     use crate::path::MappedArg;
     match arg {
-        // A lifetime argument must round-trip as `'a`, not as a type named
-        // `a`.  Keep the reconstructed tokens opaque so `type_tokens` emits
-        // them verbatim (with a joint apostrophe, as rustc requires).
-        MappedArg::Lifetime(i) => {
-            use proc_macro2::{Punct, Spacing};
-            let mut apostrophe = Punct::new('\'', Spacing::Joint);
-            apostrophe.set_span(i.span());
-            Type::Opaque(
-                [TokenTree::Punct(apostrophe), TokenTree::Ident(i)]
-                    .into_iter()
-                    .collect(),
-            )
-        }
+        MappedArg::Lifetime(i) => Type::Lifetime(i),
         MappedArg::Type(t) => t,
         MappedArg::Const(c) => Type::Opaque(c.tokens()),
         MappedArg::Binding(b) => {
@@ -1139,15 +1127,14 @@ mod tests {
         let ty = parse_type("Foo<'a>".parse().unwrap()).unwrap();
         match &ty {
             Type::Path(path) => {
-                assert!(matches!(
-                    &path.segments[0].args[0],
-                    Type::Opaque(tokens) if tokens.to_string() == "'a"
-                ));
+                assert!(matches!(&path.segments[0].args[0], Type::Lifetime(name) if name == "a"));
             }
             _ => panic!("expected path type"),
         }
         // Bound analysis still sees the lifetime name.
         assert_eq!(names(&ty), ["Foo", "a"]);
+        #[cfg(feature = "expr")]
+        assert_eq!(crate::emit::type_tokens(&ty).to_string(), "Foo < 'a >");
     }
 
     #[test]

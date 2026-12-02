@@ -52,6 +52,8 @@ pub struct Field {
     pub vis: TokenStream,
     pub ident: Option<Ident>,
     pub ty: Type,
+    /// The type as it was written, with its spans.
+    pub ty_tokens: TokenStream,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,8 @@ pub struct Variant {
     pub ident: Ident,
     pub fields: Fields,
     pub discriminant: Option<TokenStream>,
+    /// The whole variant as it was written, from its first attribute.
+    pub tokens: TokenStream,
 }
 
 /// The kind of item a derive was applied to.
@@ -443,6 +447,7 @@ fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> Result
         (None, input)
     };
     let mut after = after;
+    let ty_start = after;
     if after.is_empty() {
         ctx.errors.push(err_at(after, "field type"));
         if !ctx.tolerant {
@@ -465,6 +470,7 @@ fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> Result
         vis: vis.tokens,
         ident: name,
         ty,
+        ty_tokens: tokens_to_stream(&ty_start[..ty_start.len() - after.len()]),
     }))
 }
 
@@ -533,6 +539,7 @@ fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Var
         ident,
         fields,
         discriminant,
+        tokens: tokens_to_stream(part),
     }))
 }
 
