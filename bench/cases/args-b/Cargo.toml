@@ -11,5 +11,5 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "1"
 quote = "1"
-winnow-syn = { version = "0.1.0", path = "../../..", default-features = false, features = ["derive", "expr", "diagnostics"] }
+winnow-syn = { version = "0.1.0", path = "../../..", default-features = false, features = ["derive", "attr-values", "diagnostics"] }
 winnow = "1"

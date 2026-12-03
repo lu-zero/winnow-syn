@@ -4,13 +4,13 @@
 //! read from `winnow_syn::{attrs, derive, ty, expr}` and emitted through
 //! `winnow_syn::emit`.
 
-use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
+use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
 use quote::{quote, quote_spanned};
-use winnow_syn::attrs::{unquote, unquote_char, Attribute, MetaItem, MetaKind};
+use winnow_syn::attrs::Attribute;
 use winnow_syn::derive::{DeriveInput, Field, Variant};
 use winnow_syn::emit::apply_variant_style;
 use winnow_syn::ty::Type;
-use winnow_syn::{SharedStr, TokenStream};
+use winnow_syn::SharedStr;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -36,6 +36,15 @@ impl Error {
             end: Some(end),
             message: message.into(),
         }
+    }
+}
+
+/// A grammar's error, with the range it underlines.
+pub fn parse_error(error: winnow_syn::SpanError) -> Error {
+    let message = winnow_syn::error::render(&error).message();
+    match error.end() {
+        Some(end) => Error::new_ranged(error.span, end, message),
+        None => Error::new(error.span, message),
     }
 }
 
@@ -66,100 +75,8 @@ pub fn ours_attrs<'a>(attrs: &'a [Attribute]) -> impl Iterator<Item = &'a Attrib
     attrs.iter().filter(|a| ours(a))
 }
 
-pub fn item_name(item: &MetaItem) -> String {
-    item.path.to_string()
-}
-
-pub fn has_value(item: &MetaItem) -> bool {
-    !matches!(item.kind, MetaKind::Flag)
-}
-
-/// The tokens after `key =`, or the group of `key(...)`.
-pub fn value_tokens(item: &MetaItem) -> TokenStream {
-    match &item.kind {
-        MetaKind::Flag => TokenStream::new(),
-        MetaKind::Value(value) => value.clone(),
-        MetaKind::List(group) => quote!(#group),
-    }
-}
-
-/// The first token's span, for diagnostics that point at a value literal.
-pub fn value_span(item: &MetaItem) -> Span {
-    value_tokens(item)
-        .into_iter()
-        .next()
-        .map(|tt| tt.span())
-        .unwrap_or(item.path.span)
-}
-
-/// The last token's span, for ranged diagnostics over a whole meta item.
-pub fn item_end_span(item: &MetaItem) -> Span {
-    value_tokens(item)
-        .into_iter()
-        .last()
-        .map(|tt| tt.span())
-        .unwrap_or(item.path.span)
-}
-
-pub fn str_value(item: &MetaItem) -> Option<String> {
-    item.unquoted().map(|s| s.to_string())
-}
-
-pub fn char_value(item: &MetaItem) -> Option<char> {
-    item.as_char()
-}
-
-pub fn int_value(item: &MetaItem) -> Option<String> {
-    let tokens = value_tokens(item);
-    let mut iter = tokens.into_iter();
-    match iter.next()? {
-        TokenTree::Literal(lit) => {
-            let raw = lit.to_string();
-            Some(
-                raw.chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    .collect(),
-            )
-        }
-        _ => None,
-    }
-}
-
-pub fn bool_value(item: &MetaItem) -> Option<bool> {
-    let tokens = value_tokens(item);
-    let mut iter = tokens.into_iter();
-    match iter.next()? {
-        TokenTree::Ident(i) if i == "true" => Some(true),
-        TokenTree::Ident(i) if i == "false" => Some(false),
-        _ => None,
-    }
-}
-
-/// String literals from `alias("a", "b")`, or a lone `alias = "a"`.
-pub fn str_list(item: &MetaItem) -> Vec<String> {
-    if let Some(list) = item.value_str_list() {
-        return list.into_iter().map(|s| s.to_string()).collect();
-    }
-    str_value(item).into_iter().collect()
-}
-
 pub fn flag(attrs: &[Attribute], name: &str) -> bool {
-    ours_attrs(attrs)
-        .flat_map(|a| a.meta.iter())
-        .any(|item| item_name(item) == name)
-}
-
-pub fn item<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a MetaItem> {
-    ours_attrs(attrs)
-        .flat_map(|a| a.meta.iter())
-        .find(|item| item_name(item) == name)
-}
-
-pub fn items<'a>(attrs: &'a [Attribute], name: &str) -> Vec<&'a MetaItem> {
-    ours_attrs(attrs)
-        .flat_map(|a| a.meta.iter())
-        .filter(|item| item_name(item) == name)
-        .collect()
+    crate::grammar::has_option(attrs, name)
 }
 
 /// First paragraph of the doc comments on an item.
@@ -237,49 +154,14 @@ pub fn parse_case(span: Span, rule: &str) -> Result<Case> {
     }
 }
 
-/// Spellings read from `name`, `alias`, `visible_alias` and `alias_hidden`.
-pub struct Names {
-    pub all: Vec<String>,
-    pub hidden: Vec<String>,
-    pub hide: bool,
-    pub span: Span,
-}
-
-pub fn spellings(attrs: &[Attribute], default: String) -> Names {
-    let span = ours_attrs(attrs)
-        .next()
-        .map(|a| a.span)
-        .unwrap_or_else(|| Span::call_site());
-    let mut primary = None;
-    let mut aliases = Vec::new();
-    let mut hidden = Vec::new();
-    for attr in ours_attrs(attrs) {
-        for meta in &attr.meta {
-            match item_name(meta).as_str() {
-                "name" => {
-                    if let Some(s) = str_value(meta) {
-                        primary = Some(s);
-                    }
-                }
-                "alias" | "visible_alias" => aliases.extend(str_list(meta)),
-                "alias_hidden" => hidden.extend(str_list(meta)),
-                _ => {}
-            }
-        }
-    }
-    let mut all = vec![primary.unwrap_or(default)];
-    all.extend(aliases);
-    Names {
-        all,
-        hidden,
-        hide: flag(attrs, "hide"),
-        span,
-    }
-}
-
 /// The `SPEC` identity when `WINNOW_ARGS_SPEC` is not in play: just the type.
 pub fn filed(input: &DeriveInput) -> String {
-    match item(&input.attrs, "spec").and_then(str_value) {
+    let options = crate::grammar::raw_options(&input.attrs).unwrap_or_default();
+    match options
+        .iter()
+        .find(|raw| raw.key.is("spec"))
+        .and_then(|raw| raw.str_value())
+    {
         Some(name) => name,
         None => input.ident.to_string(),
     }

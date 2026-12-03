@@ -3,9 +3,11 @@
 //! types and fields from `winnow_syn::{derive, ty}`, and tokens rendered with
 //! `quote!` plus `winnow_syn::emit`.
 
-use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
+use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
-use winnow_syn::attrs::{attributes, Attribute, MetaItem, MetaKind};
+use winnow_syn::attrs::{attributes, Attribute, MetaKind};
+
+use crate::grammar::{raw_options, strings, Raw};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
 use winnow_syn::emit::{
     bound_tokens, lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with,
@@ -75,50 +77,50 @@ fn error(span: Span, message: impl Into<winnow_syn::SharedStr>) -> common::Error
     common::Error::new(span, message)
 }
 
-/// Point at a whole `flag` / `key = value` / `key(...)` meta item.
-fn item_error(item: &MetaItem, message: impl Into<winnow_syn::SharedStr>) -> common::Error {
-    common::Error::new_ranged(item.path.span, common::item_end_span(item), message)
+/// Point at a whole `flag` / `key = value` / `key(...)` option.
+fn item_error(raw: &Raw<'_>, message: impl Into<winnow_syn::SharedStr>) -> common::Error {
+    common::Error::new_ranged(raw.key.span, raw.end_span(), message)
 }
 
 /// Point at a value, e.g. a bad rename style string.
-fn value_error(item: &MetaItem, message: impl Into<winnow_syn::SharedStr>) -> common::Error {
-    common::Error::new(common::value_span(item), message)
+fn value_error(raw: &Raw<'_>, message: impl Into<winnow_syn::SharedStr>) -> common::Error {
+    common::Error::new(raw.value_span(), message)
 }
 
 const TEXT_EXPECTED: &str = "expected a string literal or `env!(\"VAR\")`";
 
 /// A string the derive needs to know the text of.
-fn str_literal(item: &MetaItem) -> common::Result<String> {
-    common::str_value(item).ok_or_else(|| error(common::value_span(item), TEXT_EXPECTED))
+fn str_literal(raw: &Raw<'_>) -> common::Result<String> {
+    raw.str_value()
+        .ok_or_else(|| error(raw.value_span(), TEXT_EXPECTED))
 }
 
 /// Text only the running program shows: a literal, or a constant expression
 /// whose text the generated help pages cannot know.
-fn const_text(item: &MetaItem) -> common::Result<(TokenStream2, Option<String>)> {
-    let value = item
-        .value()
-        .ok_or_else(|| error(item.path.span, "expected `=`"))?;
-    Ok(match common::str_value(item) {
+fn const_text(raw: &Raw<'_>) -> common::Result<(TokenStream2, Option<String>)> {
+    let value = raw
+        .eq_value()
+        .ok_or_else(|| error(raw.key.span, "expected `=`"))?;
+    Ok(match raw.str_value() {
         Some(text) => (quote!(#text), Some(text)),
-        None => (value.clone(), None),
+        None => (value.iter().cloned().collect(), None),
     })
 }
 
-/// `alias = "x"` or `alias("x", "y")`.
-fn aliases(item: &MetaItem) -> common::Result<Vec<String>> {
-    let list = common::str_list(item);
-    if !list.is_empty() {
-        return Ok(list);
+/// `alias = "x"`, `alias = ["x", "y"]` or `alias("x", "y")`.
+fn aliases(raw: &Raw<'_>) -> common::Result<Vec<String>> {
+    match raw.str_list() {
+        Some(list) if !list.is_empty() => Ok(list),
+        _ => Err(error(raw.value_span(), TEXT_EXPECTED)),
     }
-    Err(error(common::value_span(item), TEXT_EXPECTED))
 }
 
 /// `spec = "Name"`, whose text is a type's file name.
-fn spec_item(item: &MetaItem) -> common::Result<String> {
-    let text = str_literal(item)?;
+fn spec_item(raw: &Raw<'_>) -> common::Result<String> {
+    let text = str_literal(raw)?;
     if text.is_empty() || text.contains(['/', '\\', ':', '.']) {
         return Err(value_error(
-            item,
+            raw,
             "`spec` is a name as a type's is: a file is named after it",
         ));
     }
@@ -127,8 +129,8 @@ fn spec_item(item: &MetaItem) -> common::Result<String> {
 
 fn spec_name(attrs: &[Attribute]) -> common::Result<Option<String>> {
     let mut name = None;
-    for item in common::items(attrs, "spec") {
-        name = Some(spec_item(item)?);
+    for raw in raw_options(attrs)?.iter().filter(|raw| raw.key.is("spec")) {
+        name = Some(spec_item(raw)?);
     }
     Ok(name)
 }
@@ -142,23 +144,20 @@ fn filed(input: &DeriveInput) -> common::Result<String> {
 }
 
 /// Read one of `deprecated`, `deprecated_warn_at`, `deprecated_remove_at`.
-fn deprecation_option(item: &MetaItem, slot: &mut Option<Deprecation>) -> common::Result<bool> {
-    match common::item_name(item).as_str() {
-        "deprecated" => {
-            let doc = slot.get_or_insert_with(Deprecation::default);
-            if common::has_value(item) {
-                let (tokens, text) = const_text(item)?;
-                doc.constant = text.is_none().then_some(tokens);
-                doc.message = text.unwrap_or_default();
-            }
+fn deprecation_option(raw: &Raw<'_>, slot: &mut Option<Deprecation>) -> common::Result<bool> {
+    if raw.key.is("deprecated") {
+        let doc = slot.get_or_insert_with(Deprecation::default);
+        if !raw.value.is_empty() {
+            let (tokens, text) = const_text(raw)?;
+            doc.constant = text.is_none().then_some(tokens);
+            doc.message = text.unwrap_or_default();
         }
-        "deprecated_warn_at" => {
-            slot.get_or_insert_with(Deprecation::default).warn_at = Some(str_literal(item)?);
-        }
-        "deprecated_remove_at" => {
-            slot.get_or_insert_with(Deprecation::default).remove_at = Some(str_literal(item)?);
-        }
-        _ => return Ok(false),
+    } else if raw.key.is("deprecated_warn_at") {
+        slot.get_or_insert_with(Deprecation::default).warn_at = Some(str_literal(raw)?);
+    } else if raw.key.is("deprecated_remove_at") {
+        slot.get_or_insert_with(Deprecation::default).remove_at = Some(str_literal(raw)?);
+    } else {
+        return Ok(false);
     }
     Ok(true)
 }
@@ -195,48 +194,42 @@ fn deprecation_tokens(doc: Option<&Deprecation>) -> TokenStream2 {
 /// The enum's `rename_all`, `run`, `run_async` and `multicall`.
 fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Result<Case> {
     let mut case = Case::Kebab;
-    for attr in common::ours_attrs(&input.attrs) {
-        for item in &attr.meta {
-            match common::item_name(item).as_str() {
-                "spec" => {
-                    spec_item(item)?;
-                }
-                "verbatim_doc_comment" => {}
-                "multicall" => options.multicall = true,
-                "run" | "run_async" => {
-                    let run = if common::item_name(item) == "run" {
-                        Runs::Sync
-                    } else {
-                        Runs::Async
-                    };
-                    if options.runs.replace(run).is_some() {
-                        return Err(item_error(item, "`run` or `run_async`, once"));
-                    }
-                }
-                "rename_all" => {
-                    let text = str_literal(item)?;
-                    case = match text.as_str() {
-                        "kebab-case" => Case::Kebab,
-                        "lowercase" => Case::Lower,
-                        "UPPERCASE" => Case::Upper,
-                        "snake_case" => Case::Snake,
-                        "verbatim" => Case::Verbatim,
-                        _ => {
-                            return Err(value_error(
-                                item,
-                                "expected \"kebab-case\", \"lowercase\", \"UPPERCASE\", \
-                                 \"snake_case\" or \"verbatim\"",
-                            ))
-                        }
-                    };
-                }
+    for raw in raw_options(&input.attrs)? {
+        let key = &raw.key;
+        if key.is("spec") {
+            spec_item(&raw)?;
+        } else if key.is("verbatim_doc_comment") {
+        } else if key.is("multicall") {
+            options.multicall = true;
+        } else if key.is("run") || key.is("run_async") {
+            let run = if key.is("run") {
+                Runs::Sync
+            } else {
+                Runs::Async
+            };
+            if options.runs.replace(run).is_some() {
+                return Err(item_error(&raw, "`run` or `run_async`, once"));
+            }
+        } else if key.is("rename_all") {
+            case = match str_literal(&raw)?.as_str() {
+                "kebab-case" => Case::Kebab,
+                "lowercase" => Case::Lower,
+                "UPPERCASE" => Case::Upper,
+                "snake_case" => Case::Snake,
+                "verbatim" => Case::Verbatim,
                 _ => {
-                    return Err(item_error(
-                        item,
-                        "expected `rename_all`, `run`, `run_async`, `multicall` or `spec`",
+                    return Err(value_error(
+                        &raw,
+                        "expected \"kebab-case\", \"lowercase\", \"UPPERCASE\", \
+                         \"snake_case\" or \"verbatim\"",
                     ))
                 }
-            }
+            };
+        } else {
+            return Err(item_error(
+                &raw,
+                "expected `rename_all`, `run`, `run_async`, `multicall` or `spec`",
+            ));
         }
     }
     Ok(case)
@@ -249,10 +242,8 @@ fn docs(attrs: &[Attribute]) -> common::Result<(String, String)> {
     let verbatim = common::flag(attrs, "verbatim_doc_comment");
     let mut text = Vec::new();
     for attr in attrs.iter().filter(|a| a.path == "doc") {
-        for item in &attr.meta {
-            if let Some(line) = common::str_value(item) {
-                text.push(line);
-            }
+        if let Ok(MetaKind::Value(value)) = attr.kind() {
+            text.extend(strings(&winnow_syn::token_vec(value)).and_then(|mut s| s.pop()));
         }
     }
     let lines = text.into_iter().map(|line| {
@@ -298,49 +289,44 @@ fn variant_names(
     let mut about_constant = None;
     let mut deprecation = None;
     let mut stated_spec = None;
-    for attr in common::ours_attrs(&variant.attrs) {
-        for item in &attr.meta {
-            if deprecation_option(item, &mut deprecation)? {
-                continue;
+    for raw in raw_options(&variant.attrs)? {
+        if deprecation_option(&raw, &mut deprecation)? {
+            continue;
+        }
+        let key = &raw.key;
+        if key.is("name") {
+            name = Some(str_literal(&raw)?);
+        } else if key.is("alias") {
+            alias.extend(aliases(&raw)?);
+        } else if key.is("alias_hidden") {
+            hidden.extend(aliases(&raw)?);
+        } else if key.is("hide") {
+            hide = true;
+        } else if key.is("help") {
+            match const_text(&raw)? {
+                (_, Some(text)) => help = Some(text),
+                (tokens, None) => about_constant = Some(tokens),
             }
-            match common::item_name(item).as_str() {
-                "name" => name = Some(str_literal(item)?),
-                "alias" => alias.extend(aliases(item)?),
-                "alias_hidden" => hidden.extend(aliases(item)?),
-                "hide" => hide = true,
-                "help" => match const_text(item)? {
-                    (_, Some(text)) => help = Some(text),
-                    (tokens, None) => about_constant = Some(tokens),
-                },
-                "long_help" => {
-                    str_literal(item)?;
-                }
-                "surface" if !named => {
-                    str_literal(item)?;
-                }
-                "available_if" if !named => {
-                    aliases(item)?;
-                }
-                "verbatim_doc_comment" if !holds_type => {}
-                "spec" => {
-                    stated_spec = Some(spec_item(item)?);
-                    if !holds_type {
-                        return Err(item_error(
-                            item,
-                            "`spec` names the type a variant holds, and this one holds none",
-                        ));
-                    }
-                }
-                _ if named => {}
-                _ => {
-                    return Err(error(
-                        item.path.span,
-                        "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
-                         `surface`, `available_if` or `deprecated`; a command's options, such as \
-                         `validate`, go on a variant with fields or on the struct it holds",
-                    ))
-                }
+        } else if key.is("long_help") || (key.is("surface") && !named) {
+            str_literal(&raw)?;
+        } else if key.is("available_if") && !named {
+            aliases(&raw)?;
+        } else if key.is("verbatim_doc_comment") && !holds_type {
+        } else if key.is("spec") {
+            stated_spec = Some(spec_item(&raw)?);
+            if !holds_type {
+                return Err(item_error(
+                    &raw,
+                    "`spec` names the type a variant holds, and this one holds none",
+                ));
             }
+        } else if !named {
+            return Err(error(
+                key.span,
+                "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
+                 `surface`, `available_if` or `deprecated`; a command's options, such as \
+                 `validate`, go on a variant with fields or on the struct it holds",
+            ));
         }
     }
     let ident = &variant.ident;
@@ -395,21 +381,14 @@ fn path_type(ident: &Ident) -> Type {
 /// The `T` of an `#[arg(external)]` variant, `Other(Vec<T>)`; `None` for any
 /// other variant.
 fn external_variant(variant: &Variant) -> common::Result<Option<Type>> {
-    let mut found = None;
-    let mut others: Vec<&MetaItem> = Vec::new();
-    for attr in common::ours_attrs(&variant.attrs) {
-        for item in &attr.meta {
-            if common::item_name(item) == "external" && !common::has_value(item) {
-                found = Some(item);
-            } else {
-                others.push(item);
-            }
-        }
-    }
-    let Some(path) = found else {
+    let options = raw_options(&variant.attrs)?;
+    let Some(path) = options
+        .iter()
+        .find(|raw| raw.key.is("external") && raw.value.is_empty())
+    else {
         return Ok(None);
     };
-    if let Some(other) = others.first() {
+    if let Some(other) = options.iter().find(|raw| !std::ptr::eq(*raw, path)) {
         return Err(item_error(other, "`external` takes no other option"));
     }
     let words = match &variant.fields {
@@ -442,40 +421,44 @@ fn variant_struct(
         ));
     }
     let name = format_ident!("__{}_{}", input.ident, variant.ident);
-    let mut options: Vec<MetaItem> = Vec::new();
+    let mut options: Vec<TokenStream2> = Vec::new();
     let mut validate = None;
-    for attr in common::ours_attrs(&variant.attrs) {
-        for item in &attr.meta {
-            match common::item_name(item).as_str() {
-                "name"
-                | "alias"
-                | "alias_hidden"
-                | "hide"
-                | "deprecated"
-                | "deprecated_warn_at"
-                | "deprecated_remove_at" => {}
-                "validate" if common::has_value(item) => {
-                    if validate.is_some() {
-                        return Err(item_error(item, "`validate` is given twice"));
-                    }
-                    validate = Some(
-                        item.value()
-                            .cloned()
-                            .ok_or_else(|| item_error(item, "expected `=`"))?,
-                    );
-                }
-                "help" => options.push(MetaItem {
-                    path: Ident::new("about", item.path.span).into(),
-                    kind: item.kind.clone(),
-                    span: item.span,
-                }),
-                "long_help" => options.push(MetaItem {
-                    path: Ident::new("long_about", item.path.span).into(),
-                    kind: item.kind.clone(),
-                    span: item.span,
-                }),
-                _ => options.push(item.clone()),
+    for raw in raw_options(&variant.attrs)? {
+        let key = &raw.key;
+        let value: TokenStream2 = raw.value.iter().cloned().collect();
+        if [
+            "name",
+            "alias",
+            "alias_hidden",
+            "hide",
+            "deprecated",
+            "deprecated_warn_at",
+            "deprecated_remove_at",
+        ]
+        .iter()
+        .any(|name| key.is(name))
+        {
+        } else if key.is("validate") && !raw.value.is_empty() {
+            let [TokenTree::Punct(eq), given @ ..] = raw.value else {
+                return Err(item_error(&raw, "expected `=`"));
+            };
+            if eq.as_char() != '=' {
+                return Err(item_error(&raw, "expected `=`"));
             }
+            if validate
+                .replace(given.iter().cloned().collect::<TokenStream2>())
+                .is_some()
+            {
+                return Err(item_error(&raw, "`validate` is given twice"));
+            }
+        } else if key.is("help") {
+            let about = Ident::new("about", key.span);
+            options.push(quote!(#about #value));
+        } else if key.is("long_help") {
+            let long_about = Ident::new("long_about", key.span);
+            options.push(quote!(#long_about #value));
+        } else {
+            options.push(raw.tokens.iter().cloned().collect());
         }
     }
     // An enum filed under another name has its variants filed under it too;
@@ -483,11 +466,8 @@ fn variant_struct(
     let stated = (info.stated_spec.is_none() && input.ident.to_string() != filed)
         .then(|| format!("__{filed}_{}", variant.ident));
     if let Some(stated) = &stated {
-        options.push(MetaItem {
-            path: Ident::new("spec", variant.ident.span()).into(),
-            kind: MetaKind::Value(quote!(#stated)),
-            span: variant.ident.span(),
-        });
+        let spec = Ident::new("spec", variant.ident.span());
+        options.push(quote!(#spec = #stated));
     }
     let mut attrs: Vec<Attribute> = variant
         .attrs
@@ -496,7 +476,8 @@ fn variant_struct(
         .cloned()
         .collect();
     let arg = quote_spanned!(variant.span=> #[arg(#(#options),*)]);
-    attrs.extend(parse_stream(arg, attributes).map_err(|_| error(variant.span, "invalid options"))?);
+    attrs
+        .extend(parse_stream(arg, attributes).map_err(|_| error(variant.span, "invalid options"))?);
     let derived = DeriveInput {
         span: variant.span,
         attrs,

@@ -9,7 +9,9 @@
 use proc_macro2::{Literal, TokenStream as TokenStream2};
 use quote::quote;
 use std::collections::HashMap;
-use winnow_syn::attrs::{Attribute, MetaItem};
+use winnow_syn::attrs::Attribute;
+
+use crate::grammar::{raw_options, Raw};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
 use winnow_syn::emit::{type_tokens, unraw};
 use winnow_syn::ty::Type;
@@ -41,19 +43,17 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let (mut enum_hyphen_values, mut enum_keep_equals) = (false, false);
 
     // Options on the enum are defaults for every value-taking variant.
-    for attr in common::ours_attrs(&input.attrs) {
-        for item in &attr.meta {
-            match common::item_name(item).as_str() {
-                "allow_hyphen_values" => enum_hyphen_values = true,
-                "keep_equals" => enum_keep_equals = true,
-                "spec" | "skip_spec" => {}
-                _ => {
-                    return Err(meta_error(
-                        item,
-                        "expected `allow_hyphen_values`, `keep_equals` or `spec`",
-                    ))
-                }
-            }
+    for raw in raw_options(&input.attrs)? {
+        let key = &raw.key;
+        if key.is("allow_hyphen_values") {
+            enum_hyphen_values = true;
+        } else if key.is("keep_equals") {
+            enum_keep_equals = true;
+        } else if !key.is("spec") && !key.is("skip_spec") {
+            return Err(meta_error(
+                &raw,
+                "expected `allow_hyphen_values`, `keep_equals` or `spec`",
+            ));
         }
     }
 
@@ -69,74 +69,70 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let mut detached_only = false;
         let (mut skip, mut is_unknown, mut is_bundle) = (false, false, false);
 
-        for attr in common::ours_attrs(&variant.attrs) {
-            for item in &attr.meta {
-                match common::item_name(item).as_str() {
-                    "allow_hyphen_values" => hyphen_values = true,
-                    "allow_negative_numbers" => negative_numbers = true,
-                    "require_equals" => require_equals = true,
-                    "keep_equals" => keep_equals = true,
-                    "detached_only" => detached_only = true,
-                    "default_missing" => {
-                        default_missing = Some(
-                            common::str_value(item)
+        for raw in raw_options(&variant.attrs)? {
+            let item = &raw;
+            match item.key.to_string().as_str() {
+                "allow_hyphen_values" => hyphen_values = true,
+                "allow_negative_numbers" => negative_numbers = true,
+                "require_equals" => require_equals = true,
+                "keep_equals" => keep_equals = true,
+                "detached_only" => detached_only = true,
+                "default_missing" => {
+                    default_missing = Some(
+                        item.str_value()
+                            .ok_or_else(|| meta_error(item, "expected a string literal"))?,
+                    );
+                }
+                "skip" => skip = true,
+                "bundle" => is_bundle = true,
+                "unknown" => is_unknown = true,
+                "short" => {
+                    if short.is_some() {
+                        return Err(meta_error(item, "an `Occurrence` variant has one `short`"));
+                    }
+                    short = Some(
+                        item.char_value()
+                            .ok_or_else(|| meta_error(item, "expected a character literal"))?,
+                    );
+                }
+                "plus" => {
+                    if plus.is_some() {
+                        return Err(meta_error(item, "an `Occurrence` variant has one `plus`"));
+                    }
+                    plus = Some(
+                        item.char_value()
+                            .ok_or_else(|| meta_error(item, "expected a character literal"))?,
+                    );
+                }
+                "long" => {
+                    if !item.value.is_empty() {
+                        longs.push(
+                            item.str_value()
                                 .ok_or_else(|| meta_error(item, "expected a string literal"))?,
                         );
+                    } else {
+                        longs.push(common::Case::Kebab.apply(unraw(&ident.to_string())));
                     }
-                    "skip" => skip = true,
-                    "bundle" => is_bundle = true,
-                    "unknown" => is_unknown = true,
-                    "short" => {
-                        if short.is_some() {
-                            return Err(meta_error(
-                                item,
-                                "an `Occurrence` variant has one `short`",
-                            ));
-                        }
-                        short = Some(
-                            common::char_value(item)
-                                .ok_or_else(|| meta_error(item, "expected a character literal"))?,
-                        );
-                    }
-                    "plus" => {
-                        if plus.is_some() {
-                            return Err(meta_error(item, "an `Occurrence` variant has one `plus`"));
-                        }
-                        plus = Some(
-                            common::char_value(item)
-                                .ok_or_else(|| meta_error(item, "expected a character literal"))?,
-                        );
-                    }
-                    "long" => {
-                        if common::has_value(item) {
-                            longs
-                                .push(common::str_value(item).ok_or_else(|| {
-                                    meta_error(item, "expected a string literal")
-                                })?);
-                        } else {
-                            longs.push(common::Case::Kebab.apply(unraw(&ident.to_string())));
-                        }
-                    }
-                    "alias" => longs.extend(common::str_list(item)),
-                    "visible_alias" => visible.extend(common::str_list(item)),
-                    "positional" => positional = true,
-                    "two_dashes" => two_dashes = true,
-                    "prefix" => prefix = true,
-                    "value_name" => {
-                        value_name = Some(
-                            common::str_value(item)
-                                .ok_or_else(|| meta_error(item, "expected a string literal"))?,
-                        );
-                    }
-                    "spec" | "skip_spec" | "verbatim_doc_comment" => {}
-                    _ => {
-                        return Err(meta_error(
+                }
+                "alias" => longs.extend(item.str_list().unwrap_or_default()),
+                "visible_alias" => visible.extend(item.str_list().unwrap_or_default()),
+                "positional" => positional = true,
+                "two_dashes" => two_dashes = true,
+                "prefix" => prefix = true,
+                "value_name" => {
+                    value_name = Some(
+                        item.str_value()
+                            .ok_or_else(|| meta_error(item, "expected a string literal"))?,
+                    );
+                }
+                "spec" | "skip_spec" | "verbatim_doc_comment" => {}
+                _ => {
+                    return Err(meta_error(
                             item,
                             "expected `short`, `plus`, `long`, `alias`, `visible_alias`, `positional`, `two_dashes`, `prefix`, \
                              `value_name`, `verbatim_doc_comment`, `allow_hyphen_values`, `allow_negative_numbers`, \
                              `require_equals`, `keep_equals`, `detached_only`, `default_missing`, `skip`, `unknown` or `bundle`",
                         ));
-                    }
                 }
             }
         }
@@ -714,12 +710,8 @@ fn wrap(
 
 /// A span covering a bad meta item, not just its key: `key = value` is
 /// underlined in full, the way syn's `meta.error(..)` reports it.
-fn meta_error(item: &MetaItem, message: impl Into<winnow_syn::SharedStr>) -> Error {
-    Error::new_ranged(
-        common::value_span(item),
-        common::item_end_span(item),
-        message,
-    )
+fn meta_error(raw: &Raw<'_>, message: impl Into<winnow_syn::SharedStr>) -> Error {
+    Error::new_ranged(raw.value_span(), raw.end_span(), message)
 }
 
 /// A span covering a variant, starting at its first attribute when present.

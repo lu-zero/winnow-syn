@@ -1,15 +1,17 @@
 //! `Args` derive, written against winnow-syn's native AST only.
 //!
-//! Attribute entries are read as `attrs::MetaItem`s; values are decoded with
-//! small helpers local to this module and complex ones are kept as raw token
-//! streams.  No syn-shaped AST or parse-stream emulation is used here.
+//! Each option of a field or struct attribute is read by its own grammar, in
+//! [`field_option`] and [`struct_option`], with the value parsers in
+//! `crate::grammar`.  No syn-shaped AST or parse-stream emulation is used here.
 
 #![allow(dead_code, unused_imports, unused_variables, unreachable_code)]
 
-use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree};
+use proc_macro2::{
+    Delimiter, Group as TokenGroup, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree,
+};
 use quote::{format_ident, quote, quote_spanned};
 use std::collections::HashSet;
-use winnow_syn::attrs::{unquote, Attribute, MetaItem, MetaKind};
+use winnow_syn::attrs::{unquote, Attribute, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field as SynField, Fields};
 use winnow_syn::emit::{self, type_tokens};
 use winnow_syn::generics::Generics;
@@ -17,40 +19,25 @@ use winnow_syn::ty::Type;
 use winnow_syn::TokenStream;
 
 use crate::common::{self, Error, Result};
+use crate::grammar::{
+    self, entry_end, entry_span, expression, names, needs_group, needs_value, one_of, skip_value,
+    text_of, text_only, ENV_READ, TEXT_EXPECTED,
+};
+use winnow::combinator::{alt, eof, opt, peek, preceded, terminated};
+use winnow::prelude::*;
+use winnow::token::any;
+use winnow_syn::attrs::list;
+use winnow_syn::attrs::{item_or, parens, parens_list, value_or};
+use winnow_syn::{SpanError, Tokens, P};
 
 thread_local! {
     /// Doc comments the derive cannot read, warned about with a deprecated item.
     static DOC_LEFT_OUT: std::cell::RefCell<Vec<Span>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Environment variables read by `env!` inside an option.
-    static ENV_READ: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-
-const TEXT_EXPECTED: &str = "expected a string literal or `env!(\"VAR\")`";
 const DEFAULT_AND_EXTERNAL: &str =
     "`default_subcommand` takes every word an `external` variant would take";
 
 // ---- native attribute helpers ---------------------------------------------
-
-fn is(item: &MetaItem, name: &str) -> bool {
-    common::item_name(item) == name
-}
-
-fn tokens(item: &MetaItem) -> TokenStream {
-    common::value_tokens(item)
-}
-
-/// The contents of `key(...)`.
-fn list_contents(item: &MetaItem) -> Option<TokenStream> {
-    match &item.kind {
-        MetaKind::List(group) => Some(group.stream()),
-        MetaKind::Flag | MetaKind::Value(_) => None,
-    }
-}
-
-/// The tokens after `key =`.
-fn eq_value(item: &MetaItem) -> Option<TokenStream> {
-    item.value().cloned()
-}
 
 fn first_span(tokens: &TokenStream, fallback: Span) -> Span {
     tokens
@@ -68,10 +55,6 @@ fn end_span(tokens: &TokenStream, fallback: Span) -> Span {
         .last()
         .map(|tt| tt.span())
         .unwrap_or(fallback)
-}
-
-fn ranged(item: &MetaItem, message: impl Into<winnow_syn::SharedStr>) -> Error {
-    Error::new_ranged(item.path.span, common::item_end_span(item), message)
 }
 
 fn err(span: Span, message: impl Into<winnow_syn::SharedStr>) -> Error {
@@ -162,25 +145,6 @@ fn env_text(stream: &TokenStream, fallback: Span) -> Result<String> {
     }
 }
 
-/// Text only the running program shows: a literal or `env!("VAR")`, whose
-/// text the pages can say too, or any other expression they cannot read.
-fn const_text(stream: &TokenStream, fallback: Span) -> Result<(TokenStream2, Option<String>)> {
-    let all: Vec<TokenTree> = stream.clone().into_iter().collect();
-    if let [TokenTree::Literal(lit)] = &all[..] {
-        let mut one = TokenStream::new();
-        one.extend(std::iter::once(TokenTree::Literal(lit.clone())));
-        if let Some(text) = unquote(&one) {
-            return Ok((quote!(#lit), Some(text.to_string())));
-        }
-    }
-    if matches!(&all[..], [TokenTree::Ident(name), TokenTree::Punct(bang), ..] if name == "env" && bang.as_char() == '!')
-    {
-        let text = env_text(stream, fallback)?;
-        return Ok((lit_str(&text), Some(text)));
-    }
-    Ok((stream.clone(), None))
-}
-
 /// Help prose: text the pages say too, or a constant only help reads.
 #[derive(Clone, Default)]
 struct Said {
@@ -189,19 +153,6 @@ struct Said {
 }
 
 impl Said {
-    fn read(stream: &TokenStream, fallback: Span) -> Result<Self> {
-        Ok(match const_text(stream, fallback)? {
-            (_, Some(text)) => Said {
-                text,
-                constant: None,
-            },
-            (constant, None) => Said {
-                text: String::new(),
-                constant: Some(constant),
-            },
-        })
-    }
-
     fn page(&self, fallback: &str) -> String {
         match self.constant {
             Some(_) => fallback.to_owned(),
@@ -242,12 +193,14 @@ fn doc_text(stream: &TokenStream, fallback: Span) -> Result<Option<String>> {
 }
 
 /// Short and long doc comments of an item.
-fn docs(attrs: &[Attribute]) -> Result<(String, String)> {
-    let verbatim = common::flag(attrs, "verbatim_doc_comment");
+fn docs(attrs: &[Attribute], verbatim: bool) -> Result<(String, String)> {
     let mut lines = Vec::new();
     for attr in attrs.iter().filter(|a| a.is_doc()) {
-        let item = &attr.meta[0];
-        lines.extend(doc_text(&tokens(item), item.path.span)?);
+        let value = match attr.kind() {
+            Ok(MetaKind::Value(value)) => value,
+            _ => TokenStream::new(),
+        };
+        lines.extend(doc_text(&value, attr.span)?);
     }
     let lines = lines.into_iter().map(|line| {
         line.strip_prefix(' ')
@@ -315,195 +268,6 @@ fn opt_char(c: Option<char>) -> TokenStream2 {
             quote!(::core::option::Option::Some(#c))
         }
         None => quote!(::core::option::Option::None),
-    }
-}
-
-/// `alias = "x"` or `alias("x", "y")`, with `env!` allowed in each name.
-fn aliases(item: &MetaItem) -> Result<Vec<String>> {
-    let value = tokens(item);
-    if let Some(inner) = list_contents(item) {
-        let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-        parts
-            .iter()
-            .filter(|part| !part.is_empty())
-            .map(|part| {
-                let stream: TokenStream = part.clone().into_iter().collect();
-                text_lit(&stream, item.path.span).map(|(text, _)| text)
-            })
-            .collect()
-    } else {
-        Ok(vec![text_lit(&value, item.path.span)?.0])
-    }
-}
-
-fn char_of(part: &[TokenTree]) -> Option<char> {
-    let mut stream = TokenStream::new();
-    stream.extend(part.iter().cloned());
-    winnow_syn::attrs::unquote_char(&stream)
-}
-
-/// Split arguments of a meta group the way a Rust call does: commas inside a
-/// leading closure's parameter list stay with the closure.
-fn split_args(tokens: &TokenStream) -> Vec<Vec<TokenTree>> {
-    let all: Vec<TokenTree> = tokens.clone().into_iter().collect();
-    let mut parts = Vec::new();
-    let mut input: winnow_syn::Input<'_> = &all;
-    while !input.is_empty() {
-        let part = winnow_syn::attrs::raw_until_comma_closure(&mut input);
-        if !part.is_empty() {
-            parts.push(part.into_iter().collect());
-        }
-        if input
-            .first()
-            .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == ','))
-        {
-            input = &input[1..];
-        } else {
-            break;
-        }
-    }
-    parts
-}
-
-fn text_lit(stream: &TokenStream, fallback: Span) -> Result<(String, Span)> {
-    let all: Vec<TokenTree> = stream.clone().into_iter().collect();
-    if let [TokenTree::Literal(lit)] = &all[..] {
-        let mut one = TokenStream::new();
-        one.extend(std::iter::once(TokenTree::Literal(lit.clone())));
-        if let Some(text) = unquote(&one) {
-            return Ok((text.to_string(), lit.span()));
-        }
-    }
-    if matches!(&all[..], [TokenTree::Ident(name), TokenTree::Punct(bang), ..] if name == "env" && bang.as_char() == '!')
-    {
-        let span = first_span(stream, fallback);
-        return Ok((env_text(stream, fallback)?, span));
-    }
-    Err(err(first_span(stream, fallback), TEXT_EXPECTED))
-}
-
-/// `short_alias = 'x'` or `short_alias('x', 'y')`.
-fn letters(item: &MetaItem) -> Result<Vec<char>> {
-    let value = tokens(item);
-    if let Some(inner) = list_contents(item) {
-        let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-        let result: Vec<char> = parts
-            .iter()
-            .filter(|part| !part.is_empty())
-            .map(|part| {
-                char_of(part).ok_or_else(|| {
-                    err(
-                        first_span(&part.clone().into_iter().collect(), item.path.span),
-                        "expected a character literal",
-                    )
-                })
-            })
-            .collect::<Result<_>>()?;
-        if result.is_empty() {
-            let at = match value.clone().into_iter().next() {
-                Some(TokenTree::Group(g)) => g.span_close(),
-                _ => item.path.span,
-            };
-            return Err(err(at, "`short_alias()` names no letter"));
-        }
-        Ok(result)
-    } else {
-        Ok(vec![common::char_value(item).ok_or_else(|| {
-            err(
-                first_span(&value, item.path.span),
-                "expected a character literal",
-            )
-        })?])
-    }
-}
-
-/// `key("a", "b", message = "…")` or `key = "a"`.
-fn related(item: &MetaItem) -> Result<Vec<(String, Option<String>)>> {
-    let value = tokens(item);
-    if let Some(inner) = list_contents(item) {
-        let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-        let mut names = Vec::new();
-        let mut message = None;
-        for part in parts.iter().filter(|part| !part.is_empty()) {
-            let is_key = matches!(&part[..], [TokenTree::Ident(_), TokenTree::Punct(p), ..] if p.as_char() == '=');
-            if is_key {
-                let key = match &part[0] {
-                    TokenTree::Ident(key) => key.clone(),
-                    _ => unreachable!(),
-                };
-                if key != "message" {
-                    return Err(err(key.span(), "expected a selector or `message`"));
-                }
-                let rest: TokenStream = part[2..].iter().cloned().collect();
-                message = Some(text_lit(&rest, item.path.span)?.0);
-            } else {
-                let stream: TokenStream = part.clone().into_iter().collect();
-                names.push(text_lit(&stream, item.path.span)?.0);
-            }
-        }
-        Ok(names
-            .into_iter()
-            .map(|name| (name, message.clone()))
-            .collect())
-    } else {
-        Ok(vec![(text_lit(&value, item.path.span)?.0, None)])
-    }
-}
-
-/// `key("text", name = "…", …)`: the text and what each named option is given.
-fn titled<const N: usize>(item: &MetaItem, names: [&str; N]) -> Result<(String, [String; N])> {
-    let value = tokens(item);
-    let inner = list_contents(item)
-        .ok_or_else(|| err(item.path.span, "expected a parenthesised value"))?;
-    let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-    let mut iter = parts.iter().filter(|part| !part.is_empty());
-    let first: TokenStream = iter
-        .next()
-        .map(|p| p.clone().into_iter().collect())
-        .unwrap_or_default();
-    let text = text_lit(&first, item.path.span)?.0;
-    let mut given = [const { String::new() }; N];
-    for part in iter {
-        let key = match &part[..] {
-            [TokenTree::Ident(key), TokenTree::Punct(p), ..] if p.as_char() == '=' => key.clone(),
-            _ => {
-                return Err(err(
-                    first_span(&part.clone().into_iter().collect(), item.path.span),
-                    format!(
-                        "expected {}",
-                        names
-                            .iter()
-                            .map(|n| format!("`{n}`"))
-                            .collect::<Vec<_>>()
-                            .join(" or ")
-                    ),
-                ))
-            }
-        };
-        let Some(at) = names.iter().position(|name| key == name) else {
-            return Err(err(
-                key.span(),
-                format!(
-                    "expected {}",
-                    names
-                        .iter()
-                        .map(|n| format!("`{n}`"))
-                        .collect::<Vec<_>>()
-                        .join(" or ")
-                ),
-            ));
-        };
-        let rest: TokenStream = part[2..].iter().cloned().collect();
-        given[at] = text_lit(&rest, item.path.span)?.0;
-    }
-    Ok((text, given))
-}
-
-fn effect_name(item: &MetaItem) -> Result<String> {
-    let (name, span) = text_lit(&tokens(item), item.path.span)?;
-    match name.as_str() {
-        "read" | "write" | "destructive" => Ok(name),
-        _ => Err(err(span, "expected \"read\", \"write\" or \"destructive\"")),
     }
 }
 
@@ -682,17 +446,7 @@ enum OverrideSelf {
     Error,
 }
 
-impl OverrideSelf {
-    fn parse(item: &MetaItem) -> Result<Self> {
-        let (name, span) = text_lit(&tokens(item), item.path.span)?;
-        match name.as_str() {
-            "last" => Ok(Self::Last),
-            "first" => Ok(Self::First),
-            "error" => Ok(Self::Error),
-            _ => Err(err(span, "expected \"last\", \"first\" or \"error\"")),
-        }
-    }
-}
+impl OverrideSelf {}
 
 /// `deprecated`, `deprecated = "…"`, `deprecated_warn_at` and
 /// `deprecated_remove_at`.
@@ -704,30 +458,6 @@ struct DeprecationDoc {
 }
 
 impl DeprecationDoc {
-    fn option(item: &MetaItem, slot: &mut Option<DeprecationDoc>) -> Result<bool> {
-        let key = if is(item, "deprecated") {
-            "deprecated"
-        } else if is(item, "deprecated_warn_at") {
-            "deprecated_warn_at"
-        } else if is(item, "deprecated_remove_at") {
-            "deprecated_remove_at"
-        } else {
-            return Ok(false);
-        };
-        let doc = slot.get_or_insert_with(Self::default);
-        match key {
-            "deprecated" if eq_value(item).is_some() => {
-                doc.message = Said::read(&tokens(item), item.path.span)?;
-            }
-            "deprecated" => {}
-            "deprecated_warn_at" => {
-                doc.warn_at = Some(text_lit(&tokens(item), item.path.span)?.0)
-            }
-            _ => doc.remove_at = Some(text_lit(&tokens(item), item.path.span)?.0),
-        }
-        Ok(true)
-    }
-
     fn tokens(doc: Option<&Self>) -> TokenStream2 {
         let Some(doc) = doc else {
             return quote!(::core::option::Option::None);
@@ -1565,18 +1295,14 @@ fn index_of(fields: &[Field], f: &Field) -> usize {
 
 /// `spec = "Name"` on a type, field or variant.
 fn spec_name(attrs: &[Attribute]) -> Result<Option<String>> {
-    let Some(item) = common::item(attrs, "spec") else {
+    let options = grammar::raw_options(attrs)?;
+    let Some(spec) = options.iter().find(|raw| raw.key.is("spec")) else {
         return Ok(None);
     };
-    let Some(name) = common::str_value(item) else {
-        return Err(err(
-            common::value_span(item),
-            "expected a string literal or `env!(\"VAR\")`",
-        ));
-    };
+    let (name, span) = spec.parse(value_or(spec.key.span, TEXT_EXPECTED, grammar::string))?;
     if name.is_empty() || name.contains(['/', '\\', ':', '.']) {
         return Err(err(
-            common::value_span(item),
+            span,
             "`spec` is a name as a type's is: a file is named after it",
         ));
     }
@@ -1641,281 +1367,12 @@ struct StructOptions {
 
 fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
     let mut options = StructOptions::default();
-    for attr in input.attrs.iter().filter(|a| ours(a)) {
-        for item in &attr.meta {
-            if is(item, "spec") || is(item, "verbatim_doc_comment") {
-                continue;
-            }
-            if is(item, "restart_token") {
-                options.restart_token = Some(text_lit(&tokens(item), item.path.span)?.0);
-            } else if is(item, "default_subcommand") {
-                options.default_subcommand = Some(text_lit(&tokens(item), item.path.span)?.0);
-            } else if is(item, "default_subcommand_flags") {
-                options.default_subcommand_flags = true;
-            } else if is(item, "default_subcommand_on_empty") {
-                options.default_subcommand_on_empty = true;
-            } else if is(item, "default_subcommand_help") {
-                options.default_subcommand_help = true;
-            } else if is(item, "flatten_help") {
-                options.flatten_help = true;
-            } else if is(item, "next_help_heading") {
-                options.next_help_heading = Some(text_lit(&tokens(item), item.path.span)?.0);
-            } else if is(item, "heading") {
-                let (title, [help]) = titled(item, ["help"])?;
-                options.headings.push((title, help));
-            } else if is(item, "surface") {
-                options.surface = Some(text_lit(&tokens(item), item.path.span)?.0);
-            } else if is(item, "available_if") {
-                options.available_if.extend(aliases(item)?);
-            } else if is(item, "effect") {
-                options.effect = Some(effect_name(item)?);
-            } else if is(item, "example") {
-                let example = if eq_value(item).is_some() {
-                    [
-                        text_lit(&tokens(item), item.path.span)?.0,
-                        String::new(),
-                        String::new(),
-                    ]
-                } else {
-                    let (code, [header, help]) = titled(item, ["header", "help"])?;
-                    [code, header, help]
-                };
-                options.examples.push(example);
-            } else if is(item, "validate") {
-                if options.validate.is_some() {
-                    return Err(err(item.span, "`validate` is given twice"));
-                }
-                options.validate =
-                    Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
-            } else if is(item, "arg_required_else_help") {
-                options.arg_required_else_help = true;
-            } else if is(item, "override_self") {
-                options.override_self = Some(OverrideSelf::parse(item)?);
-            } else if is(item, "subcommand_negates_reqs") {
-                options.subcommand_negates_reqs = true;
-            } else if is(item, "args_conflicts_with_subcommands") {
-                options.args_conflicts_with_subcommands = true;
-            } else if is(item, "subcommand_precedence_over_arg") {
-                options.subcommand_precedence_over_arg = true;
-            } else if is(item, "dont_delimit_trailing_values") {
-                options.dont_delimit_trailing_values = true;
-            } else if is(item, "long_only") {
-                options.long_only = true;
-            } else if is(item, "plus_options") {
-                options.plus_options = true;
-            } else if is(item, "multicall") {
-                options.multicall = true;
-            } else if is(item, "unknown_flags") {
-                let (mode, span) = text_lit(&tokens(item), item.path.span)?;
-                options.unknown_flags_value = match mode.as_str() {
-                    "value" => true,
-                    "error" => false,
-                    _ => return Err(err(span, "expected \"value\" or \"error\"")),
-                };
-            } else if is(item, "name") {
-                options.name = text_lit(&tokens(item), item.path.span)?.0;
-            } else if is(item, "author") {
-                options.author = if eq_value(item).is_some() {
-                    Some(text_lit(&tokens(item), item.path.span)?.0)
-                } else {
-                    std::env::var("CARGO_PKG_AUTHORS").ok()
-                }
-                .filter(|author| !author.is_empty());
-            } else if is(item, "version") {
-                let (version, text) = if eq_value(item).is_some() {
-                    const_text(&tokens(item), item.path.span)?
-                } else {
-                    let text = std::env::var("CARGO_PKG_VERSION").ok();
-                    (quote!(::core::env!("CARGO_PKG_VERSION")), text)
-                };
-                options.version = Some(version);
-                options.version_text = text.unwrap_or_default();
-            } else if is(item, "about") {
-                options.about = Some(Said::read(&tokens(item), item.path.span)?);
-            } else if is(item, "long_about") {
-                options.long_about = Some(Said::read(&tokens(item), item.path.span)?);
-            } else if is(item, "long_version") {
-                options.long_version = Some(const_text(&tokens(item), item.path.span)?.0);
-            } else if is(item, "after_help") {
-                options.after_help = Said::read(&tokens(item), item.path.span)?;
-            } else if is(item, "after_long_help") {
-                options.after_long_help = Said::read(&tokens(item), item.path.span)?;
-            } else if is(item, "before_help") {
-                options.before_help = Said::read(&tokens(item), item.path.span)?;
-            } else if is(item, "before_long_help") {
-                options.before_long_help = Said::read(&tokens(item), item.path.span)?;
-            } else if is(item, "usage") {
-                options.usage = Said::read(&tokens(item), item.path.span)?;
-            } else if is(item, "disable_help_flag") {
-                options.disable_help_flag = true;
-            } else if is(item, "disable_help_short") {
-                options.disable_help_short = true;
-            } else if is(item, "brief_help") {
-                options.brief_help = true;
-            } else if is(item, "disable_version_flag") {
-                options.disable_version_flag = true;
-            } else if is(item, "disable_help_subcommand") {
-                options.disable_help_subcommand = true;
-            } else if is(item, "output") {
-                // Only documentation builds read these.  Still check the shape.
-                let inner = list_contents(item)
-                    .ok_or_else(|| err(item.path.span, "expected `output(\"name\", ...)`"))?;
-                let parts =
-                    winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-                let mut iter = parts.iter().filter(|p| !p.is_empty());
-                if let Some(first) = iter.next() {
-                    let stream: TokenStream = first.clone().into_iter().collect();
-                    text_lit(&stream, item.path.span)?;
-                }
-                for part in iter {
-                    let key = match &part[..] {
-                        [TokenTree::Ident(key), ..] => key.clone(),
-                        _ => {
-                            return Err(err(
-                                first_span(&part.clone().into_iter().collect(), item.path.span),
-                                "expected `default`, `framing` or `help`",
-                            ))
-                        }
-                    };
-                    if key == "default" {
-                        continue;
-                    }
-                    if key != "framing" && key != "help" {
-                        return Err(err(key.span(), "expected `default`, `framing` or `help`"));
-                    }
-                }
-            } else if is(item, "exit_code") {
-                let inner = list_contents(item)
-                    .ok_or_else(|| err(item.path.span, "expected `exit_code(n, \"meaning\")`"))?;
-                let parts =
-                    winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-                let code = parts
-                    .first()
-                    .and_then(|p| parse_usize(&p.clone().into_iter().collect()))
-                    .ok_or_else(|| {
-                        err(first_span(&inner, item.path.span), "expected a number")
-                    })?;
-                let _ = code;
-                if let Some(meaning) = parts.get(1) {
-                    let stream: TokenStream = meaning.clone().into_iter().collect();
-                    text_lit(&stream, item.path.span)?;
-                }
-            } else if is(item, "group") {
-                let inner = list_contents(item)
-                    .ok_or_else(|| err(item.path.span, "expected `group(\"name\", ...)`"))?;
-                let parts =
-                    winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-                let mut iter = parts.iter().filter(|p| !p.is_empty());
-                let first: TokenStream = iter
-                    .next()
-                    .map(|p| p.clone().into_iter().collect())
-                    .unwrap_or_default();
-                let name = text_lit(&first, item.path.span)?.0;
-                let (mut required, mut multiple, mut message) = (false, false, None);
-                for part in iter {
-                    let key = match &part[..] {
-                        [TokenTree::Ident(key), ..] => key.clone(),
-                        _ => {
-                            return Err(err(
-                                first_span(&part.clone().into_iter().collect(), item.path.span),
-                                "expected `required`, `multiple` or `message`",
-                            ))
-                        }
-                    };
-                    match key.to_string().as_str() {
-                        "required" => required = true,
-                        "multiple" => multiple = true,
-                        "message" => {
-                            let rest: TokenStream = part[part.len().saturating_sub(1)..]
-                                .iter()
-                                .cloned()
-                                .collect();
-                            message = Some(text_lit(&rest, item.path.span)?.0);
-                        }
-                        _ => {
-                            return Err(err(
-                                key.span(),
-                                "expected `required`, `multiple` or `message`",
-                            ))
-                        }
-                    }
-                }
-                options.groups.push(Group {
-                    name,
-                    required,
-                    multiple,
-                    message,
-                });
-            } else {
-                return Err(err(item.span,
-                    "expected `group(\"name\", ...)`, `restart_token`, `default_subcommand`, \
-                     `default_subcommand_flags`, `default_subcommand_help`, `default_subcommand_on_empty`, `arg_required_else_help`, `override_self`, `subcommand_negates_reqs`, `args_conflicts_with_subcommands`, `subcommand_precedence_over_arg`, `dont_delimit_trailing_values`, `unknown_flags`, `long_only`, \
-                     `plus_options`, `multicall`, `validate`, `name`, `version`, `author`, `about`, `long_about`, `verbatim_doc_comment`, `after_help`, `after_long_help`, `before_help`, `before_long_help`, `usage`, \
-                     `long_version`, `brief_help`, `example`, \
-                     `heading(\"title\", help = ...)`, `next_help_heading`, `flatten_help`, `surface`, `available_if`, \
-                     `effect`, `output(\"name\", ...)`, `exit_code(n, \"meaning\")` or a `disable_*` option"));
-            }
-        }
+    for attr in common::ours_attrs(&input.attrs) {
+        grammar::options(attr, |input: &mut Tokens<'_>| {
+            struct_option(input, &mut options)
+        })?;
     }
     Ok(options)
-}
-
-fn parse_usize(stream: &TokenStream) -> Option<usize> {
-    let all: Vec<TokenTree> = stream.clone().into_iter().collect();
-    match &all[..] {
-        [TokenTree::Literal(lit)] => {
-            let raw = lit.to_string();
-            raw.trim_end_matches(|c: char| c.is_ascii_alphabetic())
-                .parse()
-                .ok()
-        }
-        _ => None,
-    }
-}
-
-fn value_count(stream: &TokenStream, fallback: Span) -> Result<(usize, Option<usize>)> {
-    let all: Vec<TokenTree> = stream.clone().into_iter().collect();
-    let at = first_span(stream, fallback);
-    let dots = all.windows(2).position(|w| {
-        matches!(&w[0], TokenTree::Punct(p) if p.as_char() == '.')
-            && matches!(&w[1], TokenTree::Punct(p) if p.as_char() == '.')
-    });
-    let bad = || {
-        err(
-            at,
-            "`values` is at least 1, and a range does not end below its start",
-        )
-    };
-    let number = |part: &[TokenTree]| -> Result<usize> {
-        let tokens: TokenStream = part.iter().cloned().collect();
-        parse_usize(&tokens).ok_or_else(|| err(first_span(&tokens, at), "expected a number"))
-    };
-    let (min, max) = match dots {
-        Some(pos) => {
-            let min = if pos == 0 { 1 } else { number(&all[..pos])? };
-            let rest = &all[pos + 2..];
-            let (closed, rest) = match rest {
-                [TokenTree::Punct(eq), tail @ ..] if eq.as_char() == '=' => (true, tail),
-                _ => (false, rest),
-            };
-            let max = if rest.is_empty() {
-                usize::MAX
-            } else {
-                let end = number(rest)?;
-                if closed {
-                    end
-                } else {
-                    end.saturating_sub(1)
-                }
-            };
-            (min, Some(max))
-        }
-        None => (number(&all)?, None),
-    };
-    if min == 0 || max.is_some_and(|max| max < min) {
-        return Err(bad());
-    }
-    Ok((min, max))
 }
 
 fn is_bool_word(word: &str) -> bool {
@@ -1932,456 +1389,886 @@ const UNKNOWN_OPTION: &str = "unknown `arg` option; expected one of `short`, `lo
 
 // ---- field options ---------------------------------------------------------
 
-fn parse_choices(item: &MetaItem) -> Result<(Vec<String>, Vec<String>)> {
-    let inner = list_contents(item)
-        .ok_or_else(|| err(item.path.span, "expected `choices(...)`"))?;
-    let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-    let mut names = Vec::new();
-    let mut helps = Vec::new();
-    for part in parts.iter().filter(|p| !p.is_empty()) {
-        let eq = part
-            .iter()
-            .position(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == '='));
-        let (name_part, help_part) = match eq {
-            Some(at) => (&part[..at], Some(&part[at + 1..])),
-            None => (&part[..], None),
-        };
-        let name: TokenStream = name_part.iter().cloned().collect();
-        names.push(text_lit(&name, item.path.span)?.0);
-        let help = match help_part {
-            Some(part) => {
-                let stream: TokenStream = part.iter().cloned().collect();
-                text_lit(&stream, item.path.span)?.0
-            }
-            None => String::new(),
-        };
-        helps.push(help);
-    }
-    let described = helps.iter().any(|h| !h.is_empty());
-    Ok((names, described.then_some(helps).unwrap_or_default()))
+/// Every option a field's `#[arg(...)]` attributes can give, as read so far.
+#[derive(Default)]
+struct FieldOpts {
+    bare: String,
+    short: Option<char>,
+    long: Option<String>,
+    positional: bool,
+    count: bool,
+    subcommand: bool,
+    global: bool,
+    alias: Vec<String>,
+    delimiter: Option<u8>,
+    choices: Option<Vec<String>>,
+    choice_help: Vec<String>,
+    hide_choices: bool,
+    choices_open: bool,
+    help_expr: Option<TokenStream2>,
+    long_help_expr: Option<TokenStream2>,
+    deprecation: Option<DeprecationDoc>,
+    env_fallback: Vec<String>,
+    deprecated_env: Vec<String>,
+    env: Option<String>,
+    defaults: Vec<String>,
+    double_dash: Option<DoubleDash>,
+    default_missing: Option<String>,
+    negative_numbers: bool,
+    hyphen_values: bool,
+    require_equals: bool,
+    keep_equals: bool,
+    detached_only: bool,
+    two_dashes: bool,
+    prefix: bool,
+    values: usize,
+    values_max: Option<usize>,
+    value_terminator: Option<String>,
+    default_fn: Option<TokenStream>,
+    default_note: Option<Said>,
+    default_ifs: Vec<(String, Option<String>, String)>,
+    default_from: Option<(Vec<Ident>, TokenStream)>,
+    stop_flags: bool,
+    plus: Option<char>,
+    keywords: bool,
+    short_aliases: Vec<char>,
+    visible: Vec<String>,
+    negate: Option<Option<String>>,
+    help: Option<String>,
+    long_help: Option<String>,
+    heading: Option<String>,
+    hide: bool,
+    surface: Option<String>,
+    available_if: Vec<String>,
+    admonitions: Vec<(Admonition, Said)>,
+    hide_default_value: bool,
+    hide_env: bool,
+    display_order: Option<usize>,
+    from_str: bool,
+    parse_with: Option<TokenStream>,
+    bool_value: bool,
+    value_names: Vec<String>,
+    effect: Option<String>,
+    conflicts: Vec<(String, Option<String>)>,
+    overrides: Vec<String>,
+    requires: Vec<(String, Option<String>)>,
+    override_self: Option<OverrideSelf>,
+    required: bool,
+    required_unless: Vec<String>,
+    group: Option<String>,
+    required_unless_all: Vec<String>,
+    required_ifs: Vec<(String, Option<String>)>,
+    required_if_all: Vec<(String, Option<String>)>,
+    requires_ifs: Vec<(String, String)>,
+    exclusive: bool,
+    value_name: Option<String>,
+    hint: Option<String>,
+    complete: Option<TokenStream>,
 }
 
-fn role_alone(f: &SynField) -> Result<()> {
-    let role = ["skip", "flatten", "sequence", "unknown"]
-        .into_iter()
-        .find(|role| common::flag(&f.attrs, role));
-    let Some(role) = role else {
-        return Ok(());
-    };
-    for item in common::ours_attrs(&f.attrs).flat_map(|a| a.meta.iter()) {
-        let alone = is(item, role) || (role == "sequence" && is(item, "unknown"));
-        let named = matches!(role, "flatten" | "sequence") && is(item, "spec");
-        if !alone && !named {
-            return Err(err(
-                item.span,
-                format!("a `{role}` field takes no other `arg` options"),
-            ));
+/// `= "text"`, `= env!(...)`, or any other expression only the running program can read: its
+/// tokens, and its text when the derive can know it.
+fn constant_text<'t>(
+    key: Span,
+) -> impl Parser<Tokens<'t>, (TokenStream2, Option<String>), SpanError> {
+    let literal = terminated(
+        grammar::string.with_taken(),
+        peek(alt((P(',').void(), eof.void()))),
+    );
+    let literal = literal
+        .map(|((text, _), raw): (_, &[TokenTree])| (raw.iter().cloned().collect(), Some(text)));
+    let env = grammar::env_text.map(|(text, _)| (lit_str(&text), Some(text)));
+    let constant =
+        winnow_syn::attrs::expr.map(|raw: &[TokenTree]| (raw.iter().cloned().collect(), None));
+    value_or(key, "expected a value", alt((literal, env, constant)))
+}
+
+/// Help prose, as [`constant_text`] reads it.
+fn said<'t>(key: Span) -> impl Parser<Tokens<'t>, Said, SpanError> {
+    constant_text(key).map(|(constant, text)| match text {
+        Some(text) => Said {
+            text,
+            constant: None,
+        },
+        None => Said {
+            text: String::new(),
+            constant: Some(constant),
+        },
+    })
+}
+
+/// `("text", name = "…", …)`: the text, and what each of `names` is given.
+fn titled<const N: usize>(
+    input: &mut Tokens<'_>,
+    key: Span,
+    names: [&'static str; N],
+) -> grammar::Parsed<(String, [String; N])> {
+    needs_group(input, key, "expected a parenthesised value")?;
+    let expected = format!("expected {}", names.map(|n| format!("`{n}`")).join(" or "));
+    parens(move |input: &mut Tokens<'_>| {
+        if input.is_empty() {
+            return grammar::fail(key, TEXT_EXPECTED);
         }
+        let text = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+        let mut given = [const { String::new() }; N];
+        while P(',').parse_next(input).is_ok() && !input.is_empty() {
+            let at = input[0].span();
+            let name = grammar::ident
+                .parse_next(input)
+                .or_else(|_| grammar::fail(at, &*expected))?;
+            let Some(slot) = names.iter().position(|n| name == n) else {
+                return grammar::fail(name.span(), &*expected);
+            };
+            P('=')
+                .parse_next(input)
+                .or_else(|_| grammar::fail(at, &*expected))?;
+            given[slot] = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+        }
+        Ok((text, given))
+    })
+    .parse_next(input)
+}
+
+/// `group("name", required, multiple, message = "…")`.
+fn group_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<Group> {
+    needs_group(input, key, "expected `group(\"name\", ...)`")?;
+    let expected = "expected `required`, `multiple` or `message`";
+    parens(move |input: &mut Tokens<'_>| {
+        if input.is_empty() {
+            return grammar::fail(key, TEXT_EXPECTED);
+        }
+        let mut group = Group {
+            name: item_or(TEXT_EXPECTED, text_only).parse_next(input)?,
+            required: false,
+            multiple: false,
+            message: None,
+        };
+        while P(',').parse_next(input).is_ok() && !input.is_empty() {
+            let at = input[0].span();
+            let name = grammar::ident
+                .parse_next(input)
+                .or_else(|_| grammar::fail(at, expected))?;
+            match name.to_string().as_str() {
+                "required" => group.required = true,
+                "multiple" => group.multiple = true,
+                "message" => {
+                    P('=')
+                        .parse_next(input)
+                        .or_else(|_| grammar::fail(at, expected))?;
+                    group.message = Some(item_or(TEXT_EXPECTED, text_only).parse_next(input)?);
+                }
+                _ => return grammar::fail(name.span(), expected),
+            }
+        }
+        Ok(group)
+    })
+    .parse_next(input)
+}
+
+/// `output("name", default, framing = …, help = …)`: only documentation builds read it, but its
+/// keys are checked.
+fn output_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
+    needs_group(input, key, "expected `output(\"name\", ...)`")?;
+    let expected = "expected `default`, `framing` or `help`";
+    parens(move |input: &mut Tokens<'_>| {
+        if !input.is_empty() {
+            item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+        }
+        while P(',').parse_next(input).is_ok() && !input.is_empty() {
+            let at = input[0].span();
+            let name = grammar::ident
+                .parse_next(input)
+                .or_else(|_| grammar::fail(at, expected))?;
+            if !["default", "framing", "help"].iter().any(|k| name == k) {
+                return grammar::fail(name.span(), expected);
+            }
+            skip_value(input)?;
+        }
+        Ok(())
+    })
+    .parse_next(input)
+}
+
+/// `exit_code(n, "meaning")`: checked, and read only by documentation builds.
+fn exit_code_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
+    needs_group(input, key, "expected `exit_code(n, \"meaning\")`")?;
+    parens(move |input: &mut Tokens<'_>| {
+        if input.is_empty() {
+            return grammar::fail(key, "expected a number");
+        }
+        item_or("expected a number", grammar::usize_lit).parse_next(input)?;
+        if P(',').parse_next(input).is_ok() && !input.is_empty() {
+            item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+        }
+        grammar::skip_rest(input)
+    })
+    .parse_next(input)
+}
+
+const STRUCT_OPTIONS: &str = "expected `group(\"name\", ...)`, `restart_token`, `default_subcommand`, \
+     `default_subcommand_flags`, `default_subcommand_help`, `default_subcommand_on_empty`, `arg_required_else_help`, `override_self`, `subcommand_negates_reqs`, `args_conflicts_with_subcommands`, `subcommand_precedence_over_arg`, `dont_delimit_trailing_values`, `unknown_flags`, `long_only`, \
+     `plus_options`, `multicall`, `validate`, `name`, `version`, `author`, `about`, `long_about`, `verbatim_doc_comment`, `after_help`, `after_long_help`, `before_help`, `before_long_help`, `usage`, \
+     `long_version`, `brief_help`, `example`, \
+     `heading(\"title\", help = ...)`, `next_help_heading`, `flatten_help`, `surface`, `available_if`, \
+     `effect`, `output(\"name\", ...)`, `exit_code(n, \"meaning\")` or a `disable_*` option";
+
+fn struct_option(input: &mut Tokens<'_>, o: &mut StructOptions) -> grammar::Parsed<()> {
+    let start = input.peek_finish();
+    let key = winnow_syn::attrs::key(input)?;
+    let k = key.span;
+    let is = |name: &str| key.is(name);
+    if is("spec") || is("verbatim_doc_comment") {
+        skip_value(input)?;
+    } else if is("restart_token") {
+        o.restart_token = Some(text_of(k).parse_next(input)?);
+    } else if is("default_subcommand") {
+        o.default_subcommand = Some(text_of(k).parse_next(input)?);
+    } else if is("next_help_heading") {
+        o.next_help_heading = Some(text_of(k).parse_next(input)?);
+    } else if is("heading") {
+        let (title, [help]) = titled(input, k, ["help"])?;
+        o.headings.push((title, help));
+    } else if is("surface") {
+        o.surface = Some(text_of(k).parse_next(input)?);
+    } else if is("available_if") {
+        o.available_if.extend(names(k).parse_next(input)?);
+    } else if is("effect") {
+        let words = &["read", "write", "destructive"];
+        o.effect = Some(
+            one_of(k, words, "expected \"read\", \"write\" or \"destructive\"")
+                .parse_next(input)?,
+        );
+    } else if is("example") {
+        let example = if grammar::has_eq(input) {
+            [text_of(k).parse_next(input)?, String::new(), String::new()]
+        } else {
+            let (code, [header, help]) = titled(input, k, ["header", "help"])?;
+            [code, header, help]
+        };
+        o.examples.push(example);
+    } else if is("validate") {
+        needs_value(input, k)?;
+        let validate = expression(k).parse_next(input)?;
+        if o.validate.replace(validate).is_some() {
+            return grammar::fail(entry_span(start, input), "`validate` is given twice");
+        }
+    } else if is("override_self") {
+        let mode = one_of(
+            k,
+            &["last", "first", "error"],
+            "expected \"last\", \"first\" or \"error\"",
+        )
+        .parse_next(input)?;
+        o.override_self = Some(match mode.as_str() {
+            "last" => OverrideSelf::Last,
+            "first" => OverrideSelf::First,
+            _ => OverrideSelf::Error,
+        });
+    } else if is("unknown_flags") {
+        let mode =
+            one_of(k, &["value", "error"], "expected \"value\" or \"error\"").parse_next(input)?;
+        o.unknown_flags_value = mode == "value";
+    } else if is("name") {
+        o.name = text_of(k).parse_next(input)?;
+    } else if is("author") {
+        o.author = if grammar::has_eq(input) {
+            Some(text_of(k).parse_next(input)?)
+        } else {
+            std::env::var("CARGO_PKG_AUTHORS").ok()
+        }
+        .filter(|author| !author.is_empty());
+    } else if is("version") {
+        let (version, text) = if grammar::has_eq(input) {
+            constant_text(k).parse_next(input)?
+        } else {
+            let text = std::env::var("CARGO_PKG_VERSION").ok();
+            (quote!(::core::env!("CARGO_PKG_VERSION")), text)
+        };
+        o.version = Some(version);
+        o.version_text = text.unwrap_or_default();
+    } else if is("about") {
+        o.about = Some(said(k).parse_next(input)?);
+    } else if is("long_about") {
+        o.long_about = Some(said(k).parse_next(input)?);
+    } else if is("long_version") {
+        o.long_version = Some(constant_text(k).parse_next(input)?.0);
+    } else if is("after_help") {
+        o.after_help = said(k).parse_next(input)?;
+    } else if is("after_long_help") {
+        o.after_long_help = said(k).parse_next(input)?;
+    } else if is("before_help") {
+        o.before_help = said(k).parse_next(input)?;
+    } else if is("before_long_help") {
+        o.before_long_help = said(k).parse_next(input)?;
+    } else if is("usage") {
+        o.usage = said(k).parse_next(input)?;
+    } else if is("output") {
+        output_option(input, k)?;
+    } else if is("exit_code") {
+        exit_code_option(input, k)?;
+    } else if is("group") {
+        o.groups.push(group_option(input, k)?);
+    } else {
+        let flag = match () {
+            _ if is("default_subcommand_flags") => &mut o.default_subcommand_flags,
+            _ if is("default_subcommand_on_empty") => &mut o.default_subcommand_on_empty,
+            _ if is("default_subcommand_help") => &mut o.default_subcommand_help,
+            _ if is("flatten_help") => &mut o.flatten_help,
+            _ if is("arg_required_else_help") => &mut o.arg_required_else_help,
+            _ if is("subcommand_negates_reqs") => &mut o.subcommand_negates_reqs,
+            _ if is("args_conflicts_with_subcommands") => &mut o.args_conflicts_with_subcommands,
+            _ if is("subcommand_precedence_over_arg") => &mut o.subcommand_precedence_over_arg,
+            _ if is("dont_delimit_trailing_values") => &mut o.dont_delimit_trailing_values,
+            _ if is("long_only") => &mut o.long_only,
+            _ if is("plus_options") => &mut o.plus_options,
+            _ if is("multicall") => &mut o.multicall,
+            _ if is("disable_help_flag") => &mut o.disable_help_flag,
+            _ if is("disable_help_short") => &mut o.disable_help_short,
+            _ if is("brief_help") => &mut o.brief_help,
+            _ if is("disable_version_flag") => &mut o.disable_version_flag,
+            _ if is("disable_help_subcommand") => &mut o.disable_help_subcommand,
+            _ => {
+                skip_value(input)?;
+                return grammar::fail(entry_span(start, input), STRUCT_OPTIONS);
+            }
+        };
+        *flag = true;
+        skip_value(input)?;
     }
     Ok(())
 }
 
-fn field(f: &SynField) -> Result<Field> {
+/// `"name"`, or `message = "text"` for every name of the entry.
+enum Related {
+    Name(String),
+    Message(String),
+}
+
+fn related_part(input: &mut Tokens<'_>) -> grammar::Parsed<Related> {
+    if let [TokenTree::Ident(key), TokenTree::Punct(eq), ..] = &input[..] {
+        if eq.as_char() == '=' {
+            if !winnow_syn::ident_is(key, "message") {
+                return grammar::fail(key.span(), "expected a selector or `message`");
+            }
+            let message = preceded((any, any), item_or(TEXT_EXPECTED, text_only));
+            return message.map(Related::Message).parse_next(input);
+        }
+    }
+    text_only.map(Related::Name).parse_next(input)
+}
+
+fn choice(input: &mut Tokens<'_>) -> grammar::Parsed<(String, String)> {
+    (
+        text_only,
+        opt(preceded(P('='), item_or(TEXT_EXPECTED, text_only))),
+    )
+        .map(|(name, help)| (name, help.unwrap_or_default()))
+        .parse_next(input)
+}
+
+/// `values = 2`, `1..`, `..=3` or `1..4`.
+fn value_range(input: &mut Tokens<'_>) -> grammar::Parsed<(usize, Option<usize>)> {
+    let at = input.first().map_or_else(Span::call_site, TokenTree::span);
+    let min = opt(grammar::usize_lit).parse_next(input)?;
+    let range = opt(preceded(
+        (P('.'), P('.')),
+        (opt(P('=')), opt(grammar::usize_lit)),
+    ))
+    .parse_next(input)?;
+    let (min, max) = match (min, range) {
+        (None, None) => return grammar::fail(at, "expected a number"),
+        (Some(min), None) => (min, None),
+        (min, Some((closed, end))) => {
+            let max = match end {
+                None => usize::MAX,
+                Some(end) if closed.is_some() => end,
+                Some(end) => end.saturating_sub(1),
+            };
+            (min.unwrap_or(1), Some(max))
+        }
+    };
+    if min == 0 || max.is_some_and(|max| max < min) {
+        return grammar::fail(
+            at,
+            "`values` is at least 1, and a range does not end below its start",
+        );
+    }
+    Ok((min, max))
+}
+
+fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()> {
+    let start = input.peek_finish();
+    let key = winnow_syn::attrs::key(input)?;
+    let k = key.span;
+    let is = |name: &str| key.is(name);
+    let char_value = |input: &mut Tokens<'_>| {
+        value_or(k, "expected a character literal", grammar::char_lit).parse_next(input)
+    };
+    let texts = |input: &mut Tokens<'_>| parens_list(TEXT_EXPECTED, text_only).parse_next(input);
+    if is("hint") {
+        let words = &["file", "dir", "command", "none"];
+        let name = one_of(
+            k,
+            words,
+            "a hint is \"file\", \"dir\", \"command\" or \"none\"",
+        )
+        .parse_next(input)?;
+        let hint = ["Files", "Dirs", "Commands", "Nothing"]
+            [words.iter().position(|w| *w == name).expect("checked")];
+        o.hint = Some(hint.to_owned());
+    } else if is("complete") {
+        o.complete = Some(expression(k).parse_next(input)?);
+    } else if is("short") {
+        let c = match input.first() {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => char_value(input)?,
+            _ => o
+                .bare
+                .chars()
+                .next()
+                .ok_or_else(|| SpanError::new_owned(k, "cannot infer a short name").cut())?,
+        };
+        match o.short {
+            None => o.short = Some(c),
+            Some(_) => o.short_aliases.push(c),
+        }
+    } else if is("long") {
+        let name = match input.first() {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => text_of(k).parse_next(input)?,
+            _ => o.bare.replace('_', "-"),
+        };
+        match o.long {
+            None => o.long = Some(name),
+            Some(_) => o.alias.push(name),
+        }
+    } else if is("alias") {
+        o.alias.extend(names(k).parse_next(input)?);
+    } else if is("visible_alias") {
+        o.visible.extend(names(k).parse_next(input)?);
+    } else if is("available_if") {
+        o.available_if.extend(names(k).parse_next(input)?);
+    } else if is("env_fallback") {
+        o.env_fallback.extend(names(k).parse_next(input)?);
+    } else if is("deprecated_env") {
+        o.deprecated_env.extend(names(k).parse_next(input)?);
+    } else if is("overrides") {
+        o.overrides.extend(names(k).parse_next(input)?);
+    } else if is("value_names") {
+        o.value_names.extend(names(k).parse_next(input)?);
+    } else if is("help") || is("long_help") {
+        let said = said(k).parse_next(input)?;
+        let (text, expr) = if is("help") {
+            (&mut o.help, &mut o.help_expr)
+        } else {
+            (&mut o.long_help, &mut o.long_help_expr)
+        };
+        match said.constant {
+            None => *text = Some(said.text),
+            constant => *expr = constant,
+        }
+    } else if is("help_heading") {
+        o.heading = Some(text_of(k).parse_next(input)?);
+    } else if is("surface") {
+        o.surface = Some(text_of(k).parse_next(input)?);
+    } else if is("value_terminator") {
+        o.value_terminator = Some(text_of(k).parse_next(input)?);
+    } else if is("default_missing") {
+        o.default_missing = Some(text_of(k).parse_next(input)?);
+    } else if is("group") {
+        o.group = Some(text_of(k).parse_next(input)?);
+    } else if is("value_name") {
+        o.value_name = Some(text_of(k).parse_next(input)?);
+    } else if is("default") {
+        o.defaults.push(text_of(k).parse_next(input)?);
+    } else if is("env") {
+        o.env = Some(match input.first() {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => text_of(k).parse_next(input)?,
+            _ => o.bare.to_uppercase(),
+        });
+    } else if is("choices_strict") {
+        needs_value(input, k)?;
+        let open = alt((
+            grammar::word("true").value(false),
+            grammar::word("false").value(true),
+        ));
+        o.choices_open = value_or(k, "expected `true` or `false`", open).parse_next(input)?;
+    } else if is("deprecated") || is("deprecated_warn_at") || is("deprecated_remove_at") {
+        let doc = o.deprecation.get_or_insert_with(DeprecationDoc::default);
+        if is("deprecated_warn_at") {
+            doc.warn_at = Some(text_of(k).parse_next(input)?);
+        } else if is("deprecated_remove_at") {
+            doc.remove_at = Some(text_of(k).parse_next(input)?);
+        } else if input
+            .first()
+            .is_some_and(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == '='))
+        {
+            doc.message = said(k).parse_next(input)?;
+        }
+    } else if is("parse_with") {
+        o.parse_with = Some(expression(k).parse_next(input)?);
+    } else if is("default_fn") {
+        o.default_fn = Some(expression(k).parse_next(input)?);
+    } else if is("display_order") {
+        needs_value(input, k)?;
+        o.display_order =
+            Some(value_or(k, "expected a number", grammar::usize_lit).parse_next(input)?);
+    } else if is("note") || is("warning") {
+        let kind = if is("note") {
+            Admonition::Note
+        } else {
+            Admonition::Warning
+        };
+        o.admonitions.push((kind, said(k).parse_next(input)?));
+    } else if is("effect") {
+        let words = &["read", "write", "destructive"];
+        o.effect = Some(
+            one_of(k, words, "expected \"read\", \"write\" or \"destructive\"")
+                .parse_next(input)?,
+        );
+    } else if is("negate") {
+        o.negate = Some(match input.first() {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => {
+                let name = text_of(k).parse_next(input)?;
+                Some(name.strip_prefix("--").unwrap_or(&name).to_owned())
+            }
+            _ => None,
+        });
+    } else if is("short_alias") {
+        if let Some(TokenTree::Group(group)) = input.first().filter(|_| grammar::is_parens(input)) {
+            let close = group.span_close();
+            let letters =
+                parens_list("expected a character literal", grammar::char_lit).parse_next(input)?;
+            if letters.is_empty() {
+                return grammar::fail(close, "`short_alias()` names no letter");
+            }
+            o.short_aliases.extend(letters);
+        } else {
+            o.short_aliases.push(char_value(input)?);
+        }
+    } else if is("plus") {
+        o.plus = Some(char_value(input)?);
+    } else if is("values") {
+        needs_value(input, k)?;
+        (o.values, o.values_max) =
+            value_or(k, "expected a number", value_range).parse_next(input)?;
+    } else if is("default_from") {
+        needs_group(input, k, "expected `default_from(field, …, function)`")?;
+        let mut parts =
+            parens_list("expected the name of a field", grammar::expr_owned).parse_next(input)?;
+        let function = parts.pop();
+        let (Some(function), false) = (function, parts.is_empty()) else {
+            return grammar::fail(entry_span(start, input),
+                "expected `default_from(field, …, function)`: the fields it is made from, then a function or a closure");
+        };
+        let names = parts
+            .into_iter()
+            .map(|part| match &winnow_syn::token_vec(part.clone())[..] {
+                [TokenTree::Ident(name)] => Ok(name.clone()),
+                _ => grammar::fail(first_span(&part, k), "expected the name of a field"),
+            })
+            .collect::<grammar::Parsed<Vec<_>>>()?;
+        o.default_from = Some((names, function));
+    } else if is("default_note") {
+        o.default_note = Some(said(k).parse_next(input)?);
+    } else if is("default_if") {
+        let usage = "expected `default_if(\"--flag\", \"value\")` or `default_if(\"--flag\", \"its value\", \"value\")`";
+        let Some(TokenTree::Group(group)) = input.first().filter(|_| grammar::is_parens(input))
+        else {
+            let end = skip_value
+                .take()
+                .parse_next(input)?
+                .last()
+                .map_or(k, TokenTree::span);
+            return Err(SpanError::ranged(k, end, usage).cut());
+        };
+        let end = group.span();
+        match &texts(input)?[..] {
+            [selector, value] => o.default_ifs.push((selector.clone(), None, value.clone())),
+            [selector, equals, value] => {
+                o.default_ifs
+                    .push((selector.clone(), Some(equals.clone()), value.clone()))
+            }
+            _ => return Err(SpanError::ranged(k, end, usage).cut()),
+        }
+    } else if is("double_dash") {
+        let mode = one_of(
+            k,
+            &["required", "automatic", "optional", "preserve"],
+            "expected \"required\", \"automatic\", \"optional\" or \"preserve\"",
+        )
+        .parse_next(input)?;
+        o.double_dash = Some(match mode.as_str() {
+            "required" => DoubleDash::Required,
+            "automatic" => DoubleDash::Automatic,
+            "optional" => DoubleDash::Optional,
+            _ => DoubleDash::Preserve,
+        });
+    } else if is("conflicts") || is("requires") {
+        let related = if grammar::is_parens(input) {
+            let parts = parens_list(TEXT_EXPECTED, related_part).parse_next(input)?;
+            let message = parts.iter().rev().find_map(|part| match part {
+                Related::Message(message) => Some(message.clone()),
+                Related::Name(_) => None,
+            });
+            parts
+                .into_iter()
+                .filter_map(|part| match part {
+                    Related::Name(name) => Some((name, message.clone())),
+                    Related::Message(_) => None,
+                })
+                .collect()
+        } else {
+            vec![(text_of(k).parse_next(input)?, None)]
+        };
+        if is("conflicts") {
+            o.conflicts.extend(related)
+        } else {
+            o.requires.extend(related)
+        }
+    } else if is("override_self") {
+        let mode = one_of(
+            k,
+            &["last", "first", "error"],
+            "expected \"last\", \"first\" or \"error\"",
+        )
+        .parse_next(input)?;
+        o.override_self = Some(match mode.as_str() {
+            "last" => OverrideSelf::Last,
+            "first" => OverrideSelf::First,
+            _ => OverrideSelf::Error,
+        });
+    } else if is("required_unless") || is("required_unless_all") {
+        let others = names(k).parse_next(input)?;
+        if others.is_empty() {
+            let end = entry_end(start, input, k);
+            return Err(SpanError::ranged(k, end, "name the fields it depends on").cut());
+        }
+        if is("required_unless") {
+            o.required_unless.extend(others)
+        } else {
+            o.required_unless_all.extend(others)
+        }
+    } else if is("required_if") || is("required_if_all") {
+        needs_group(input, k, "expected a parenthesised value")?;
+        let condition = match &texts(input)?[..] {
+            [selector] => (selector.clone(), None),
+            [selector, equals] => (selector.clone(), Some(equals.clone())),
+            _ => {
+                let name = if is("required_if_all") {
+                    "required_if_all"
+                } else {
+                    "required_if"
+                };
+                return grammar::fail(
+                    entry_span(start, input),
+                    format!("expected `{name}(\"--flag\")` or `{name}(\"--flag\", \"its value\")`"),
+                );
+            }
+        };
+        if is("required_if_all") {
+            o.required_if_all.push(condition)
+        } else {
+            o.required_ifs.push(condition)
+        }
+    } else if is("requires_if") {
+        needs_group(input, k, "expected a parenthesised value")?;
+        match &texts(input)?[..] {
+            [equals, selector] => o.requires_ifs.push((equals.clone(), selector.clone())),
+            _ => {
+                return grammar::fail(
+                    entry_span(start, input),
+                    "expected `requires_if(\"this field's value\", \"--flag\")`",
+                )
+            }
+        }
+    } else if is("choices") {
+        needs_group(input, k, "expected `choices(...)`")?;
+        let (names, helps): (Vec<_>, Vec<_>) = parens_list(TEXT_EXPECTED, choice)
+            .parse_next(input)?
+            .into_iter()
+            .unzip();
+        o.choices = Some(names);
+        if helps.iter().any(|h| !h.is_empty()) {
+            o.choice_help = helps;
+        }
+    } else if is("delimiter") {
+        let at = input.get(1).map_or(k, TokenTree::span);
+        let c = char_value(input)?;
+        if !c.is_ascii() {
+            return grammar::fail(at, "a delimiter is one ASCII character");
+        }
+        o.delimiter = Some(c as u8);
+    } else if is("spec") || is("verbatim_doc_comment") {
+        skip_value(input)?;
+    } else {
+        let flag = match () {
+            _ if is("positional") => &mut o.positional,
+            _ if is("count") => &mut o.count,
+            _ if is("subcommand") => &mut o.subcommand,
+            _ if is("global") => &mut o.global,
+            _ if is("hide") => &mut o.hide,
+            _ if is("hide_choices") => &mut o.hide_choices,
+            _ if is("from_str") => &mut o.from_str,
+            _ if is("hide_default_value") => &mut o.hide_default_value,
+            _ if is("hide_env") => &mut o.hide_env,
+            _ if is("keywords") => &mut o.keywords,
+            _ if is("stop_flags") => &mut o.stop_flags,
+            _ if is("two_dashes") => &mut o.two_dashes,
+            _ if is("prefix") => &mut o.prefix,
+            _ if is("require_equals") => &mut o.require_equals,
+            _ if is("keep_equals") => &mut o.keep_equals,
+            _ if is("detached_only") => &mut o.detached_only,
+            _ if is("allow_hyphen_values") => &mut o.hyphen_values,
+            _ if is("allow_negative_numbers") => &mut o.negative_numbers,
+            _ if is("bool_value") => &mut o.bool_value,
+            _ if is("exclusive") => &mut o.exclusive,
+            _ if is("required") => &mut o.required,
+            _ => {
+                skip_value(input)?;
+                return grammar::fail(entry_span(start, input), UNKNOWN_OPTION);
+            }
+        };
+        *flag = true;
+        skip_value(input)?;
+    }
+    Ok(())
+}
+
+/// What a field is for, read once: `skip`, `flatten`, `sequence` and `unknown` come alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldRole {
+    Option,
+    Skip,
+    Flatten,
+    Sequence { unknown: bool },
+    Unknown,
+}
+
+/// A field's role, and whether its doc comment is kept `verbatim_doc_comment`.
+fn role(f: &SynField) -> Result<(FieldRole, bool)> {
+    let given: Vec<_> = common::ours_attrs(&f.attrs)
+        .flat_map(|attr| grammar::options(attr, grammar::raw).unwrap_or_default())
+        .collect();
+    let has = |name| given.iter().any(|raw| raw.key.is(name));
+    let verbatim = has("verbatim_doc_comment");
+    let Some(role) = ["skip", "flatten", "sequence", "unknown"]
+        .into_iter()
+        .find(|role| has(role))
+    else {
+        return Ok((FieldRole::Option, verbatim));
+    };
+    for raw in grammar::raw_options(&f.attrs)? {
+        let alone = raw.key.is(role) || (role == "sequence" && raw.key.is("unknown"));
+        let named = matches!(role, "flatten" | "sequence") && raw.key.is("spec");
+        if !alone && !named {
+            return Err(err(
+                raw.span(),
+                format!("a `{role}` field takes no other `arg` options"),
+            ));
+        }
+    }
+    let role = match role {
+        "skip" => FieldRole::Skip,
+        "flatten" => FieldRole::Flatten,
+        "sequence" => FieldRole::Sequence {
+            unknown: has("unknown"),
+        },
+        _ => FieldRole::Unknown,
+    };
+    Ok((role, verbatim))
+}
+
+fn field(f: &SynField, verbatim: bool) -> Result<Field> {
     let ident = f.ident.clone().expect("named field");
     let bare = ident.to_string().trim_start_matches("r#").to_owned();
 
-    let mut short = None;
-    let mut long = None;
-    let mut positional = false;
-    let mut count = false;
-    let mut subcommand = false;
-    let mut global = false;
-    let mut alias = Vec::new();
-    let mut delimiter = None;
-    let mut choices = None;
-    let mut choice_help = Vec::new();
-    let mut hide_choices = false;
-    let mut choices_open = false;
-    let (mut help_expr, mut long_help_expr) = (None, None);
-    let mut deprecation = None;
-    let mut env_fallback = Vec::new();
-    let mut deprecated_env = Vec::new();
-    let mut env = None;
-    let mut defaults = Vec::new();
-    let mut double_dash = None;
-    let mut default_missing = None;
-    let mut negative_numbers = false;
-    let mut hyphen_values = false;
-    let mut require_equals = false;
-    let mut keep_equals = false;
-    let mut detached_only = false;
-    let (mut two_dashes, mut prefix) = (false, false);
-    let mut values = 1;
-    let (mut values_max, mut value_terminator) = (None, None);
-    let (mut default_fn, mut default_note, mut default_ifs) = (None, None, Vec::new());
-    let mut default_from = None;
-    let mut stop_flags = false;
-    let mut plus = None;
-    let mut keywords = false;
-    let mut short_aliases = Vec::new();
-    let mut visible = Vec::new();
-    let mut negate: Option<Option<String>> = None;
-    let (doc_help, doc_long_help) = docs(&f.attrs)?;
-    let (mut help, mut long_help, mut heading, mut hide) = (None, None, None, false);
-    let (mut surface, mut available_if) = (None, Vec::new());
-    let mut admonitions = Vec::new();
-    let (mut hide_default_value, mut hide_env, mut display_order) = (false, false, None);
-    let mut from_str = false;
-    let mut parse_with = None;
-    let mut bool_value = false;
-    let mut value_names = Vec::new();
-    let mut effect = None;
-    let (mut conflicts, mut overrides, mut requires) = (Vec::new(), Vec::new(), Vec::new());
-    let mut override_self = None;
-    let (mut required, mut required_unless, mut group) = (false, Vec::new(), None);
-    let (mut required_unless_all, mut required_ifs) = (Vec::new(), Vec::new());
-    let mut required_if_all = Vec::new();
-    let (mut requires_ifs, mut exclusive) = (Vec::new(), false);
-    let mut value_name = None;
-    let (mut hint, mut complete) = (None, None);
+    let (doc_help, doc_long_help) = docs(&f.attrs, verbatim)?;
 
-    for item in common::ours_attrs(&f.attrs).flat_map(|a| a.meta.iter()) {
-        if is(item, "hint") {
-            let (name, span) = text_lit(&tokens(item), item.path.span)?;
-            hint = Some(
-                match name.as_str() {
-                    "file" => "Files",
-                    "dir" => "Dirs",
-                    "command" => "Commands",
-                    "none" => "Nothing",
-                    _ => {
-                        return Err(err(
-                            span,
-                            "a hint is \"file\", \"dir\", \"command\" or \"none\"",
-                        ))
-                    }
-                }
-                .to_owned(),
-            );
-        } else if is(item, "complete") {
-            complete =
-                Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
-        } else if is(item, "short") {
-            let c = if eq_value(item).is_some() {
-                common::char_value(item)
-                    .ok_or_else(|| err(common::value_span(item), "expected a character literal"))?
-            } else {
-                bare.chars()
-                    .next()
-                    .ok_or_else(|| err(item.path.span, "cannot infer a short name"))?
-            };
-            match short {
-                None => short = Some(c),
-                Some(_) => short_aliases.push(c),
-            }
-        } else if is(item, "long") {
-            let name = if eq_value(item).is_some() {
-                text_lit(&tokens(item), item.path.span)?.0
-            } else {
-                bare.replace('_', "-")
-            };
-            match long {
-                None => long = Some(name),
-                Some(_) => alias.push(name),
-            }
-        } else if is(item, "positional") {
-            positional = true;
-        } else if is(item, "count") {
-            count = true;
-        } else if is(item, "subcommand") {
-            subcommand = true;
-        } else if is(item, "global") {
-            global = true;
-        } else if is(item, "alias") {
-            alias.extend(aliases(item)?);
-        } else if is(item, "visible_alias") {
-            visible.extend(aliases(item)?);
-        } else if is(item, "help") {
-            match const_text(&tokens(item), item.path.span)? {
-                (_, Some(text)) => help = Some(text),
-                (expr, None) => help_expr = Some(expr),
-            }
-        } else if is(item, "long_help") {
-            match const_text(&tokens(item), item.path.span)? {
-                (_, Some(text)) => long_help = Some(text),
-                (expr, None) => long_help_expr = Some(expr),
-            }
-        } else if is(item, "help_heading") {
-            heading = Some(text_lit(&tokens(item), item.path.span)?.0);
-        } else if is(item, "surface") {
-            surface = Some(text_lit(&tokens(item), item.path.span)?.0);
-        } else if is(item, "available_if") {
-            available_if.extend(aliases(item)?);
-        } else if is(item, "hide") {
-            hide = true;
-        } else if is(item, "hide_choices") {
-            hide_choices = true;
-        } else if is(item, "choices_strict") {
-            let value = eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?;
-            let all: Vec<TokenTree> = value.clone().into_iter().collect();
-            choices_open = match &all[..] {
-                [TokenTree::Ident(i)] if i == "false" => true,
-                [TokenTree::Ident(i)] if i == "true" => false,
-                _ => {
-                    return Err(err(
-                        first_span(&value, item.path.span),
-                        "expected `true` or `false`",
-                    ))
-                }
-            };
-        } else if DeprecationDoc::option(item, &mut deprecation)? {
-        } else if is(item, "env_fallback") {
-            env_fallback.extend(aliases(item)?);
-        } else if is(item, "deprecated_env") {
-            deprecated_env.extend(aliases(item)?);
-        } else if is(item, "from_str") {
-            from_str = true;
-        } else if is(item, "parse_with") {
-            parse_with =
-                Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
-        } else if is(item, "hide_default_value") {
-            hide_default_value = true;
-        } else if is(item, "hide_env") {
-            hide_env = true;
-        } else if is(item, "display_order") {
-            let value = eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?;
-            display_order =
-                Some(parse_usize(&value).ok_or_else(|| {
-                    err(first_span(&value, item.path.span), "expected a number")
-                })?);
-        } else if is(item, "note") {
-            admonitions.push((
-                Admonition::Note,
-                Said::read(&tokens(item), item.path.span)?,
-            ));
-        } else if is(item, "warning") {
-            admonitions.push((
-                Admonition::Warning,
-                Said::read(&tokens(item), item.path.span)?,
-            ));
-        } else if is(item, "effect") {
-            effect = Some(effect_name(item)?);
-        } else if is(item, "negate") {
-            negate = Some(if eq_value(item).is_some() {
-                let name = text_lit(&tokens(item), item.path.span)?.0;
-                Some(name.strip_prefix("--").unwrap_or(&name).to_owned())
-            } else {
-                None
-            });
-        } else if is(item, "keywords") {
-            keywords = true;
-        } else if is(item, "spec") || is(item, "verbatim_doc_comment") {
-        } else if is(item, "short_alias") {
-            short_aliases.extend(letters(item)?);
-        } else if is(item, "plus") {
-            plus =
-                Some(common::char_value(item).ok_or_else(|| {
-                    err(common::value_span(item), "expected a character literal")
-                })?);
-        } else if is(item, "stop_flags") {
-            stop_flags = true;
-        } else if is(item, "values") {
-            let value = eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?;
-            (values, values_max) = value_count(&value, item.path.span)?;
-        } else if is(item, "value_terminator") {
-            value_terminator = Some(text_lit(&tokens(item), item.path.span)?.0);
-        } else if is(item, "default_from") {
-            let inner = list_contents(item).ok_or_else(|| {
-                err(
-                    item.path.span,
-                    "expected `default_from(field, …, function)`",
-                )
-            })?;
-            let parts = split_args(&inner);
-            let mut list: Vec<TokenStream> = parts
-                .iter()
-                .filter(|p| !p.is_empty())
-                .map(|p| p.clone().into_iter().collect())
-                .collect();
-            let function = list.pop();
-            if list.is_empty() || function.is_none() {
-                return Err(err(item.span,
-                    "expected `default_from(field, …, function)`: the fields it is made from, then a function or a closure"));
-            }
-            let names = list
-                .iter()
-                .map(|part| {
-                    let all: Vec<TokenTree> = part.clone().into_iter().collect();
-                    match &all[..] {
-                        [TokenTree::Ident(name)] => Ok(name.clone()),
-                        _ => Err(err(
-                            first_span(part, item.path.span),
-                            "expected the name of a field",
-                        )),
-                    }
-                })
-                .collect::<Result<Vec<_>>>()?;
-            default_from = Some((names, function.expect("checked")));
-        } else if is(item, "default_fn") {
-            default_fn =
-                Some(eq_value(item).ok_or_else(|| err(item.path.span, "expected a value"))?);
-        } else if is(item, "default_note") {
-            default_note = Some(Said::read(&tokens(item), item.path.span)?);
-        } else if is(item, "default_if") {
-            let inner = list_contents(item)
-                .ok_or_else(|| ranged(item, "expected `default_if(\"--flag\", \"value\")` or `default_if(\"--flag\", \"its value\", \"value\")`"))?;
-            let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-            let mut words = Vec::new();
-            for part in parts.iter().filter(|p| !p.is_empty()) {
-                let stream: TokenStream = part.clone().into_iter().collect();
-                words.push(text_lit(&stream, item.path.span)?.0);
-            }
-            default_ifs.push(match &words[..] {
-                [selector, value] => (selector.clone(), None, value.clone()),
-                [selector, equals, value] => {
-                    (selector.clone(), Some(equals.clone()), value.clone())
-                }
-                _ => {
-                    return Err(ranged(
-                        item,
-                        "expected `default_if(\"--flag\", \"value\")` or \
-                     `default_if(\"--flag\", \"its value\", \"value\")`",
-                    ))
-                }
-            });
-        } else if is(item, "two_dashes") {
-            two_dashes = true;
-        } else if is(item, "prefix") {
-            prefix = true;
-        } else if is(item, "require_equals") {
-            require_equals = true;
-        } else if is(item, "keep_equals") {
-            keep_equals = true;
-        } else if is(item, "detached_only") {
-            detached_only = true;
-        } else if is(item, "allow_hyphen_values") {
-            hyphen_values = true;
-        } else if is(item, "allow_negative_numbers") {
-            negative_numbers = true;
-        } else if is(item, "default_missing") {
-            default_missing = Some(text_lit(&tokens(item), item.path.span)?.0);
-        } else if is(item, "double_dash") {
-            let (mode, span) = text_lit(&tokens(item), item.path.span)?;
-            double_dash = Some(match mode.as_str() {
-                "required" => DoubleDash::Required,
-                "automatic" => DoubleDash::Automatic,
-                "optional" => DoubleDash::Optional,
-                "preserve" => DoubleDash::Preserve,
-                _ => {
-                    return Err(err(
-                        span,
-                        "expected \"required\", \"automatic\", \"optional\" or \"preserve\"",
-                    ))
-                }
-            });
-        } else if is(item, "conflicts") {
-            conflicts.extend(related(item)?);
-        } else if is(item, "override_self") {
-            override_self = Some(OverrideSelf::parse(item)?);
-        } else if is(item, "overrides") {
-            overrides.extend(aliases(item)?);
-        } else if is(item, "requires") {
-            requires.extend(related(item)?);
-        } else if is(item, "required_unless") || is(item, "required_unless_all") {
-            let others = aliases(item)?;
-            if others.is_empty() {
-                return Err(ranged(item, "name the fields it depends on"));
-            }
-            if is(item, "required_unless") {
-                required_unless.extend(others);
-            } else {
-                required_unless_all.extend(others);
-            }
-        } else if is(item, "required_if") || is(item, "required_if_all") {
-            let all = is(item, "required_if_all");
-            let inner = list_contents(item)
-                .ok_or_else(|| err(item.path.span, "expected a parenthesised value"))?;
-            let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-            let mut words = Vec::new();
-            for part in parts.iter().filter(|p| !p.is_empty()) {
-                let stream: TokenStream = part.clone().into_iter().collect();
-                words.push(text_lit(&stream, item.path.span)?.0);
-            }
-            let condition = match &words[..] {
-                [selector] => (selector.clone(), None),
-                [selector, equals] => (selector.clone(), Some(equals.clone())),
-                _ => {
-                    let key = if all {
-                        "required_if_all"
-                    } else {
-                        "required_if"
-                    };
-                    return Err(err(
-                        item.span,
-                        format!(
-                            "expected `{key}(\"--flag\")` or `{key}(\"--flag\", \"its value\")`"
-                        ),
-                    ));
-                }
-            };
-            if all {
-                required_if_all.push(condition);
-            } else {
-                required_ifs.push(condition);
-            }
-        } else if is(item, "requires_if") {
-            let inner = list_contents(item)
-                .ok_or_else(|| err(item.path.span, "expected a parenthesised value"))?;
-            let parts = winnow_syn::split_commas(&inner.clone().into_iter().collect::<Vec<_>>());
-            let mut words = Vec::new();
-            for part in parts.iter().filter(|p| !p.is_empty()) {
-                let stream: TokenStream = part.clone().into_iter().collect();
-                words.push(text_lit(&stream, item.path.span)?.0);
-            }
-            requires_ifs.push(match &words[..] {
-                [equals, selector] => (equals.clone(), selector.clone()),
-                _ => {
-                    return Err(err(
-                        item.span,
-                        "expected `requires_if(\"this field's value\", \"--flag\")`",
-                    ))
-                }
-            });
-        } else if is(item, "value_names") {
-            value_names.extend(aliases(item)?);
-        } else if is(item, "bool_value") {
-            bool_value = true;
-        } else if is(item, "exclusive") {
-            exclusive = true;
-        } else if is(item, "required") {
-            required = true;
-        } else if is(item, "group") {
-            group = Some(text_lit(&tokens(item), item.path.span)?.0);
-        } else if is(item, "env") {
-            env = Some(if eq_value(item).is_some() {
-                text_lit(&tokens(item), item.path.span)?.0
-            } else {
-                bare.to_uppercase()
-            });
-        } else if is(item, "default") {
-            defaults.push(text_lit(&tokens(item), item.path.span)?.0);
-        } else if is(item, "choices") {
-            let (names, helps) = parse_choices(item)?;
-            choices = Some(names);
-            if !helps.is_empty() {
-                choice_help = helps;
-            }
-        } else if is(item, "delimiter") {
-            let c = common::char_value(item)
-                .ok_or_else(|| err(common::value_span(item), "expected a character literal"))?;
-            if !c.is_ascii() {
-                return Err(err(
-                    common::value_span(item),
-                    "a delimiter is one ASCII character",
-                ));
-            }
-            delimiter = Some(c as u8);
-        } else if is(item, "value_name") {
-            value_name = Some(text_lit(&tokens(item), item.path.span)?.0);
-        } else {
-            return Err(err(item.span, UNKNOWN_OPTION));
+    let mut o = FieldOpts {
+        bare: bare.clone(),
+        values: 1,
+        ..FieldOpts::default()
+    };
+    for attr in common::ours_attrs(&f.attrs) {
+        if let Ok(MetaKind::Flag) = attr.kind() {
+            continue;
         }
+        let parsed = attr.parse_args(list(|input: &mut Tokens<'_>| field_option(input, &mut o)));
+        parsed.map_err(common::parse_error)?;
     }
+    let FieldOpts {
+        short,
+        mut long,
+        positional,
+        count,
+        subcommand,
+        global,
+        alias,
+        delimiter,
+        choices,
+        choice_help,
+        hide_choices,
+        choices_open,
+        help_expr,
+        long_help_expr,
+        deprecation,
+        mut env_fallback,
+        deprecated_env,
+        mut env,
+        defaults,
+        double_dash,
+        default_missing,
+        negative_numbers,
+        hyphen_values,
+        require_equals,
+        keep_equals,
+        detached_only,
+        two_dashes,
+        prefix,
+        mut values,
+        values_max,
+        value_terminator,
+        default_fn,
+        default_note,
+        default_ifs,
+        default_from,
+        stop_flags,
+        plus,
+        keywords,
+        short_aliases,
+        visible,
+        negate,
+        help,
+        long_help,
+        heading,
+        hide,
+        surface,
+        available_if,
+        admonitions,
+        hide_default_value,
+        hide_env,
+        display_order,
+        from_str,
+        parse_with,
+        bool_value,
+        value_names,
+        effect,
+        conflicts,
+        overrides,
+        requires,
+        override_self,
+        required,
+        required_unless,
+        group,
+        required_unless_all,
+        required_ifs,
+        required_if_all,
+        requires_ifs,
+        exclusive,
+        value_name,
+        hint,
+        complete,
+        ..
+    } = o;
 
     let at = field_span(f);
     let error = |msg: String| -> Result<Field> { Err(err(at, msg)) };
@@ -3887,57 +3774,46 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             ));
         }
     };
-    for f in named {
-        role_alone(f)?;
-    }
+    let roles = named.iter().map(role).collect::<Result<Vec<_>>>()?;
+    let with_role = |wanted: fn(FieldRole) -> bool| {
+        named
+            .iter()
+            .zip(&roles)
+            .filter(move |(_, (role, _))| wanted(*role))
+            .map(|(f, _)| f)
+    };
     let options = struct_options(input)?;
     let mut fields = named
         .iter()
-        .filter(|f| {
-            !common::flag(&f.attrs, "skip")
-                && !common::flag(&f.attrs, "sequence")
-                && !common::flag(&f.attrs, "unknown")
-                && !common::flag(&f.attrs, "flatten")
-        })
-        .map(field)
+        .zip(&roles)
+        .filter(|(_, (role, _))| *role == FieldRole::Option)
+        .map(|(f, &(_, verbatim))| field(f, verbatim))
         .collect::<Result<Vec<_>>>()?;
     for field in fields.iter_mut().filter(|field| field.heading.is_none()) {
         field.heading.clone_from(&options.next_help_heading);
     }
     let fields = fields;
-    let skipped: Vec<&Ident> = named
-        .iter()
-        .filter(|f| {
-            common::flag(&f.attrs, "skip")
-                && !common::flag(&f.attrs, "sequence")
-                && !common::flag(&f.attrs, "unknown")
-                && !common::flag(&f.attrs, "flatten")
-        })
+    let skipped: Vec<&Ident> = with_role(|role| role == FieldRole::Skip)
         .filter_map(|f| f.ident.as_ref())
         .collect();
-    let sequences: Vec<&SynField> = named
-        .iter()
-        .filter(|f| common::flag(&f.attrs, "sequence"))
-        .collect();
+    let sequences: Vec<&SynField> =
+        with_role(|role| matches!(role, FieldRole::Sequence { .. })).collect();
     if let Some(extra) = sequences.get(1) {
         return Err(err(
             field_span(extra),
             "a struct has at most one `sequence` field",
         ));
     }
-    let sequence_unknown = sequences
-        .first()
-        .is_some_and(|f| common::flag(&f.attrs, "unknown"));
+    let sequence_unknown = roles
+        .iter()
+        .any(|(role, _)| *role == FieldRole::Sequence { unknown: true });
     let sequence = vec_field(
         sequences.first().copied(),
         "a `sequence` field is a `Vec<T>` of an `Occurrence` enum",
     )?;
     let sequence_ty = sequence.as_ref().map(|(_, ty)| ty.clone());
     let sequence_tokens = sequence_ty.as_ref().map(type_tokens);
-    let unknowns: Vec<&SynField> = named
-        .iter()
-        .filter(|f| common::flag(&f.attrs, "unknown") && !common::flag(&f.attrs, "sequence"))
-        .collect();
+    let unknowns: Vec<&SynField> = with_role(|role| role == FieldRole::Unknown).collect();
     if let Some(extra) = unknowns.get(1) {
         return Err(err(
             field_span(extra),
@@ -3948,9 +3824,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         unknowns.first().copied(),
         "an `unknown` field is a `Vec<T>`",
     )?;
-    let flattens: Vec<(Ident, Type)> = named
-        .iter()
-        .filter(|f| common::flag(&f.attrs, "flatten"))
+    let flattens: Vec<(Ident, Type)> = with_role(|role| role == FieldRole::Flatten)
         .map(|f| (f.ident.clone().expect("named field"), f.ty.clone()))
         .collect();
     if !flattens.is_empty() && !input.generics.params.is_empty() {
@@ -3988,7 +3862,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             "a `double_dash = \"preserve\"` positional keeps the `--` this one waits for",
         ));
     }
-    let (doc_about, doc_long_about) = docs(&input.attrs)?;
+    let verbatim = common::flag(&input.attrs, "verbatim_doc_comment");
+    let (doc_about, doc_long_about) = docs(&input.attrs, verbatim)?;
     let about_text = options
         .about
         .as_ref()
