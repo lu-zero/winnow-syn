@@ -287,6 +287,15 @@ pub fn string_list_tokens(tokens: &TokenStream) -> Option<Vec<SharedStr>> {
 /// of the parameters of a closure that starts it.  This has to be a scan,
 /// because a derive decides what its values are.
 fn value_len(tokens: &[TokenTree]) -> usize {
+    // A `<` that is never closed was a comparison, as in `|x| x < 3, next = 1`.
+    match scan_value(tokens, true) {
+        (end, true) => end,
+        (_, false) => scan_value(tokens, false).0,
+    }
+}
+
+/// Where the value ends, and whether every `<` it opened was closed.
+fn scan_value(tokens: &[TokenTree], track_angles: bool) -> (usize, bool) {
     let mut angles = Angles::default();
     // `||` is a closure without parameters.
     let mut closure_params = matches!(tokens, [first, rest @ ..]
@@ -298,10 +307,12 @@ fn value_len(tokens: &[TokenTree]) -> usize {
         if index > 0 && is_punct_tt(token, '|') {
             closure_params = false;
         }
-        angles.step(token);
+        if track_angles {
+            angles.step(token);
+        }
         false
     });
-    end.unwrap_or(tokens.len())
+    (end.unwrap_or(tokens.len()), angles.depth == 0)
 }
 
 fn value(input: &mut Tokens<'_>) -> Result<TokenStream> {
@@ -563,6 +574,13 @@ mod tests {
             attrs[3].value().unwrap().to_string(),
             "adapters :: Wrap < u32 , u8 >"
         );
+
+        let attrs =
+            deser_meta("check = |x| x < 3, next = 1, last = a < b".parse().unwrap()).unwrap();
+        assert_eq!(attrs.len(), 3);
+        assert_eq!(attrs[0].value().unwrap().to_string(), "| x | x < 3");
+        assert_eq!(attrs[1].value().unwrap().to_string(), "1");
+        assert_eq!(attrs[2].value().unwrap().to_string(), "a < b");
     }
 
     #[test]
