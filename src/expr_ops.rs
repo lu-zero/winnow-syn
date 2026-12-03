@@ -21,7 +21,7 @@ pub(crate) fn binding_power(op: BinOp) -> u8 {
         | BinOp::ShrAssign => 1,
         BinOp::OrOr => 3,
         BinOp::AndAnd => 4,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 5,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => COMPARISON_BP,
         BinOp::BitOr => 6,
         BinOp::BitXor => 7,
         BinOp::BitAnd => 8,
@@ -30,6 +30,9 @@ pub(crate) fn binding_power(op: BinOp) -> u8 {
         BinOp::Mul | BinOp::Div | BinOp::Rem => 11,
     }
 }
+
+/// Comparisons do not associate: `a < b < c` is an error, as in rustc.
+const COMPARISON_BP: u8 = 5;
 
 /// Range has its own slot between assignment and `||`.
 const RANGE_BP: u8 = 2;
@@ -175,6 +178,16 @@ pub(crate) fn expr_prec(input: &mut Input<'_>, min_bp: u8) -> Result<Expr> {
         // Assignment is right-associative (and chained assignment is a
         // diagnostic in rustc); the remaining binary operators are left-assoc.
         let rhs = expr_prec(input, if op.is_assign() { bp } else { bp + 1 })?;
+        if bp == COMPARISON_BP {
+            if let Some((next, span, _)) = peek_binary(input) {
+                if binding_power(next) == COMPARISON_BP {
+                    return Err(SpanError::new_owned(
+                        span,
+                        "comparison operators cannot be chained",
+                    ));
+                }
+            }
+        }
         lhs = if op.is_assign() {
             Expr::Assign {
                 op,
@@ -376,69 +389,17 @@ impl Expr {
     }
 }
 
-/// Capture the type after `as`.  With `types` enabled the shared type parser
-/// decides where the type ends, so `x as *const u8 + 1` leaves the `+ 1` for
-/// the operator parser.  Without it a token scanner keeps the raw tokens for
-/// a later parse.
+/// Capture the type after `as`.  The type parser decides where it ends, so
+/// `x as *const u8 + 1` leaves the `+ 1`, and `x as u8 < b` is an error, as in rustc.
 fn cast_type(input: &mut Input<'_>) -> Result<(Span, TokenStream)> {
-    let start = input
+    let span = input
         .first()
-        .ok_or_else(|| SpanError::at(input, "cast type"))?;
-    let span = start.span();
-    #[cfg(feature = "types")]
-    {
-        let mut probe = *input;
-        if let Ok(parsed) = crate::ty::ty(&mut probe) {
-            let consumed = input.len() - probe.len();
-            if consumed > 0 {
-                let raw: TokenStream = input[..consumed].iter().cloned().collect();
-                let _ = parsed; // the typed view is rebuilt on demand by `Expr::cast_type`
-                *input = probe;
-                return Ok((span, raw));
-            }
-        }
-    }
-    // Fallback scanner for tokens the type parser cannot start on.
-    let mut out = Vec::new();
-    let mut angles = 0usize;
-    while let Some(tt) = input.first() {
-        let stop = match tt {
-            TokenTree::Group(_) => false,
-            TokenTree::Literal(_) => false,
-            TokenTree::Ident(i) => i == "as" || i == "else" || i == "match",
-            TokenTree::Punct(p) => {
-                let c = p.as_char();
-                match c {
-                    '<' => {
-                        angles += 1;
-                        false
-                    }
-                    '>' if angles > 0 => {
-                        angles -= 1;
-                        false
-                    }
-                    ':' if angles == 0 && !out.is_empty() => true,
-                    '&' | '*' if angles == 0 && !out.is_empty() => true,
-                    ',' | ';' | '=' | '?' | '.' | '+' | '-' | '/' | '%' | '|' | '^' | '!' | '@'
-                    | '~'
-                        if angles == 0 =>
-                    {
-                        true
-                    }
-                    _ => false,
-                }
-            }
-        };
-        if stop {
-            break;
-        }
-        out.push(tt.clone());
-        *input = &input[1..];
-    }
-    if out.is_empty() {
-        return Err(SpanError::at(input, "cast type"));
-    }
-    Ok((span, out.into_iter().collect()))
+        .ok_or_else(|| SpanError::at(input, "cast type"))?
+        .span();
+    let start = *input;
+    crate::ty::ty(input)?;
+    let raw = start[..start.len() - input.len()].iter().cloned().collect();
+    Ok((span, raw))
 }
 
 fn parse_postfix(input: &mut Input<'_>) -> Result<Expr> {
@@ -866,6 +827,9 @@ mod tests {
             other => panic!("expected binary, got {other:?}"),
         }
         assert!(p("x + 1").cast_type().is_none());
+        // `<` after a cast type opens its generic arguments, so this never closes.
+        let mut input: Input<'_> = &crate::token_vec("a as u8 < b, next".parse().unwrap());
+        assert!(crate::expr::expr(&mut input).is_err());
     }
 
     #[test]
@@ -947,6 +911,33 @@ mod tests {
         }
         assert!(matches!(p("&mut x"), Expr::Borrow { mutable: true, .. }));
         assert!(matches!(p("*p"), Expr::Unary { op: '*', .. }));
+    }
+
+    #[test]
+    fn comparisons_do_not_chain() {
+        for src in ["a < b > c", "a == b == c", "a < b == c", "|x| x < y > z"] {
+            let error = parse_expr(src.parse().unwrap()).unwrap_err();
+            assert_eq!(
+                error.message(),
+                "comparison operators cannot be chained",
+                "{src}"
+            );
+        }
+        assert!(matches!(
+            p("(a < b) < c"),
+            Expr::Binary { op: BinOp::Lt, .. }
+        ));
+        assert!(matches!(
+            p("a < b && c > d"),
+            Expr::Binary {
+                op: BinOp::AndAnd,
+                ..
+            }
+        ));
+        assert!(matches!(
+            p("a << b < c"),
+            Expr::Binary { op: BinOp::Lt, .. }
+        ));
     }
 
     #[test]
