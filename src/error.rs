@@ -380,6 +380,8 @@ pub struct RenderedError {
     pub expected: &'static str,
     pub message: Option<SharedStr>,
     pub note: Option<SharedStr>,
+    /// Where the diagnostic ends, when it covers more than `span`.
+    pub end: Option<Span>,
 }
 
 impl RenderedError {
@@ -389,6 +391,7 @@ impl RenderedError {
             expected,
             message: None,
             note: None,
+            end: None,
         }
     }
 
@@ -399,6 +402,7 @@ impl RenderedError {
             expected: "error",
             message: Some(SharedStr::Owned(message.into())),
             note: None,
+            end: None,
         }
     }
 
@@ -408,6 +412,7 @@ impl RenderedError {
             expected: error.expected,
             message: error.message.clone(),
             note: None,
+            end: error.end(),
         }
     }
 
@@ -432,6 +437,7 @@ impl RenderedError {
     pub fn into_error(self) -> SpanError {
         SpanError {
             message: self.message,
+            end: self.end,
             ..SpanError::new(self.span, self.expected)
         }
     }
@@ -439,6 +445,14 @@ impl RenderedError {
     /// `compile_error! { "..." }` spanned at the offending token.
     pub fn to_compile_error(&self) -> TokenStream {
         let msg = self.message();
+        if let Some(end) = self.end {
+            return compile_error_ranged(
+                self.span,
+                end,
+                DiagnosticMessage::Owned(msg.into()),
+                None,
+            );
+        }
         let span = self.span;
         quote_spanned! {span=> compile_error! { #msg }}
     }
@@ -468,6 +482,7 @@ pub fn compile_error_tokens(
             expected: "error",
             message: Some(message),
             note: None,
+            end: None,
         },
     };
     if let Some(note) = note {
@@ -499,6 +514,7 @@ pub fn compile_error_ranged(
             expected: "error",
             message: Some(message),
             note: None,
+            end: None,
         },
     };
     if let Some(note) = note {

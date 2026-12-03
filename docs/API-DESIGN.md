@@ -332,6 +332,13 @@ Proposed, as one arm of the derive's grammar. `long("x")` is an error at the
    collects them. A library combinator for it needs a second caller first.
 3. **Can `item` replace the scanning in `open_enum.rs`** without losing any
    tokens? If not, what it cannot write back goes on the checklist.
+4. **Review the helpers args-b asked for** once `deser-b` and facet use
+   grammars: `value_or`, `item_or`, `parens_list`, `SpanError::ranged`, the
+   `attr-values` recogniser, and `list` keeping an element's own error. Keep
+   what a second derive uses; move the rest into args-b.
+5. **Fewer generic copies.** args-b's grammars add about 20 KB of copies of
+   these helpers. A non-generic core helped only for `list`'s loop: around
+   `parse_args`, `parse_inside` and `value_or` it made the dylib bigger.
 
 ## Steps
 

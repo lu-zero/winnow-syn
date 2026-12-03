@@ -9,7 +9,7 @@ use crate::{
     SpanError, TokenStream, TokenTree,
 };
 use quote::ToTokens;
-use winnow::combinator::{cut_err, dispatch, empty, eof, preceded, terminated};
+use winnow::combinator::{alt, cut_err, dispatch, empty, eof, peek, preceded, terminated};
 use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::token::any;
@@ -124,7 +124,7 @@ fn name(input: &mut Tokens<'_>) -> Result<AttrPath> {
 
 /// An option's name in an attribute grammar, like `skip` or `xml::ns`.
 pub fn key(input: &mut Tokens<'_>) -> Result<AttrPath> {
-    name(input)
+    name.context("an option").parse_next(input)
 }
 
 /// `= value`
@@ -151,7 +151,8 @@ pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
     .parse_next(input)
 }
 
-/// `item (, item)* ,?`, as the options in `#[arg(skip, name = "x",)]` are.
+/// `item (, item)* ,?`, as the options in `#[arg(skip, name = "x",)]` are.  An element that fails
+/// before the end of the input is an error, with the element's own message.
 pub fn list<'t, T>(
     mut item: impl Parser<Tokens<'t>, T, SpanError>,
 ) -> impl Parser<Tokens<'t>, Vec<T>, SpanError> {
@@ -168,14 +169,10 @@ fn list_loop<'t>(
     item: &mut dyn FnMut(&mut Tokens<'t>) -> Result<()>,
 ) -> Result<()> {
     loop {
-        let start = input.checkpoint();
-        match item(input) {
-            Err(error) if !error.cut => {
-                input.reset(&start);
-                return Ok(());
-            }
-            result => result?,
+        if input.is_empty() {
+            return Ok(());
         }
+        item(input).map_err(SpanError::cut)?;
         let after = input.checkpoint();
         if P(',').parse_next(input).is_err() {
             input.reset(&after);
@@ -184,11 +181,84 @@ fn list_loop<'t>(
     }
 }
 
+/// What a value is followed by: `,` or the end of the arguments.
+fn value_end(input: &mut Tokens<'_>) -> Result<()> {
+    peek(alt((P(',').void(), eof.void()))).parse_next(input)
+}
+
+/// An error with the derive's own words, no `expected` put in front.
+fn said(span: Span, message: &'static str) -> SpanError {
+    SpanError {
+        message: Some(SharedStr::Borrowed(message)),
+        ..SpanError::new(span, "error")
+    }
+    .cut()
+}
+
+/// `= value`, ending at `,` or the end.  Otherwise `message`, at the value's first token,
+/// or at `key` when there is none, as in `#[arg(name)]` or `#[arg(name = ,)]`.
+pub fn value_or<'t, T>(
+    key: Span,
+    message: &'static str,
+    mut value: impl Parser<Tokens<'t>, T, SpanError>,
+) -> impl Parser<Tokens<'t>, T, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        let at = match &input[..] {
+            [eq, TokenTree::Punct(p), ..] if is_punct_tt(eq, '=') && p.as_char() == ',' => key,
+            [eq, value, ..] if is_punct_tt(eq, '=') => value.span(),
+            [TokenTree::Group(group), ..] => group.span(),
+            _ => key,
+        };
+        match preceded(P('='), terminated(value.by_ref(), value_end)).parse_next(input) {
+            Err(error) if !error.cut => Err(said(at, message)),
+            result => result,
+        }
+    }
+}
+
+/// `item`, ending at `,` or the end, or `message` at its first token.  At the end of the input
+/// it fails without committing, so that a [`list`] can end there.
+pub fn item_or<'t, T>(
+    message: &'static str,
+    mut item: impl Parser<Tokens<'t>, T, SpanError>,
+) -> impl Parser<Tokens<'t>, T, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        let Some(span) = input.first().map(TokenTree::span) else {
+            return Err(SpanError::new(Span::call_site(), "an item"));
+        };
+        match terminated(item.by_ref(), value_end).parse_next(input) {
+            Err(error) if !error.cut => Err(said(span, message)),
+            result => result,
+        }
+    }
+}
+
+/// `(item, ...)`, each element read by `item` or reported with `message`.
+pub fn parens_list<'t, T>(
+    message: &'static str,
+    mut item: impl FnMut(&mut Tokens<'_>) -> Result<T>,
+) -> impl Parser<Tokens<'t>, Vec<T>, SpanError> {
+    parens(move |input: &mut Tokens<'_>| list(item_or(message, &mut item)).parse_next(input))
+}
+
 /// A value whose grammar the derive does not know: the tokens up to the next comma outside
 /// `<...>` and the parameters of a closure that starts it.  A heuristic: a `<` that is never
 /// closed counts as a comparison, but `a < b, c > d` is read as one value.
 pub fn opaque<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
     Ok(input.next_slice(value_len(input)))
+}
+
+/// An expression value, as the tokens it was written with.  The expression decides where it
+/// ends, so `|a, b| a < b, next` stops before `, next`.  Only its extent is checked; rustc reads it.
+#[cfg(feature = "attr-values")]
+pub fn expr<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
+    match crate::extent::expr(input) {
+        Ok(len) => Ok(input.next_slice(len)),
+        Err((at, expected)) => Err(SpanError::new(
+            input.get(at).map_or_else(Span::call_site, TokenTree::span),
+            expected,
+        )),
+    }
 }
 
 /// Parse a `::`-separated attribute name or key, with an optional leading `::`.
@@ -795,8 +865,65 @@ mod tests {
         assert_eq!(error("#[arg(name = )]"), ("identifier", 13));
         assert_eq!(error("#[arg(other)]"), ("a known option", 6));
         assert_eq!(error("#[arg(skip skip)]"), ("end of arguments", 11));
-        assert_eq!(error("#[arg(skip,,)]"), ("end of arguments", 11));
+        assert_eq!(error("#[arg(skip,,)]"), ("an option", 11));
+        assert_eq!(error("#[arg(skip, 1)]"), ("an option", 12));
         assert_eq!(error("#[arg(skip, name)]"), ("`=`", 16));
+    }
+
+    /// `name = word` or `names(word, ...)`, each with the derive's own message.
+    #[cfg(feature = "derive")]
+    fn worded(input: &mut Tokens<'_>) -> Result<Vec<String>> {
+        let key = key(input)?;
+        if key.is("names") {
+            parens_list("a name is a word", word).parse_next(input)
+        } else {
+            value_or(key.span, "a name is a word", word.map(|w| vec![w])).parse_next(input)
+        }
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn derive_messages_point_at_the_value() {
+        let names = one("#[arg(names(a, b,), name = c)]")
+            .parse_args(list(worded))
+            .unwrap();
+        assert_eq!(names, [vec!["a".to_owned(), "b".into()], vec!["c".into()]]);
+        let error = |source: &str| {
+            let error = one(source).parse_args(list(worded)).unwrap_err();
+            (error.message().to_owned(), error.span.start().column)
+        };
+        assert_eq!(error("#[arg(name)]"), ("a name is a word".into(), 6));
+        assert_eq!(error("#[arg(name = ,)]"), ("a name is a word".into(), 6));
+        assert_eq!(error("#[arg(name = 1)]"), ("a name is a word".into(), 13));
+        assert_eq!(error("#[arg(name = a b)]"), ("a name is a word".into(), 13));
+        assert_eq!(error("#[arg(name(a))]"), ("a name is a word".into(), 10));
+        assert_eq!(
+            error("#[arg(names(a, 1))]"),
+            ("a name is a word".into(), 15)
+        );
+        // A committed error from inside the value is passed on as it is.
+        let cut = |input: &mut Tokens<'_>| -> Result<Vec<String>> {
+            key(input)?;
+            value_or(Span::call_site(), "unused", |input: &mut Tokens<'_>| {
+                Err(SpanError::new(input[0].span(), "inner").cut())
+            })
+            .parse_next(input)
+        };
+        let error = one("#[arg(name = x)]").parse_args(list(cut)).unwrap_err();
+        assert_eq!((error.expected, error.span.start().column), ("inner", 13));
+    }
+
+    #[test]
+    fn ranged_errors_underline_from_start_to_end() {
+        let tokens = token_vec("a b".parse().unwrap());
+        let error = SpanError::ranged(tokens[0].span(), tokens[1].span(), "both");
+        let rendered = crate::error::render(&error);
+        let text = rendered.to_compile_error().to_string();
+        assert_eq!(
+            rendered.into_error().end().map(|s| s.start().column),
+            Some(2)
+        );
+        assert!(text.starts_with(":: core :: compile_error !"), "{text}");
     }
 
     #[test]

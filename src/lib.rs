@@ -51,6 +51,8 @@ pub struct SpanError {
     pub span: Span,
     pub expected: &'static str,
     pub message: Option<SharedStr>,
+    /// Where the error ends, when it covers more than `span`.
+    end: Option<Span>,
     /// The input ended, so `span` is only a fallback.
     #[cfg(feature = "attrs")]
     at_end: bool,
@@ -64,10 +66,29 @@ impl SpanError {
             span,
             expected,
             message: None,
+            end: None,
             #[cfg(feature = "attrs")]
             at_end: false,
             cut: false,
         }
+    }
+
+    /// An owned diagnostic that underlines everything from `start` to `end`.
+    pub fn ranged(start: Span, end: Span, message: impl Into<String>) -> Self {
+        Self {
+            end: Some(end),
+            ..Self::new_owned(start, message)
+        }
+    }
+
+    /// Where a [`ranged`](Self::ranged) error ends.
+    pub fn end(&self) -> Option<Span> {
+        self.end
+    }
+
+    /// Whether the error is committed: `opt`, `alt` and repetitions pass it on instead of trying something else.
+    pub fn is_cut(&self) -> bool {
+        self.cut
     }
 
     /// An error with a formatted, owned diagnostic. `expected` keeps a generic
@@ -337,6 +358,8 @@ pub mod emit;
 pub mod error;
 #[cfg(feature = "expr")]
 pub mod expr;
+#[cfg(feature = "attr-values")]
+mod extent;
 #[cfg(feature = "generics")]
 pub mod generics;
 #[cfg(feature = "item")]
