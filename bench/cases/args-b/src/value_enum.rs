@@ -1,13 +1,15 @@
 //! Native `ValueEnum` derive, built only on winnow-syn's AST and emit APIs.
 //!
-//! Attributes are read straight out of `winnow_syn::attrs::Attribute`'s
-//! `meta` vectors; there is no `syn` shape, cursor or `Punctuated` here.
+//! Its `#[arg(...)]` options are read in one pass by the grammars below.
 
-use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
+use proc_macro2::{Delimiter, Group, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
-use winnow_syn::attrs::{unquote, Attribute, MetaItem};
+use winnow::combinator::{alt, cut_err, eof, opt, preceded, terminated};
+use winnow::prelude::*;
+use winnow::token::any;
+use winnow_syn::attrs::{eq, key, list, lit_str, opaque, parens, AttrPath, Attribute, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
-use winnow_syn::TokenStream;
+use winnow_syn::{SpanError, Tokens, P};
 
 use crate::common::{self, Case, Error, Result};
 
@@ -23,8 +25,7 @@ fn variant_span(variant: &Variant) -> Span {
 /// The first paragraph of the doc comments, as one line of help.  An
 /// indented line is kept as it was written unless `verbatim_doc_comment` is
 /// set, in which case every line is.
-fn about(attrs: &[Attribute]) -> String {
-    let verbatim = common::flag(attrs, "verbatim_doc_comment");
+fn about(attrs: &[Attribute], verbatim: bool) -> String {
     let mut lines = Vec::new();
     for attr in attrs.iter().filter(|a| a.is_doc()) {
         if let Some(text) = attr.doc_text() {
@@ -56,79 +57,163 @@ fn text(prose: &str) -> TokenStream2 {
     common::text(prose)
 }
 
-fn constant(expr: &TokenStream) -> TokenStream2 {
+fn constant(expr: &TokenStream2) -> TokenStream2 {
     quote!(::winnow_args::__text!(@expr #expr))
 }
 
-/// `key = "..."`, including `env!("VAR")` where the value is a string macro.
-fn literal_text(item: &MetaItem) -> Option<String> {
-    if let Some(text) = item.unquoted() {
-        return Some(text.to_string());
-    }
-    let mut iter = item.value()?.clone().into_iter();
-    if !matches!(iter.next(), Some(TokenTree::Ident(ref id)) if id == "env") {
-        return None;
-    }
-    if !matches!(iter.next(), Some(TokenTree::Punct(ref p)) if p.as_char() == '!') {
-        return None;
-    }
-    let group = match iter.next()? {
-        TokenTree::Group(g) => g,
-        _ => return None,
-    };
-    if iter.next().is_some() {
-        return None;
-    }
-    let stream: TokenStream = group.stream();
-    unquote(&stream).map(|s| s.to_string())
+type Parsed<T> = winnow_syn::Result<T>;
+
+
+fn any_group<'t>(input: &mut Tokens<'t>) -> Parsed<&'t Group> {
+    any.verify_map(|token: &'t TokenTree| match token {
+        TokenTree::Group(group) => Some(group),
+        _ => None,
+    })
+    .parse_next(input)
 }
 
-/// `help = "text"` gives prose; `help = CONST` gives an expression only help
-/// can evaluate.  Both are accepted; the literal also feeds the spec pages.
-fn help_value(item: &MetaItem) -> Result<(String, Option<TokenStream>)> {
-    if let Some(text) = literal_text(item) {
-        let text = text
-            .split("\n\n")
-            .next()
-            .unwrap_or_default()
-            .replace('\n', " ");
-        return Ok((text, None));
-    }
-    let tokens = item.value().cloned().unwrap_or_default();
-    if tokens.is_empty() {
-        return Err(Error::new(
-            common::value_span(item),
-            "expected a string or an expression",
-        ));
-    }
-    Ok((String::new(), Some(tokens)))
+/// `"..."`, or `env!("VAR")`, whose value is a string.
+fn text_value(input: &mut Tokens<'_>) -> Parsed<String> {
+    let env = any.verify(|token: &TokenTree| matches!(token, TokenTree::Ident(i) if winnow_syn::ident_is(i, "env")));
+    alt((lit_str, preceded((env, P('!')), parens(lit_str))))
+        .map(|text| text.to_string())
+        .context("a string")
+        .parse_next(input)
 }
 
-/// An enum's `rename_all` and `ignore_case`, with its other options checked.
-fn enum_options(input: &DeriveInput) -> Result<(Case, bool)> {
+fn string_list(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
+    list(lit_str.map(|s| s.to_string())).parse_next(input)
+}
+
+/// `["a", "b"]`
+fn bracketed_strings(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
+    let group = any_group.verify(|group: &&Group| group.delimiter() == Delimiter::Bracket).parse_next(input)?;
+    let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
+    let names = terminated(string_list, eof).parse_next(&mut Tokens::new(&tokens));
+    names
+}
+
+/// `= "a"`, `= ["a", "b"]` or `("a", "b")`.
+fn aliases(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
+    let value = alt((lit_str.map(|s| vec![s.to_string()]), bracketed_strings));
+    alt((eq(value), parens(string_list))).parse_next(input)
+}
+
+/// Whatever follows a key whose value is ignored: nothing, `= value` or `(...)`.
+fn skip_value(input: &mut Tokens<'_>) -> Parsed<()> {
+    opt(alt((eq(opaque).void(), any_group.void()))).void().parse_next(input)
+}
+
+/// The tokens after a key, and where they end, for an error over the whole entry.
+fn rest_of_entry<'t>(key: &AttrPath, input: &mut Tokens<'t>) -> Parsed<(&'t [TokenTree], Span)> {
+    let rest = skip_value.take().parse_next(input)?;
+    Ok((rest, rest.last().map_or(key.span, TokenTree::span)))
+}
+
+fn entries<T>(attr: &Attribute, entry: impl FnMut(&mut Tokens<'_>) -> Parsed<T>) -> Result<Vec<T>> {
+    if let Ok(MetaKind::Flag) = attr.kind() {
+        return Ok(Vec::new());
+    }
+    attr.parse_args(list(entry))
+        .map_err(|error| Error::new(error.span, winnow_syn::error::render(&error).message()))
+}
+
+enum EnumOpt {
+    IgnoreCase,
+    RenameAll(Span, String),
+    Spec(Option<String>),
+}
+
+fn enum_option(input: &mut Tokens<'_>) -> Parsed<EnumOpt> {
+    let key = key(input)?;
+    if key.is("ignore_case") {
+        skip_value.map(|()| EnumOpt::IgnoreCase).parse_next(input)
+    } else if key.is("rename_all") {
+        let span = input.get(1).map_or(key.span, TokenTree::span);
+        cut_err(eq(lit_str)).map(|s| EnumOpt::RenameAll(span, s.to_string())).parse_next(input)
+    } else if key.is("spec") {
+        // Only a plain string names the `SPEC`; `env!` is checked but not read.
+        let spec = alt((lit_str.map(|s| Some(s.to_string())), text_value.map(|_| None)));
+        cut_err(eq(spec)).map(EnumOpt::Spec).parse_next(input)
+    } else {
+        Err(SpanError::new_owned(key.span, "expected `rename_all`, `ignore_case` or `spec`").cut())
+    }
+}
+
+/// An enum's `rename_all`, `ignore_case` and the name its `SPEC` is filed under.
+fn enum_options(input: &DeriveInput) -> Result<(Case, bool, String)> {
     let mut case = Case::Kebab;
     let mut ignore_case = false;
+    let mut filed = None;
     for attr in common::ours_attrs(&input.attrs) {
-        for item in &attr.meta {
-            match common::item_name(item).as_str() {
-                "ignore_case" => ignore_case = true,
-                "rename_all" => case = common::parse_case(item)?,
-                "spec" => {
-                    if literal_text(item).is_none() {
-                        return Err(Error::new(common::value_span(item), "expected a string"));
-                    }
-                }
-                _ => {
-                    return Err(Error::new(
-                        item.path.span,
-                        "expected `rename_all`, `ignore_case` or `spec`",
-                    ));
-                }
+        for option in entries(attr, enum_option)? {
+            match option {
+                EnumOpt::IgnoreCase => ignore_case = true,
+                EnumOpt::RenameAll(span, rule) => case = common::parse_case(span, &rule)?,
+                EnumOpt::Spec(name) => filed = filed.or(name),
             }
         }
     }
-    Ok((case, ignore_case))
+    Ok((case, ignore_case, filed.unwrap_or_else(|| input.ident.to_string())))
 }
+
+enum VariantOpt {
+    Name(String),
+    Aliases { hidden: bool, names: Vec<String> },
+    Hide,
+    Help(String),
+    HelpConstant(TokenStream2),
+    Verbatim,
+    Ignored,
+    Deprecated,
+    Invalid(Error),
+}
+
+/// The first paragraph of a help text, as one line.
+fn first_paragraph(text: &str) -> String {
+    text.split("\n\n").next().unwrap_or_default().replace('\n', " ")
+}
+
+fn variant_option(input: &mut Tokens<'_>) -> Parsed<VariantOpt> {
+    let key = key(input)?;
+    if key.is("name") {
+        cut_err(eq(text_value)).map(VariantOpt::Name).parse_next(input)
+    } else if key.is("alias") || key.is("visible_alias") || key.is("alias_hidden") {
+        let hidden = key.is("alias_hidden");
+        let (value, end) = rest_of_entry(&key, input)?;
+        Ok(match terminated(aliases, eof).parse_next(&mut Tokens::new(value)) {
+            Ok(names) => VariantOpt::Aliases { hidden, names },
+            Err(_) => VariantOpt::Invalid(Error::new_ranged(key.span, end, "expected one or more strings")),
+        })
+    } else if key.is("hide") {
+        skip_value.map(|()| VariantOpt::Hide).parse_next(input)
+    } else if key.is("help") {
+        if let Some(text) = opt(eq(text_value)).parse_next(input)? {
+            return Ok(VariantOpt::Help(first_paragraph(&text)));
+        }
+        match opt(eq(opaque)).parse_next(input)? {
+            Some(tokens) if !tokens.is_empty() => Ok(VariantOpt::HelpConstant(tokens.iter().cloned().collect())),
+            _ => Err(SpanError::new_owned(key.span, "expected a string or an expression").cut()),
+        }
+    } else if key.is("long_help") || key.is("surface") {
+        cut_err(eq(text_value)).map(|_| VariantOpt::Ignored).parse_next(input)
+    } else if key.is("verbatim_doc_comment") {
+        skip_value.map(|()| VariantOpt::Verbatim).parse_next(input)
+    } else if key.is("available_if") {
+        skip_value.map(|()| VariantOpt::Ignored).parse_next(input)
+    } else if key.is("deprecated") {
+        skip_value.map(|()| VariantOpt::Deprecated).parse_next(input)
+    } else {
+        Ok(VariantOpt::Invalid(Error::new_ranged(
+            key.span,
+            rest_of_entry(&key, input)?.1,
+            "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
+             `surface`, `available_if` or `deprecated`; a command's options, such as \
+             `validate`, go on a variant with fields or on the struct it holds",
+        )))
+    }
+}
+
 
 /// The name a value enum's `SPEC` carries.  Without `WINNOW_ARGS_SPEC` it is
 /// just the filed name, as in the original derive.
@@ -144,7 +229,7 @@ struct Info {
     names: Vec<String>,
     hide: bool,
     doc: String,
-    about_constant: Option<TokenStream>,
+    about_constant: Option<TokenStream2>,
 }
 
 fn variant_info(variant: &Variant, case: Case) -> Result<Info> {
@@ -158,65 +243,27 @@ fn variant_info(variant: &Variant, case: Case) -> Result<Info> {
     let mut aliases = Vec::new();
     let mut hidden = Vec::new();
     let mut hide = false;
+    let mut verbatim = false;
     let mut help = None;
     let mut about_constant = None;
     for attr in common::ours_attrs(&variant.attrs) {
-        for item in &attr.meta {
-            match common::item_name(item).as_str() {
-                "name" => match literal_text(item) {
-                    Some(text) => name = Some(text),
-                    None => return Err(Error::new(common::value_span(item), "expected a string")),
-                },
-                "alias" | "visible_alias" | "alias_hidden" => {
-                    if item.value_str_list().is_none() && item.unquoted().is_none() {
-                        return Err(Error::new_ranged(
-                            item.path.span,
-                            common::item_end_span(item),
-                            "expected one or more strings",
-                        ));
-                    }
-                    let names = common::str_list(item);
-                    if common::item_name(item) == "alias_hidden" {
-                        hidden.extend(names);
-                    } else {
-                        aliases.extend(names);
-                    }
-                }
-                "hide" => hide = true,
-                "help" => {
-                    let (text, constant) = help_value(item)?;
-                    if let Some(text) = constant {
-                        about_constant = Some(text);
-                    } else {
-                        help = Some(text);
-                    }
-                }
-                "long_help" => {
-                    if literal_text(item).is_none() {
-                        return Err(Error::new(common::value_span(item), "expected a string"));
-                    }
-                }
-                "surface" => {
-                    if literal_text(item).is_none() {
-                        return Err(Error::new(common::value_span(item), "expected a string"));
-                    }
-                }
-                "available_if" | "verbatim_doc_comment" => {}
-                "deprecated" => {
+        for option in entries(attr, variant_option)? {
+            match option {
+                VariantOpt::Name(text) => name = Some(text),
+                VariantOpt::Aliases { hidden: true, names } => hidden.extend(names),
+                VariantOpt::Aliases { hidden: false, names } => aliases.extend(names),
+                VariantOpt::Hide => hide = true,
+                VariantOpt::Help(text) => help = Some(text),
+                VariantOpt::HelpConstant(tokens) => about_constant = Some(tokens),
+                VariantOpt::Verbatim => verbatim = true,
+                VariantOpt::Ignored => {}
+                VariantOpt::Deprecated => {
                     return Err(Error::new(
                         variant_span(variant),
                         "`deprecated` is for a flag, a positional or a subcommand, not a value",
                     ));
                 }
-                _ => {
-                    return Err(Error::new_ranged(
-                        item.path.span,
-                        common::item_end_span(item),
-                        "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
-                         `surface`, `available_if` or `deprecated`; a command's options, such as \
-                         `validate`, go on a variant with fields or on the struct it holds",
-                    ));
-                }
+                VariantOpt::Invalid(error) => return Err(error),
             }
         }
     }
@@ -228,7 +275,7 @@ fn variant_info(variant: &Variant, case: Case) -> Result<Info> {
         ident: variant.ident.clone(),
         names,
         hide,
-        doc: help.unwrap_or_else(|| about(&variant.attrs)),
+        doc: help.unwrap_or_else(|| about(&variant.attrs, verbatim)),
         about_constant,
     })
 }
@@ -240,9 +287,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             "`ValueEnum` can only be derived for enums",
         ));
     };
-    let (case, ignore_case) = enum_options(input)?;
+    let (case, ignore_case, filed) = enum_options(input)?;
     let enum_name = &input.ident;
-    let filed = common::filed(input);
     let spec = identity(&filed);
 
     let mut infos = Vec::new();

@@ -17,6 +17,7 @@ version = "1.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
+ "winnow",
  "winnow-syn",
 ]
 

@@ -27,6 +27,20 @@ use winnow::Parser;
 pub type Input<'a> = &'a [TokenTree];
 pub type Result<T, E = SpanError> = winnow::Result<T, E>;
 
+/// Whether `ident` is written `text`, without the `String` that `ident == text` makes
+/// in a proc macro.  A raw identifier is written with its `r#`.
+pub fn ident_is(ident: &Ident, text: &str) -> bool {
+    struct Rest<'a>(&'a str);
+    impl std::fmt::Write for Rest<'_> {
+        fn write_str(&mut self, part: &str) -> std::fmt::Result {
+            self.0 = self.0.strip_prefix(part).ok_or(std::fmt::Error)?;
+            Ok(())
+        }
+    }
+    let mut rest = Rest(text);
+    std::fmt::Write::write_fmt(&mut rest, format_args!("{ident}")).is_ok() && rest.0.is_empty()
+}
+
 /// A span-aware error.  `syn::Error`-like, but without the full grammar.
 ///
 /// Parser combinators use the static `expected` form; derive-level errors can
@@ -337,5 +351,6 @@ pub mod pat;
 pub mod path;
 #[cfg(feature = "attrs")]
 mod tokens;
+pub use tokens::{Tokens, P};
 #[cfg(feature = "types")]
 pub mod ty;

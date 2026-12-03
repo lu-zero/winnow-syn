@@ -9,7 +9,7 @@ use crate::{
     SpanError, TokenStream, TokenTree,
 };
 use quote::ToTokens;
-use winnow::combinator::{cut_err, dispatch, empty, preceded};
+use winnow::combinator::{cut_err, dispatch, empty, eof, preceded, terminated};
 use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::token::any;
@@ -22,6 +22,10 @@ pub struct Attribute {
     /// The whole attribute as it was written, from the `#`.
     pub tokens: TokenStream,
     pub span: Span,
+    /// The tokens inside `#[path(...)]`, kept so that [`Attribute::parse_args`] can lend them.
+    args: Option<Vec<TokenTree>>,
+    /// The closing `)`, or the `]` without a list: where errors at the end point.
+    close: Span,
 }
 
 /// Emits the attribute as it was written.
@@ -52,7 +56,8 @@ impl AttrPath {
 
     /// Whether this is exactly the unqualified `name`.
     pub fn is(&self, name: &str) -> bool {
-        self.ident().is_some_and(|ident| ident == name)
+        self.ident()
+            .is_some_and(|ident| crate::ident_is(ident, name))
     }
 
     pub fn first(&self) -> Option<&Ident> {
@@ -115,6 +120,75 @@ fn name(input: &mut Tokens<'_>) -> Result<AttrPath> {
         segments: segments(input)?,
         span,
     })
+}
+
+/// An option's name in an attribute grammar, like `skip` or `xml::ns`.
+pub fn key(input: &mut Tokens<'_>) -> Result<AttrPath> {
+    name(input)
+}
+
+/// `= value`
+pub fn eq<'t, T>(
+    value: impl Parser<Tokens<'t>, T, SpanError>,
+) -> impl Parser<Tokens<'t>, T, SpanError> {
+    preceded(P('=').context("`=`"), value)
+}
+
+/// `(...)`, all of it read by `inner`.  Its tokens are not the attribute's, so `inner` cannot return slices of them.
+pub fn parens<'t, T>(
+    inner: impl FnMut(&mut Tokens<'_>) -> Result<T>,
+) -> impl Parser<Tokens<'t>, T, SpanError> {
+    inside(Delimiter::Parenthesis, "`)`", inner)
+}
+
+/// A string literal, raw or not, unescaped.
+pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
+    any.verify_map(|token: &TokenTree| match token {
+        TokenTree::Literal(literal) => crate::lit::unquote_text(&literal.to_string()),
+        _ => None,
+    })
+    .context("a string")
+    .parse_next(input)
+}
+
+/// `item (, item)* ,?`, as the options in `#[arg(skip, name = "x",)]` are.
+pub fn list<'t, T>(
+    mut item: impl Parser<Tokens<'t>, T, SpanError>,
+) -> impl Parser<Tokens<'t>, Vec<T>, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        let mut items = Vec::new();
+        list_loop(input, &mut |input| Ok(items.push(item.parse_next(input)?)))?;
+        Ok(items)
+    }
+}
+
+/// [`list`]'s loop, not generic, so that each grammar does not compile its own copy.
+fn list_loop<'t>(
+    input: &mut Tokens<'t>,
+    item: &mut dyn FnMut(&mut Tokens<'t>) -> Result<()>,
+) -> Result<()> {
+    loop {
+        let start = input.checkpoint();
+        match item(input) {
+            Err(error) if !error.cut => {
+                input.reset(&start);
+                return Ok(());
+            }
+            result => result?,
+        }
+        let after = input.checkpoint();
+        if P(',').parse_next(input).is_err() {
+            input.reset(&after);
+            return Ok(());
+        }
+    }
+}
+
+/// A value whose grammar the derive does not know: the tokens up to the next comma outside
+/// `<...>` and the parameters of a closure that starts it.  A heuristic: a `<` that is never
+/// closed counts as a comparison, but `a < b, c > d` is read as one value.
+pub fn opaque<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
+    Ok(input.next_slice(value_len(input)))
 }
 
 /// Parse a `::`-separated attribute name or key, with an optional leading `::`.
@@ -387,6 +461,29 @@ impl Attribute {
     }
 }
 
+impl Attribute {
+    /// The arguments of `#[path(...)]`, all read by `parser`, which can borrow them.
+    /// An error for `#[path]` and `#[path = ...]`.
+    pub fn parse_args<'a, T>(&'a self, parser: impl Parser<Tokens<'a>, T, SpanError>) -> Result<T> {
+        let Some(args) = &self.args else {
+            return Err(SpanError::new(self.close, "`(`"));
+        };
+        terminated(parser, eof.context("end of arguments"))
+            .parse_next(&mut Tokens::new(args))
+            .map_err(|error| error.or_at(self.close).cut())
+    }
+}
+
+/// The tokens of `path(...)` and the `)`, or none and `end` for the other forms.
+fn arguments(body: &[TokenTree], end: Span) -> (Option<Vec<TokenTree>>, Span) {
+    let mut input = Tokens::new(body);
+    let list = preceded(segments, group(Delimiter::Parenthesis)).parse_next(&mut input);
+    match list {
+        Ok(group) => (Some(token_vec(group.stream())), group.span_close()),
+        Err(_) => (None, end),
+    }
+}
+
 fn rest(input: &mut Tokens<'_>) -> Result<TokenStream> {
     Ok(input.finish().iter().cloned().collect())
 }
@@ -482,11 +579,14 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
     {
         return None;
     }
+    let (args, close) = arguments(&inner, group.span_close());
     Some(Attribute {
         path: path_text(&path),
         meta: Vec::new(),
         tokens: tokens.iter().cloned().collect(),
         span: hash.span(),
+        args,
+        close,
     })
 }
 
@@ -521,11 +621,14 @@ fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
     let group = cut_err(group(Delimiter::Bracket)).parse_next(input)?;
     let tokens = attribute_body(group);
     let (path, meta) = parse_inside(&tokens, group.span_close(), "end of attribute", body)?;
+    let (args, close) = arguments(&tokens, group.span_close());
     Ok(Attribute {
         path,
         meta,
         tokens: start[..start.len() - input.len()].iter().cloned().collect(),
         span: hash.span(),
+        args,
+        close,
     })
 }
 
@@ -621,6 +724,92 @@ mod tests {
         let emitted = quote::quote!(#(#attrs)*);
         let expected: TokenStream = source.parse().unwrap();
         assert_eq!(emitted.to_string(), expected.to_string());
+    }
+
+    /// Kept whole, as `derive_input_with_helpers` keeps the attributes that are not helpers.
+    #[cfg(feature = "derive")]
+    fn one(source: &str) -> Attribute {
+        foreign_attribute(&token_vec(source.parse().unwrap()), &[]).unwrap()
+    }
+
+    #[cfg(feature = "derive")]
+    #[derive(Debug, PartialEq)]
+    enum Opt {
+        Name(String),
+        Group(Vec<String>),
+        Skip,
+    }
+
+    #[cfg(feature = "derive")]
+    fn word(input: &mut Tokens<'_>) -> Result<String> {
+        ident
+            .map(ToString::to_string)
+            .context("identifier")
+            .parse_next(input)
+    }
+
+    #[cfg(feature = "derive")]
+    fn option(input: &mut Tokens<'_>) -> Result<Opt> {
+        let key = key(input)?;
+        if key.is("name") {
+            cut_err(eq(word)).map(Opt::Name).parse_next(input)
+        } else if key.is("group") {
+            cut_err(parens(|input: &mut Tokens<'_>| {
+                list(word).parse_next(input)
+            }))
+            .map(Opt::Group)
+            .parse_next(input)
+        } else if key.is("skip") {
+            Ok(Opt::Skip)
+        } else {
+            Err(SpanError::new(key.span, "a known option").cut())
+        }
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn an_attribute_grammar() {
+        let opts = one("#[arg(skip, name = x, group(a, b),)]")
+            .parse_args(list(option))
+            .unwrap();
+        assert_eq!(
+            opts,
+            [
+                Opt::Skip,
+                Opt::Name("x".into()),
+                Opt::Group(vec!["a".into(), "b".into()])
+            ]
+        );
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn where_attribute_grammar_errors_point() {
+        let error = |source: &str| {
+            let error = one(source).parse_args(list(option)).unwrap_err();
+            (error.expected, error.span.start().column)
+        };
+        assert_eq!(error("#[arg]"), ("`(`", 5));
+        assert_eq!(error("#[arg = 1]"), ("`(`", 9));
+        assert_eq!(error("#[arg(name)]"), ("`=`", 10));
+        assert_eq!(error("#[arg(name = )]"), ("identifier", 13));
+        assert_eq!(error("#[arg(other)]"), ("a known option", 6));
+        assert_eq!(error("#[arg(skip skip)]"), ("end of arguments", 11));
+        assert_eq!(error("#[arg(skip,,)]"), ("end of arguments", 11));
+        assert_eq!(error("#[arg(skip, name)]"), ("`=`", 16));
+    }
+
+    #[test]
+    fn ident_is_compares_the_whole_text() {
+        let ident = |text: &str| match text.parse::<TokenStream>().unwrap().into_iter().next() {
+            Some(TokenTree::Ident(ident)) => ident,
+            _ => unreachable!(),
+        };
+        assert!(crate::ident_is(&ident("name"), "name"));
+        assert!(!crate::ident_is(&ident("name"), "nam"));
+        assert!(!crate::ident_is(&ident("nam"), "name"));
+        assert!(!crate::ident_is(&ident("r#type"), "type"));
+        assert!(crate::ident_is(&ident("r#type"), "r#type"));
     }
 
     #[cfg(feature = "derive")]

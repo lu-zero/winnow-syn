@@ -9,11 +9,12 @@ use winnow::token::any;
 
 use crate::{token_vec, Delimiter, Group, Ident, Input, Result, Span, SpanError, TokenTree};
 
-pub(crate) type Tokens<'t> = TokenSlice<'t, TokenTree>;
+/// The input of parsers that borrow their tokens.
+pub type Tokens<'t> = TokenSlice<'t, TokenTree>;
 
 /// Punctuation, whatever its spacing.
 #[derive(Clone, Copy)]
-pub(crate) struct P(pub(crate) char);
+pub struct P(pub char);
 
 impl<'t> Parser<Tokens<'t>, &'t Punct, SpanError> for P {
     fn parse_next(&mut self, input: &mut Tokens<'t>) -> Result<&'t Punct> {

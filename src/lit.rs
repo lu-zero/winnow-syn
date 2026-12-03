@@ -111,7 +111,10 @@ pub fn unescape(body: &str) -> String {
 /// Unquote a string literal token stream: raw strings and escapes are
 /// handled, and an unknown escape is preserved verbatim.
 pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
-    let raw = tokens.to_string();
+    unquote_text(&tokens.to_string())
+}
+
+pub(crate) fn unquote_text(raw: &str) -> Option<SharedStr> {
     if let Some(rest) = raw.strip_prefix('r') {
         let hashes = rest.chars().take_while(|c| *c == '#').count();
         let suffix = format!("\"{}", "#".repeat(hashes));

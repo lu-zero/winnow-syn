@@ -222,18 +222,18 @@ impl Case {
     }
 }
 
-pub fn parse_case(item: &MetaItem) -> Result<Case> {
-    match str_value(item).as_deref() {
-        Some("kebab-case") => Ok(Case::Kebab),
-        Some("lowercase") => Ok(Case::Lower),
-        Some("UPPERCASE") => Ok(Case::Upper),
-        Some("snake_case") => Ok(Case::Snake),
-        Some("verbatim") => Ok(Case::Verbatim),
-        Some(_) => Err(Error::new(
-            value_span(item),
+/// A `rename_all` rule, written at `span`.
+pub fn parse_case(span: Span, rule: &str) -> Result<Case> {
+    match rule {
+        "kebab-case" => Ok(Case::Kebab),
+        "lowercase" => Ok(Case::Lower),
+        "UPPERCASE" => Ok(Case::Upper),
+        "snake_case" => Ok(Case::Snake),
+        "verbatim" => Ok(Case::Verbatim),
+        _ => Err(Error::new(
+            span,
             "expected \"kebab-case\", \"lowercase\", \"UPPERCASE\", \"snake_case\" or \"verbatim\"",
         )),
-        None => Err(Error::new(value_span(item), "expected a string")),
     }
 }
 
