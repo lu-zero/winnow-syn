@@ -8,6 +8,7 @@ TITLES = {
     "args": "winnow-args derive",
     "deser": "deser derive, with open enums",
     "thiserror": "thiserror 2.0.21 derive",
+    "miette": "miette 7.6.0 derive",
     "probe": "facade probe (a small macro with no Rust grammar)",
 }
 

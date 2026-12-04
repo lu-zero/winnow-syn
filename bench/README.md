@@ -23,6 +23,7 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 | winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-a`: through a syn-like layer<br>`args-b`: with the library's own API |
 | deser 0.10.2 derive | `deser-syn`: the released derive | `deser-a`: links to the files in `deser-derive/`<br>`deser-b`: with the library's own API |
 | thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-b`: with the library's own API |
+| miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-b`: with the library's own API and attribute grammars |
 | probe | `probe-syn`: syn without its grammar | `probe-compat`: the facade in `compat/`, which has no grammar |
 
 `args-syn` needs `full` because some attributes accept any expression.
@@ -31,6 +32,12 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 format arguments with its own state machine, and so does `thiserror-b`. Both
 are version 2.0.21, because the patch number names the runtime's private module.
 `tools/thiserror-suite/run.sh` runs thiserror's own tests with `thiserror-b`.
+
+`tools/miette-suite/run.sh` runs miette 7.6.0's tests with `miette-b`, from a
+git clone, since the published crate has none. It also compares expansions and
+error messages with the released derive on the cases in `tools/miette-suite/`.
+The bench input has no `url(docsrs)`: it reads `CARGO_PKG_NAME`, which only
+Cargo sets.
 
 The ports always have open enums, so `deser-syn` turns them on too, which needs
 syn's `full` feature. They are off by default in the released derive. The

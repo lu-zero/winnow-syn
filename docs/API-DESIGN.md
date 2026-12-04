@@ -332,7 +332,7 @@ Proposed, as one arm of the derive's grammar. `long("x")` is an error at the
    collects them. A library combinator for it needs a second caller first.
 3. **Can `item` replace the scanning in `open_enum.rs`** without losing any
    tokens? If not, what it cannot write back goes on the checklist.
-4. **Review the helpers args-b asked for** once `deser-b` and facet use
+4. **Review the helpers args-b asked for** once `miette-b` and `deser-b` use
    grammars: `value_or`, `item_or`, `parens_list`, `SpanError::ranged`, the
    `attr-values` recogniser, and `list` keeping an element's own error. Keep
    what a second derive uses; move the rest into args-b.
@@ -340,10 +340,34 @@ Proposed, as one arm of the derive's grammar. `long("x")` is an error at the
    these helpers. A non-generic core helped only for `list`'s loop: around
    `parse_args`, `parse_inside` and `value_or` it made the dylib bigger.
 
+## What miette-b needed
+
+miette-derive 7.6.0 was ported with grammars from the start, in 1,990 lines
+against its 2,068. miette's tests, doc tests and examples pass, and the
+expansions match the released derive's. Of the 29 errors in 25 wrong derives,
+one message differs. What it needed, with what thiserror-b also needed:
+
+- **syn's token types** (both): an identifier that is not a keyword, a string
+  literal that keeps its token, an integer literal and a tuple index, and a
+  member compared by name or position. Each port has its own copy (about 220
+  lines here), so these belong in the library.
+- **`parse_args` reads only `(...)`.** syn reads a list in any delimiter, so
+  `#[diagnostic[...]]` falls back to `kind()` and loses the error location.
+- **Errors at the end.** syn says "unexpected end of input, expected
+  parentheses" at the closing delimiter. A derive cannot make an error that
+  points there with its own words, because `or_at` is private.
+- **Leftovers in `parens`** say "expected `)`", and syn says "unexpected
+  token, expected `)`". The port checks the end itself.
+- **Not used:** `value_or`, `item_or`, `parens_list`, `opaque` and the
+  `attr-values` recogniser. miette's values are not `key = value` options, and
+  its messages are syn's, not the derive's. `list`, `eq`, `parens`, `kind()`
+  and `parse_args` were enough.
+
 ## Steps
 
-Each step is tested on **both** deser and args, so that it does not only fit
-one of them. **A derive's features never change to make a step work.**
+Each step is tested on **both** deser and args, and on miette once it is
+ported, so that it does not only fit one of them. **A derive's features never
+change to make a step work.**
 
 1. **Attribute types** (done): the form, the tokens and the whole name.
 2. **Attribute grammars** ([section 2](#2-attributes-read-each-entry-once-in-the-form-it-must-have)),
@@ -352,12 +376,18 @@ one of them. **A derive's features never change to make a step work.**
    prototype `key` and measure the build time on `thiserror-b`.
 3. **Sort the open findings** into gap, API and port, starting with how often
    `deser-b` reads its attributes. Agree on the API before changing the ports.
-4. **Grammars in the ports:** one derive of `args-b`, with winnow-args' tests
-   for a `<` in a closure, then the attribute parser of `deser-b`. Continue
-   only if the code gets shorter, the checks below pass, and the derive is not
-   bigger or slower.
+4. **Grammars in the ports** (args-b done): one derive of `args-b`, with
+   winnow-args' tests for a `<` in a closure, then the attribute parser of
+   `deser-b`. Continue only if the code gets shorter, the checks below pass,
+   and the derive is not bigger or slower.
 5. **The rest of `args-b` and `deser-b`**, each with one typed pass.
-6. **One attribute API, then generics, emission and diagnostics.** Delete each
+6. **Port miette-derive** (7.6.0) as `miette-b`, with grammars from the start,
+   as a smoke test on a derive the API was not designed around. Bench it against
+   the released derive, and its syn 3 update when there is one; run miette's
+   own tests against both. Note here what it needs from the library.
+7. **The first release** has what the ports use. The open questions above stay
+   open in it. Rename the crate (`wsyn`?) before publishing, not after.
+8. **One attribute API, then generics, emission and diagnostics.** Delete each
    old function when nothing uses it any more.
 
 Every step needs:

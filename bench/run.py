@@ -308,7 +308,7 @@ class Runtime:
         )
         if result.returncode != 0:
             raise SystemExit(f"building the runtime crates failed:\n{result.stderr[-3000:]}")
-        wanted = {"deser", "deser_json", "thiserror", "winnow_args"}
+        wanted = {"deser", "deser_json", "miette", "thiserror", "winnow_args"}
         externs, directories = {}, set()
         for message in map(json.loads, result.stdout.splitlines()):
             if message["reason"] != "compiler-artifact":
