@@ -503,6 +503,32 @@ def measure(builds, runtime, rounds, profiles, directory, save_flags):
     }
 
 
+SETUP = ("rustc", "host", "cpus", "copies")
+
+
+def merge(saved, data, families):
+    """Replaces the results of `families` in `saved`, which must come from the same setup."""
+    if "runs" not in saved:
+        sys.exit("results.json predates runs of single families: run every family first")
+    for key in SETUP:
+        if saved[key] != data[key]:
+            sys.exit(f"results.json has another {key}, {saved[key]}: run every family")
+    order = [case.name for case in CASES]
+    replaced = {case.name for case in CASES if case.family in families}
+    for key in ("samples", "dylibs", "crates"):
+        for profile, by_case in data[key].items():
+            kept = {k: v for k, v in saved[key][profile].items() if k not in replaced}
+            merged = kept | by_case
+            saved[key][profile] = {name: merged[name] for name in order if name in merged}
+    for key in ("macros", "runs"):
+        merged = saved[key] | data[key]
+        saved[key] = {family: merged[family] for family in report.TITLES if family in merged}
+    sources = saved["sources"] | data["sources"]
+    saved["sources"] = {name: sources[name] for name in order if name in sources}
+    saved["flags"] = data["flags"]
+    return saved
+
+
 def self_test(directory, third_party, toolchain, cpus):
     """Makes builds that are not comparable, and requires each to be refused."""
 
@@ -564,7 +590,14 @@ def main():
     parser.add_argument("mode", choices=["full", "quick", "self-test", "accept-flags"])
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--cpus", default="0-7")
+    parser.add_argument(
+        "--family", action="append", choices=list(report.TITLES),
+        help="measure only this family, and keep the others' saved results; can be repeated",
+    )
     options = parser.parse_args()
+    families = options.family or list(report.TITLES)
+    if options.family and options.mode not in ("full", "quick"):
+        sys.exit("--family only works with `full` and `quick`")
 
     toolchain = Toolchain()
     if options.mode != "accept-flags":
@@ -593,7 +626,8 @@ def main():
             if options.mode == "self-test":
                 return
             builds = [
-                Build(case, directory, third_party, toolchain, options.cpus) for case in CASES
+                Build(case, directory, third_party, toolchain, options.cpus)
+                for case in CASES if case.family in families
             ]
             runtime = Runtime(directory, third_party, toolchain)
             rounds = options.rounds if options.mode == "full" else 1
@@ -612,14 +646,17 @@ def main():
     if options.mode == "full" and (uncommitted() or commit() != identity["commit"]):
         sys.exit("the sources changed during the run, so the results were not saved")
 
-    data |= identity | {
+    run_info = identity | {"rounds": rounds, "load": data.pop("load")}
+    data |= {
+        "runs": {family: run_info for family in families},
         "rustc": toolchain.version,
         "host": toolchain.host,
-        "rounds": rounds,
         "cpus": options.cpus,
         "copies": COPIES,
         "sources": {build.case.name: build.sources for build in builds},
     }
+    if options.mode == "full" and options.family:
+        data = merge(json.loads((BENCH / "results.json").read_text()), data, families)
     text = report.render(data)
     if options.mode == "full":
         (BENCH / "results.json").write_text(json.dumps(data, indent=1) + "\n")

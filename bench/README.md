@@ -5,9 +5,13 @@ crates. [RESULTS.md](./RESULTS.md) has the latest results.
 
 ```sh
 just bench            # test the checks, run 7 rounds and write the results
+just bench miette     # the same for one family; the others keep their saved results
 just bench-quick      # one round; uncommitted changes are allowed, nothing is saved
 just bench-self-test  # only test that unfair builds are refused
 ```
+
+Each family in `RESULTS.md` says which commit it measured. A run of some families
+is refused if the toolchain, the CPUs or the inputs differ from the saved results.
 
 `just cpus=96-103 bench` pins the work to other CPUs. Use a quiet machine: the
 results record the system load, but cannot correct for it. It needs Linux,

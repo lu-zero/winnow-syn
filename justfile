@@ -21,13 +21,13 @@ compare registry:
     cargo run --release --locked -p syn-compare -- --helper deser \
         $(sed "s|^|{{ registry }}/|" tools/syn-compare/crates.txt)
 
-# Test the checks, run the full benchmark and write bench/RESULTS.md. Needs committed sources
-bench:
-    bench/run.py full --cpus {{ cpus }} --rounds {{ rounds }}
+# Test the checks, run the full benchmark and write bench/RESULTS.md, for every family or the ones named. Needs committed sources
+bench *families:
+    bench/run.py full --cpus {{ cpus }} --rounds {{ rounds }} {{ prepend("--family=", families) }}
 
-# Run one round and print the results without saving them. Allows uncommitted changes
-bench-quick:
-    bench/run.py quick --cpus {{ cpus }}
+# Run one round, of every family or the ones named, and print the results without saving them. Allows uncommitted changes
+bench-quick *families:
+    bench/run.py quick --cpus {{ cpus }} {{ prepend("--family=", families) }}
 
 # Test that the benchmark refuses builds that are not comparable
 bench-self-test:
