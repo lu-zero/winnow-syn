@@ -118,8 +118,10 @@ but do not replace the full test suites.
 - **Clean build and rebuild**: CPU and elapsed time for cargo and everything it
   starts. Cargo does not look for changes in vendored crates, so a rebuild
   removes the derive's output first. It includes building the small app again.
-- **Parser and derive crates**: CPU time of their rustc processes, from a
-  separate build that also records the flags.
+- **Parser and derive crates**: CPU time of their rustc processes, from the
+  same clean build, which also records the flags. Its rustc wrapper is the
+  compiled `wrapper.rs`: it added about 15 ms to a clean build of miette's
+  cases, about 1 ms for each rustc that Cargo starts.
 - **Expansion**: CPU time for rustc to start and expand many copies of an input.
 - **Size**: the stripped dylib, and the code in it. Dylibs are padded, so a small
   change in code can make a large difference in file size, or none.

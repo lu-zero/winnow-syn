@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import resource
 import shutil
 import subprocess
 import sys
@@ -89,16 +88,13 @@ class Toolchain:
 # ---- what rustc was asked to do ----
 
 
-def rustc_wrapper():
-    """Runs rustc, then logs its arguments and the CPU time it used."""
-    args = sys.argv[1:]
-    status = subprocess.call(args)
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    if "--crate-name" in args and "___" not in args:
-        with open(os.environ[LOG], "a") as log:
-            entry = {"args": args[1:], "cpu": usage.ru_utime + usage.ru_stime}
-            log.write(json.dumps(entry) + "\n")
-    sys.exit(status)
+def build_wrapper(toolchain, directory):
+    """Compiles the rustc wrapper of recorded builds, which every build then uses."""
+    toolchain.wrapper = directory / "rustc-wrapper"
+    subprocess.run(
+        [toolchain.rustc, "--edition=2021", "-O", BENCH / "wrapper.rs", "-o", toolchain.wrapper],
+        check=True,
+    )
 
 
 # These name the crate, its files or its dependencies, or only affect output.
@@ -250,16 +246,16 @@ class Build:
         return run(args, self.app, {**self.env, **env}, self.cpus)
 
     def build_recorded(self, profile):
-        """Builds from scratch, and returns each crate with its CPU time."""
+        """Builds from scratch, and returns each crate with its CPU time, and the whole build's."""
         self.clean()
         log = self.directory / "rustc.log"
         log.unlink(missing_ok=True)
-        self.build(profile, RUSTC_WRAPPER=str(Path(__file__).resolve()), **{LOG: str(log)})
+        timing = self.build(profile, RUSTC_WRAPPER=str(self.toolchain.wrapper), **{LOG: str(log)})
         crates = []
         for entry in map(json.loads, log.read_text().splitlines()):
             crates.append({**parse_rustc_args(entry["args"]), "cpu": entry["cpu"]})
         check_crates(self, crates)
-        return crates
+        return crates, timing
 
     def forget_derive(self, profile):
         """Cargo does not look for changes in vendored crates, so a rebuild
@@ -434,11 +430,11 @@ def measure(builds, runtime, rounds, profiles, directory, save_flags):
         shift = round_ % len(builds)
         order = builds[shift:] + builds[:shift]
         for profile in profiles:
-            recorded, expansions = {}, []
+            recorded, clean, expansions = {}, {}, []
 
-            # All flags are checked before anything in this profile is timed.
+            # Results only count once every build's flags are checked.
             for build in order:
-                recorded[build.case.name] = build.build_recorded(profile)
+                recorded[build.case.name], clean[build.case.name] = build.build_recorded(profile)
                 digest = sha256(build.dylib())
                 known = dylibs.setdefault(profile, {}).setdefault(build.case.name, digest)
                 if digest != known:
@@ -479,10 +475,7 @@ def measure(builds, runtime, rounds, profiles, directory, save_flags):
                     derive_cpu=sum(c["cpu"] for c in crates if c["name"] == LIB),
                 )
 
-                build.clean()
-                clean = build.build(profile)
-                same_dylib("clean build")
-                record(clean_cpu=clean["cpu"], clean_wall=clean["wall"])
+                record(clean_cpu=clean[name]["cpu"], clean_wall=clean[name]["wall"])
                 if round_ == 0:
                     record(**dylib_sizes(build.dylib(), directory))
 
@@ -593,6 +586,7 @@ def main():
         directory = Path(directory).resolve()
         third_party = directory / "third-party"
         vendor_third_party(toolchain.cargo, toolchain.environment(), third_party)
+        build_wrapper(toolchain, directory)
         try:
             if options.mode in ("full", "self-test"):
                 self_test(directory, third_party, toolchain, options.cpus)
@@ -637,7 +631,4 @@ def main():
 
 
 if __name__ == "__main__":
-    if LOG in os.environ:
-        rustc_wrapper()
-    else:
-        main()
+    main()

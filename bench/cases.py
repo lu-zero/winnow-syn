@@ -20,7 +20,7 @@ LIB = "derive_under_test"
 BUILT_FROM = [
     "Cargo.toml", "src", "deser-derive/src", "compat/Cargo.toml", "compat/src",
     "bench/Cargo.toml", "bench/Cargo.lock", "bench/cases", "bench/checks", "bench/inputs",
-    "bench/runtime", "bench/cases.py", "bench/run.py", "bench/expected.json",
+    "bench/runtime", "bench/cases.py", "bench/run.py", "bench/wrapper.rs", "bench/expected.json",
 ]
 
 SHARED = ["proc-macro2-1.0.107", "quote-1.0.47", "unicode-ident-1.0.27"]
