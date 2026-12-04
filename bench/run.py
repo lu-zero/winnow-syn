@@ -28,10 +28,6 @@ PROFILES = ["dev", "release", "optimized"]
 COPIES = 150
 SHARED_CRATES = {"proc_macro2", "quote", "unicode_ident"}
 
-# Shared crates must have the same features and build script settings, except:
-# winnow-syn turns on `span-locations`, which is a cost of using it.
-ALLOWED_EXTRA = {"proc_macro2": {"feature span-locations", "cfg span_locations"}}
-
 APP_MANIFEST = """[package]
 name = "app"
 version = "0.0.0"
@@ -182,8 +178,7 @@ def check_profile(profile, builds):
         if len(variants) != 1:
             raise NotComparable(f"{profile}: {kind} crates have different flags: {variants}")
     for crate, by_case in settings.items():
-        extra = set.union(*by_case.values()) - set.intersection(*by_case.values())
-        if extra - ALLOWED_EXTRA.get(crate, set()):
+        if len(set(map(frozenset, by_case.values()))) != 1:
             raise NotComparable(f"{profile}: {crate} has different settings: {by_case}")
     return {kind: list(next(iter(variants))) for kind, variants in sorted(flags.items())}
 

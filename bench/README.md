@@ -89,7 +89,7 @@ If one of these fails, the benchmark stops and saves nothing.
 | rustc and the host are the ones in `expected.json` | results from another toolchain |
 | every flag of every crate matches the other crates of its type in all cases | one case with another profile |
 | the flags match `expected.json` | all cases with the same wrong setting |
-| shared crates have the same features and build script settings, except for `span-locations`, which winnow-syn turns on | a difference in shared dependencies |
+| shared crates have the same features and build script settings | a difference in shared dependencies |
 | only the expected crates are built, from the vendored sources, and none is linted | extra crates, local sources and lint time on one side |
 | the timed clean build and rebuild produce exactly the dylib whose flags were checked, in every round | timing something else |
 | the cases in a family export the same macros. Names from all of their sources are imported from each dylib, so a feature that is off cannot hide a difference | a case that has more or fewer macros |
