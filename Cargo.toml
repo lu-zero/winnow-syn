@@ -23,11 +23,13 @@ full = ["derive", "meta", "paths", "pat", "item", "diagnostics", "attr-values"]
 
 [dependencies]
 winnow = { version = "=1.0.5", default-features = false, features = ["std"] }
-proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
+proc-macro2 = "1.0.91"
 quote = "1.0.35"
 
 [dev-dependencies]
 deser-derive-winnow = { path = "deser-derive" }
+# Tests check lines and columns, which proc-macro2 only knows outside the compiler with this.
+proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
 syn = { version = "=3.0.6", features = ["full"] }
 
 [workspace]
