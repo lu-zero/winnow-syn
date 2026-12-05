@@ -1,0 +1,11 @@
+[package]
+name = "syn-compare"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
+quote = "1.0.35"
+syn = { version = "=3.0.6", features = ["full", "visit", "visit-mut", "extra-traits"] }
+winnow-syn = { path = "../.." }

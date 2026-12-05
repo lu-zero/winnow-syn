@@ -50,4 +50,5 @@ syn = { version = "=3.0.6", features = ["full"] }
 members = [
     "compat",
     "compat/compiler-check",
+    "tools/syn-compare",
 ]

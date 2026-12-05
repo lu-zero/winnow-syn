@@ -48,6 +48,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "syn-compare"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+ "winnow-syn",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
