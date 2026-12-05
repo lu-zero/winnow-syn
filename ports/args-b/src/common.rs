@@ -1,0 +1,235 @@
+//! Native winnow-syn helpers for the from-scratch args derives.
+//!
+//! No syn-shaped AST, cursor or literal layer is defined here: everything is
+//! read from `winnow_syn::{attrs, derive, ty, expr}` and emitted through
+//! `winnow_syn::emit`.
+
+use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
+use quote::{quote, quote_spanned};
+use winnow_syn::attrs::Attribute;
+use winnow_syn::derive::{DeriveInput, Field, Variant};
+use winnow_syn::emit::apply_variant_style;
+use winnow_syn::ty::Type;
+use winnow_syn::SharedStr;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone)]
+pub struct Error {
+    pub span: Span,
+    pub end: Option<Span>,
+    pub message: SharedStr,
+}
+
+impl Error {
+    pub fn new(span: Span, message: impl Into<SharedStr>) -> Self {
+        Self {
+            span,
+            end: None,
+            message: message.into(),
+        }
+    }
+
+    pub fn new_ranged(start: Span, end: Span, message: impl Into<SharedStr>) -> Self {
+        Self {
+            span: start,
+            end: Some(end),
+            message: message.into(),
+        }
+    }
+}
+
+/// A grammar's error, with the range it underlines.
+pub fn parse_error(error: winnow_syn::SpanError) -> Error {
+    let message = winnow_syn::error::render(&error).message();
+    match error.end() {
+        Some(end) => Error::new_ranged(error.span, end, message),
+        None => Error::new(error.span, message),
+    }
+}
+
+pub fn fail<T>(span: Span, message: impl Into<SharedStr>) -> Result<T> {
+    Err(Error::new(span, message))
+}
+
+pub fn compile_error(err: Error) -> TokenStream2 {
+    match err.end {
+        Some(end) => winnow_syn::error::compile_error_ranged(err.span, end, err.message, None),
+        None => {
+            let message = err.message;
+            quote_spanned! {err.span=> compile_error! { #message } }
+        }
+    }
+}
+
+pub fn finish(result: Result<TokenStream2>) -> TokenStream2 {
+    result.unwrap_or_else(compile_error)
+}
+
+/// `#[arg(...)]` and `#[winnow_args(...)]`, qualified or bare.
+pub fn ours(attr: &Attribute) -> bool {
+    attr.path == "arg" || attr.path == "winnow_args" || attr.path.ends_with("::winnow_args")
+}
+
+pub fn ours_attrs<'a>(attrs: &'a [Attribute]) -> impl Iterator<Item = &'a Attribute> {
+    attrs.iter().filter(|a| ours(a))
+}
+
+pub fn flag(attrs: &[Attribute], name: &str) -> bool {
+    crate::grammar::has_option(attrs, name)
+}
+
+/// First paragraph of the doc comments on an item.
+pub fn about(attrs: &[Attribute]) -> String {
+    let mut out = String::new();
+    for attr in attrs.iter().filter(|a| a.is_doc()) {
+        if let Some(text) = attr.doc_text() {
+            let text = text.trim();
+            if out.is_empty() && text.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(text);
+        }
+    }
+    out.split("\n\n").next().unwrap_or("").to_string()
+}
+
+pub fn text(prose: &str) -> TokenStream2 {
+    if prose.is_empty() {
+        quote!("")
+    } else {
+        quote!(::winnow_args::__text!(#prose))
+    }
+}
+
+pub fn byte_patterns<'a>(names: impl IntoIterator<Item = &'a str>) -> TokenStream2 {
+    let literals: Vec<_> = names
+        .into_iter()
+        .map(|n| Literal::byte_string(n.as_bytes()))
+        .collect();
+    quote!(#(#literals)|*)
+}
+
+pub fn char_literal(c: char) -> Literal {
+    Literal::character(c)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    Kebab,
+    Lower,
+    Upper,
+    Snake,
+    Verbatim,
+}
+
+impl Case {
+    pub fn apply(self, name: &str) -> String {
+        let ident = name.strip_prefix("r#").unwrap_or(name);
+        match self {
+            Case::Kebab => apply_variant_style(Some("kebab-case"), ident),
+            Case::Lower => ident.to_ascii_lowercase(),
+            Case::Upper => ident.to_ascii_uppercase(),
+            Case::Snake => apply_variant_style(Some("snake_case"), ident),
+            Case::Verbatim => ident.to_string(),
+        }
+    }
+}
+
+/// A `rename_all` rule, written at `span`.
+pub fn parse_case(span: Span, rule: &str) -> Result<Case> {
+    match rule {
+        "kebab-case" => Ok(Case::Kebab),
+        "lowercase" => Ok(Case::Lower),
+        "UPPERCASE" => Ok(Case::Upper),
+        "snake_case" => Ok(Case::Snake),
+        "verbatim" => Ok(Case::Verbatim),
+        _ => Err(Error::new(
+            span,
+            "expected \"kebab-case\", \"lowercase\", \"UPPERCASE\", \"snake_case\" or \"verbatim\"",
+        )),
+    }
+}
+
+/// The `SPEC` identity when `WINNOW_ARGS_SPEC` is not in play: just the type.
+pub fn filed(input: &DeriveInput) -> String {
+    let options = crate::grammar::raw_options(&input.attrs).unwrap_or_default();
+    match options
+        .iter()
+        .find(|raw| raw.key.is("spec"))
+        .and_then(|raw| raw.str_value())
+    {
+        Some(name) => name,
+        None => input.ident.to_string(),
+    }
+}
+
+pub fn split_for_impl(
+    g: &winnow_syn::generics::Generics,
+) -> (TokenStream2, TokenStream2, TokenStream2) {
+    winnow_syn::emit::generics_for_impl(g)
+}
+
+// ---- native type inspection ------------------------------------------------
+
+pub fn last_ident(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Path(path) => path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
+}
+
+pub fn generic_args(ty: &Type) -> impl Iterator<Item = &Type> {
+    let args = match ty {
+        Type::Path(path) => path.segments.last().map(|s| &s.args),
+        _ => None,
+    };
+    args.into_iter().flat_map(|args| args.types())
+}
+
+pub fn inner_of<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
+    (last_ident(ty).as_deref() == Some(name))
+        .then(|| generic_args(ty).next())
+        .flatten()
+}
+
+pub fn is_type(ty: &Type, name: &str) -> bool {
+    last_ident(ty).as_deref() == Some(name)
+}
+
+pub fn is_option(ty: &Type) -> bool {
+    is_type(ty, "Option")
+}
+
+pub fn is_vec(ty: &Type) -> bool {
+    is_type(ty, "Vec")
+}
+
+pub fn is_bool(ty: &Type) -> bool {
+    is_type(ty, "bool")
+}
+
+pub fn type_name(ty: &Type) -> String {
+    winnow_syn::emit::type_tokens(ty)
+        .to_string()
+        .replace(' ', "")
+}
+
+pub fn field_name(field: &Field) -> String {
+    field
+        .ident
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default()
+}
+
+pub fn variant_span(variant: &Variant) -> Span {
+    variant.full_span()
+}
+
+pub fn field_span(field: &Field) -> Span {
+    field.full_span()
+}

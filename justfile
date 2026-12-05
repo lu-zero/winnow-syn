@@ -2,10 +2,12 @@
 default:
     @just --list
 
-# Check the formatting and test the library
+# Check the formatting, and test the library and the ports
 check:
     cargo fmt --all --check
     cargo test --locked --workspace
+    cargo fmt --all --check --manifest-path ports/Cargo.toml
+    cargo test --locked --manifest-path ports/Cargo.toml --workspace
 
 # Compare with syn on the crates in a cargo registry directory, such as ~/.cargo/registry/src/index.crates.io-*
 compare registry:
