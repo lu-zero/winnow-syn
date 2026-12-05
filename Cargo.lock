@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "compiler-check"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+ "winnow-syn-compat",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -54,6 +64,16 @@ dependencies = [
 
 [[package]]
 name = "winnow-syn"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+ "winnow",
+]
+
+[[package]]
+name = "winnow-syn-compat"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",

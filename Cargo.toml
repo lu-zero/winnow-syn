@@ -47,4 +47,7 @@ proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
 syn = { version = "=3.0.6", features = ["full"] }
 
 [workspace]
-members = []
+members = [
+    "compat",
+    "compat/compiler-check",
+]
