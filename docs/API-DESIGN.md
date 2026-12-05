@@ -386,7 +386,7 @@ change to make a step work.**
    the released derive, and its syn 3 update when there is one; run miette's
    own tests against both. Note here what it needs from the library.
 7. **The first release** has what the ports use. The open questions above stay
-   open in it. Rename the crate (`wsyn`?) before publishing, not after.
+   open in it. It is published as `winnow-syn`.
 8. **One attribute API, then generics, emission and diagnostics.** Delete each
    old function when nothing uses it any more.
 

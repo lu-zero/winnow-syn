@@ -65,7 +65,7 @@ Size and speed compared with syn: see [bench/RESULTS.md](../bench/RESULTS.md).
 
 ## Grammar parity with syn 3.0.6
 
-This section is the current status, and the [Rosetta table](./ROSETTA.md) lists API translations.
+This section is the current status, and the [Rosetta table](../skills/port-syn-derive/references/rosetta.md) lists API translations.
 
 - [x] Token helpers and span-aware errors; typed attributes and nested meta,
       including `cfg_attr` predicates, tool attributes and doc extraction.

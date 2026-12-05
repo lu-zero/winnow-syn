@@ -122,7 +122,7 @@ change radically before it should be depended on.
   their root causes and the fixes
 - [docs/EXPLICITIZE.md](docs/EXPLICITIZE.md) — implicit state machines found
   and the typed/named-state refactors
-- [docs/ROSETTA.md](docs/ROSETTA.md) — syn 3 → winnow-syn API translation
+- [skills/port-syn-derive](skills/port-syn-derive/SKILL.md) — how to port a syn derive, and the syn → winnow-syn [API map](skills/port-syn-derive/references/rosetta.md)
 - [docs/ARGS-PORT.md](docs/ARGS-PORT.md) — sufficiency check against winnow-args-derive
 - [bench/README.md](bench/README.md) — the benchmark, and how it is kept fair
 - [docs/SYN-FACADE.md](docs/SYN-FACADE.md) — the syn 3 facade in `compat/`, a migration aid
