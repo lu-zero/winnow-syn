@@ -374,6 +374,7 @@ pub mod pat;
 pub mod path;
 #[cfg(feature = "attrs")]
 mod tokens;
+#[cfg(feature = "attrs")]
 pub use tokens::{Tokens, P};
 #[cfg(feature = "types")]
 pub mod ty;

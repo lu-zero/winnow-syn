@@ -633,7 +633,7 @@ pub fn nested_meta_list(input: &mut Input<'_>) -> Result<Vec<NestedMeta>> {
         if first_is(input, ',') {
             *input = &input[1..];
         } else if !input.is_empty() {
-            return Err(SpanError::at(&*input, "`,"));
+            return Err(SpanError::at(&*input, "`,`"));
         }
     }
     Ok(out)

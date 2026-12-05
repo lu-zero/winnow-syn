@@ -597,7 +597,7 @@ fn entries(input: &mut Tokens<'_>) -> Result<Vec<MetaItem>> {
     while !input.is_empty() {
         entries.push(entry(input)?);
         if !input.is_empty() {
-            P(',').context("`,").parse_next(input)?;
+            P(',').context("`,`").parse_next(input)?;
         }
     }
     Ok(entries)
