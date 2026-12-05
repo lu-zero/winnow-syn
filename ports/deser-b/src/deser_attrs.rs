@@ -837,10 +837,7 @@ impl AttrParser {
                 attrs.skip_serializing_if_raw = item.value().cloned();
             }
             _ => {
-                return Err(SpanError::new(
-                    span,
-                    "unsupported deser attribute",
-                ));
+                return Err(SpanError::new(span, "unsupported deser attribute"));
             }
         }
         let _ = level;
@@ -850,20 +847,14 @@ impl AttrParser {
 
 fn set_once(seen: &mut HashSet<String>, name: &str, span: Span) -> Result<()> {
     if !seen.insert(name.to_string()) {
-        return Err(SpanError::new(
-            span,
-            "duplicate attribute",
-        ));
+        return Err(SpanError::new(span, "duplicate attribute"));
     }
     Ok(())
 }
 
 fn flag(item: &MetaItem, slot: &mut bool) -> Result<()> {
     if !matches!(item.kind, MetaKind::Flag) {
-        return Err(SpanError::new(
-            item.path.span,
-            "unexpected value",
-        ));
+        return Err(SpanError::new(item.path.span, "unexpected value"));
     }
     *slot = true;
     Ok(())
@@ -941,20 +932,14 @@ fn parse_style_item(tokens: &TokenStream) -> Result<SharedStr> {
     let parsed = parse_expr_tokens(tokens)?;
     match parsed {
         Expr::Lit(Lit::Str(s)) if RenameAll::from_str(&s).is_some() => Ok(s),
-        _ => Err(SpanError::new(
-            parsed.span(),
-            "unknown rename_all style",
-        )),
+        _ => Err(SpanError::new(parsed.span(), "unknown rename_all style")),
     }
 }
 
 fn parse_string_item(tokens: &TokenStream) -> Result<SharedStr> {
     match parse_expr_tokens(tokens)? {
         Expr::Lit(Lit::Str(s)) => Ok(s),
-        other => Err(SpanError::new(
-            other.span(),
-            "expected a string",
-        )),
+        other => Err(SpanError::new(other.span(), "expected a string")),
     }
 }
 
@@ -1411,12 +1396,8 @@ fn discriminant_value(tokens: &TokenStream) -> Result<i128> {
             "repr requires integer literals as discriminants",
         ));
     }
-    let value = i128::from_str_radix(&digits, radix).map_err(|_| {
-        SpanError::new(
-            literal.span(),
-            "discriminant is out of range",
-        )
-    })?;
+    let value = i128::from_str_radix(&digits, radix)
+        .map_err(|_| SpanError::new(literal.span(), "discriminant is out of range"))?;
     Ok(if negative { -value } else { value })
 }
 

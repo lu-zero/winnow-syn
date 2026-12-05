@@ -110,10 +110,7 @@ fn set_once<T>(slot: &mut Option<T>, value: T, span: Span) -> Result<(), SpanErr
 
 fn set_flag(slot: &mut bool, item: &MetaItem) -> Result<(), SpanError> {
     if !matches!(item.kind, MetaKind::Flag) {
-        return Err(SpanError::new(
-            item.path.span,
-            "flag does not take a value",
-        ));
+        return Err(SpanError::new(item.path.span, "flag does not take a value"));
     }
     if *slot {
         return Err(SpanError::new(item.path.span, "duplicate flag"));

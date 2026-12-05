@@ -12,7 +12,9 @@ pub(crate) mod enums;
 pub(crate) mod open_enum;
 pub(crate) mod ser;
 
-pub(crate) use codegen::{AdapterMode, Direction, expand_both, expand_deserialize, expand_serialize};
+pub(crate) use codegen::{
+    AdapterMode, Direction, expand_both, expand_deserialize, expand_serialize,
+};
 pub(crate) use deser_attrs::{DeserAttrs, Direction as AttrDirection};
 
 winnow_syn::impl_spanned!(deser_attrs::Name => |this| match this {
@@ -52,7 +54,6 @@ pub(crate) fn render_policy_diagnostics(
     diagnostics.to_compile_error()
 }
 
-
 // Proc-macro attributes must be declared at the crate root, so this file is
 // included here rather than compiled as a submodule.
 // Thin `proc_macro_attribute` entry points for open enums.
@@ -62,13 +63,16 @@ pub(crate) fn render_policy_diagnostics(
 // a span-aware error into a `compile_error!`.
 // It is meant to be `include!`d at the root of a proc-macro crate.
 
-
 type Expand = fn(
     proc_macro2::TokenStream,
     proc_macro2::TokenStream,
 ) -> Result<proc_macro2::TokenStream, winnow_syn::SpanError>;
 
-fn expand(args: proc_macro::TokenStream, input: proc_macro::TokenStream, function: Expand) -> proc_macro::TokenStream {
+fn expand(
+    args: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+    function: Expand,
+) -> proc_macro::TokenStream {
     let args: proc_macro2::TokenStream = args.into();
     let input: proc_macro2::TokenStream = input.into();
     match function(args, input) {
@@ -83,21 +87,29 @@ fn expand(args: proc_macro::TokenStream, input: proc_macro::TokenStream, functio
 
 /// `#[deser::open_enum]` on a trait.
 #[proc_macro_attribute]
-pub fn open_enum(args: proc_macro::TokenStream, input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+pub fn open_enum(
+    args: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
     expand(args, input, crate::open_enum::expand_open_enum)
 }
 
 /// `#[deser::variant]` on an implementation of an open enum trait.
 #[proc_macro_attribute]
-pub fn variant(args: proc_macro::TokenStream, input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+pub fn variant(
+    args: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
     expand(args, input, crate::open_enum::expand_variant)
 }
-
 
 use quote::{quote, quote_spanned};
 use winnow_syn::derive::derive_input_with_helpers;
 
-fn expand_derive(input: proc_macro::TokenStream, which: codegen::Direction) -> proc_macro::TokenStream {
+fn expand_derive(
+    input: proc_macro::TokenStream,
+    which: codegen::Direction,
+) -> proc_macro::TokenStream {
     let tokens: proc_macro2::TokenStream = input.into();
     let input = match derive_input_with_helpers(tokens, &["deser"]) {
         Ok(input) => input,
