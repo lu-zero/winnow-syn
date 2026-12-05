@@ -25,9 +25,26 @@ winnow = { version = "=1.0.5", default-features = false, features = ["std"] }
 proc-macro2 = "1.0.91"
 quote = "1.0.35"
 
+[[example]]
+name = "bench"
+required-features = ["derive"]
+
+[[example]]
+name = "show"
+required-features = ["derive"]
+
+[[test]]
+name = "compile_fail"
+required-features = ["derive", "expr", "diagnostics"]
+
+[[test]]
+name = "syn_roundtrip"
+required-features = ["derive", "expr"]
+
 [dev-dependencies]
 # Tests check lines and columns, which proc-macro2 only knows outside the compiler with this.
 proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
+syn = { version = "=3.0.6", features = ["full"] }
 
 [workspace]
 members = []
