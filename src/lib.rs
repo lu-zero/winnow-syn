@@ -1,5 +1,139 @@
 //! Parsers for the Rust syntax that derive macros read, built with winnow on
 //! `proc_macro2` tokens.
+//!
+//! winnow-syn does not parse all of Rust: it parses derive input, the types
+//! and generics in it, and the helper attributes a derive defines.  Each layer
+//! is a Cargo feature, so a derive only compiles what it uses.
+//!
+//! | feature | module | adds |
+//! |---|---|---|
+//! | (always) | this one | [`SpanError`], [`Input`] and token parsers such as [`ident`] and [`punct`] |
+//! | `attrs` | [`attrs`] | attributes, and parsers to write their grammars with, over [`Tokens`] |
+//! | `types` | [`ty`], [`path`](mod@path), [`emit`] | types, paths and generic arguments, and the functions that emit them |
+//! | `generics` | [`generics`] | generic parameters, bounds and `where` clauses |
+//! | `derive` | [`derive`](mod@derive) | [`derive::DeriveInput`]: structs, enums and unions, with fields and variants |
+//! | `diagnostics` | [`error`] | `compile_error!` output, [`error::Spanned`] and span comparisons |
+//! | `attr-values` | [`attrs::expr`] | where an expression in an attribute ends, without parsing it |
+//! | `expr`, `pat` | [`expr`], [`pat`] | expressions and patterns |
+//! | `full` (default) | | all of them |
+//!
+//! A derive usually needs `derive` and `diagnostics`.
+//!
+//! # Writing a derive
+//!
+//! 1. Parse the input with [`derive::derive_input_with_helpers`].  Give it no helper names when
+//!    the derive reads its attributes with grammars: it reads a named one as
+//!    [`attrs::MetaItem`]s first, and its errors would come before the grammar's.
+//! 2. Read each helper attribute with [`attrs::Attribute::parse_args`] and a
+//!    grammar made of [`attrs::key`], [`attrs::eq`], [`attrs::list`],
+//!    [`attrs::lit_str`], [`attrs::parens`] and winnow's combinators.
+//!    [`attrs::Attribute::kind`] says whether it is `#[a]`, `#[a = v]` or `#[a(...)]`.
+//! 3. Walk [`derive::Data`], [`derive::Fields`] and [`derive::Field`].
+//! 4. Emit with `quote!`: [`ty::Type`] and [`attrs::Attribute`] are `ToTokens`, and
+//!    [`emit::generics_for_impl`] splits the generics like syn's `split_for_impl`.
+//! 5. Turn an error into `compile_error!` with [`error::render`], or with
+//!    [`error::compile_error_ranged`] to underline several tokens.
+//!
+//! ```
+//! # #[cfg(all(feature = "derive", feature = "diagnostics"))] {
+//! use proc_macro2::TokenStream;
+//! use quote::quote;
+//! use winnow::prelude::*;
+//! use winnow_syn::attrs::{eq, key, list, lit_str};
+//! use winnow_syn::derive::{derive_input_with_helpers, Data};
+//! use winnow_syn::{emit::generics_for_impl, error::render, Result, SharedStr, SpanError, Tokens};
+//!
+//! /// One option of `#[name(skip, rename = "x")]`.
+//! enum Opt {
+//!     Skip,
+//!     Rename(SharedStr),
+//! }
+//!
+//! fn opt(input: &mut Tokens<'_>) -> Result<Opt> {
+//!     let key = key(input)?;
+//!     if key.is("skip") {
+//!         Ok(Opt::Skip)
+//!     } else if key.is("rename") {
+//!         eq(lit_str).map(Opt::Rename).parse_next(input)
+//!     } else {
+//!         // `cut`, so that `list` reports it instead of ending the list here.
+//!         Err(SpanError::new_owned(key.span, format!("unknown option `{key}`")).cut())
+//!     }
+//! }
+//!
+//! /// `#[derive(Names)]` adds `fn names()`, with the names of the fields that are not skipped.
+//! fn derive_names(tokens: TokenStream) -> Result<TokenStream> {
+//!     let input = derive_input_with_helpers(tokens, &[])?;
+//!     let Data::Struct(fields) = &input.data else {
+//!         return Err(SpanError::new_owned(input.ident.span(), "expected a struct"));
+//!     };
+//!     let mut names = Vec::new();
+//!     for (index, field) in fields.iter().enumerate() {
+//!         let mut name = field.ident.as_ref().map_or(index.to_string(), ToString::to_string);
+//!         let mut skip = false;
+//!         for attr in field.attrs.iter().filter(|attr| attr.path == "name") {
+//!             for opt in attr.parse_args(list(opt))? {
+//!                 match opt {
+//!                     Opt::Skip => skip = true,
+//!                     Opt::Rename(new) => name = new.into_owned(),
+//!                 }
+//!             }
+//!         }
+//!         if !skip {
+//!             names.push(name);
+//!         }
+//!     }
+//!     let ident = &input.ident;
+//!     let (impl_generics, ty_generics, where_clause) = generics_for_impl(&input.generics);
+//!     Ok(quote! {
+//!         impl #impl_generics #ident #ty_generics #where_clause {
+//!             pub fn names() -> &'static [&'static str] { &[#(#names),*] }
+//!         }
+//!     })
+//! }
+//!
+//! /// What `#[proc_macro_derive(Names, attributes(name))]` calls.
+//! fn expand(tokens: TokenStream) -> TokenStream {
+//!     derive_names(tokens).unwrap_or_else(|error| render(&error).to_compile_error())
+//! }
+//!
+//! let output = expand(quote! {
+//!     struct S<'a, T: Clone> {
+//!         #[name(rename = "first")]
+//!         a: &'a T,
+//!         #[name(skip)]
+//!         b: u8,
+//!         c: u8,
+//!     }
+//! });
+//! assert_eq!(
+//!     output.to_string(),
+//!     quote! {
+//!         impl<'a, T: Clone> S<'a, T> {
+//!             pub fn names() -> &'static [&'static str] { &["first", "c"] }
+//!         }
+//!     }
+//!     .to_string()
+//! );
+//!
+//! let output = expand(quote! { struct S { #[name(skp)] a: u8 } });
+//! assert_eq!(output.to_string(), quote! { compile_error! { "unknown option `skp`" } }.to_string());
+//! # }
+//! ```
+//!
+//! # Errors
+//!
+//! Parsers return [`Result`], whose error is a [`SpanError`]: a span and a
+//! message.  winnow's `opt`, `alt` and repetitions take an error as "this did
+//! not match" and try something else, unless it is committed with `cut`, as
+//! above.  Commit once the tokens can only mean this rule, or the derive's
+//! message is lost.
+//!
+//! # Two input types
+//!
+//! [`Tokens`] lends its tokens, and the attribute grammars use it.  [`Input`]
+//! is a plain slice that clones each token it reads; the older parsers, such as
+//! [`ty::ty`] and [`generics::generics`], still take it.
 
 #![warn(missing_docs)]
 
@@ -349,12 +483,18 @@ pub fn parse_stream<T>(
 pub mod attrs;
 #[cfg(feature = "types")]
 mod const_arg;
+#[cfg(feature = "derive")]
+pub mod derive;
 #[cfg(feature = "types")]
 pub mod emit;
+#[cfg(feature = "diagnostics")]
+pub mod error;
 // The grammars of the syn facade (expr, pat, item): their nodes are named after syn's.
 #[cfg(feature = "expr")]
 #[allow(missing_docs)]
 pub mod expr;
+#[cfg(feature = "attr-values")]
+mod extent;
 #[cfg(feature = "generics")]
 pub mod generics;
 #[cfg(any(feature = "attrs", feature = "expr"))]

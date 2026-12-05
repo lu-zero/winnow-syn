@@ -1,7 +1,7 @@
 //! Feature `types`: Rust types, as [`Type`].
 //!
 //! [`parse_type`] reads a whole stream, and [`ty()`] reads one type from a parser's input.
-//! Emit a type with `quote!`.
+//! Emit a type with `quote!`, or keep the tokens it was written with, like [`Field::ty_tokens`](crate::derive::Field::ty_tokens).
 
 pub use crate::const_arg::ConstArg;
 use crate::path::{GenericArg, Path};
@@ -189,7 +189,7 @@ impl Type {
     }
 
     /// The span of its first name or nested type: for `&T`, `T`'s.  The call site for
-    /// `Self`, `!`, `_` and `()`.
+    /// `Self`, `!`, `_` and `()`.  [`Field::ty_tokens`](crate::derive::Field::ty_tokens) keeps every span.
     pub fn span(&self) -> Span {
         match self {
             Type::Path(p) => p.span(),

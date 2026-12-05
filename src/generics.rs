@@ -1,7 +1,8 @@
 //! Feature `generics`: generic parameter lists and `where` clauses.
 //!
-//! There are two views of one grammar.  [`Generics`] is what an impl needs: defaults are kept
-//! as tokens for the item, and `'b: 'a` becomes a `where` predicate.
+//! There are two views of one grammar.  [`Generics`], which [`crate::derive::DeriveInput`]
+//! has, is what an impl needs: defaults are kept as tokens for the item, and `'b: 'a` becomes
+//! a `where` predicate.
 //! [`GenericsExt`] keeps everything as written, with each bound as a [`Bound`].
 
 use crate::attrs::Attribute;
@@ -18,6 +19,18 @@ pub struct Generics {
     pub params: Vec<GenericParam>,
     /// The predicates, with lifetime bounds moved here; `None` when there are none.
     pub where_clause: Option<WhereClause>,
+}
+
+impl Generics {
+    /// Add a `where` clause that was written apart from the parameter list.
+    #[cfg(feature = "derive")]
+    pub(crate) fn extend_where(&mut self, clause: Option<WhereClause>) {
+        match (&mut self.where_clause, clause) {
+            (Some(own), Some(clause)) => own.predicates.extend(clause.predicates),
+            (own @ None, clause) => *own = clause,
+            (Some(_), None) => {}
+        }
+    }
 }
 
 /// One generic parameter.

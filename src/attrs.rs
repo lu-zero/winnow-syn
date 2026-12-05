@@ -260,6 +260,19 @@ pub fn opaque<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
     Ok(input.next_slice(value_len(input)))
 }
 
+/// An expression value, as the tokens it was written with.  The expression decides where it
+/// ends, so `|a, b| a < b, next` stops before `, next`.  Only its extent is checked; rustc reads it.
+#[cfg(feature = "attr-values")]
+pub fn expr<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
+    match crate::extent::expr(input) {
+        Ok(len) => Ok(input.next_slice(len)),
+        Err((at, expected)) => Err(SpanError::new(
+            input.get(at).map_or_else(Span::call_site, TokenTree::span),
+            expected,
+        )),
+    }
+}
+
 /// Parse a `::`-separated attribute name or key, with an optional leading `::`.
 pub fn attr_path(input: &mut Input<'_>) -> Result<AttrPath> {
     borrowed(input, name)
@@ -810,6 +823,137 @@ mod tests {
         assert_eq!(emitted.to_string(), expected.to_string());
     }
 
+    /// Kept whole, as `derive_input_with_helpers` keeps the attributes that are not helpers.
+    #[cfg(feature = "derive")]
+    fn one(source: &str) -> Attribute {
+        foreign_attribute(&token_vec(source.parse().unwrap()), &[]).unwrap()
+    }
+
+    #[cfg(feature = "derive")]
+    #[derive(Debug, PartialEq)]
+    enum Opt {
+        Name(String),
+        Group(Vec<String>),
+        Skip,
+    }
+
+    #[cfg(feature = "derive")]
+    fn word(input: &mut Tokens<'_>) -> Result<String> {
+        ident
+            .map(ToString::to_string)
+            .context("identifier")
+            .parse_next(input)
+    }
+
+    #[cfg(feature = "derive")]
+    fn option(input: &mut Tokens<'_>) -> Result<Opt> {
+        let key = key(input)?;
+        if key.is("name") {
+            cut_err(eq(word)).map(Opt::Name).parse_next(input)
+        } else if key.is("group") {
+            cut_err(parens(|input: &mut Tokens<'_>| {
+                list(word).parse_next(input)
+            }))
+            .map(Opt::Group)
+            .parse_next(input)
+        } else if key.is("skip") {
+            Ok(Opt::Skip)
+        } else {
+            Err(SpanError::new(key.span, "a known option").cut())
+        }
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn an_attribute_grammar() {
+        let opts = one("#[arg(skip, name = x, group(a, b),)]")
+            .parse_args(list(option))
+            .unwrap();
+        assert_eq!(
+            opts,
+            [
+                Opt::Skip,
+                Opt::Name("x".into()),
+                Opt::Group(vec!["a".into(), "b".into()])
+            ]
+        );
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn where_attribute_grammar_errors_point() {
+        let error = |source: &str| {
+            let error = one(source).parse_args(list(option)).unwrap_err();
+            (error.expected, error.span.start().column)
+        };
+        assert_eq!(error("#[arg]"), ("`(`", 5));
+        assert_eq!(error("#[arg = 1]"), ("`(`", 9));
+        assert_eq!(error("#[arg(name)]"), ("`=`", 10));
+        assert_eq!(error("#[arg(name = )]"), ("identifier", 13));
+        assert_eq!(error("#[arg(other)]"), ("a known option", 6));
+        assert_eq!(error("#[arg(skip skip)]"), ("end of arguments", 11));
+        assert_eq!(error("#[arg(skip,,)]"), ("an option", 11));
+        assert_eq!(error("#[arg(skip, 1)]"), ("an option", 12));
+        assert_eq!(error("#[arg(skip, name)]"), ("`=`", 16));
+    }
+
+    /// `name = word` or `names(word, ...)`, each with the derive's own message.
+    #[cfg(feature = "derive")]
+    fn worded(input: &mut Tokens<'_>) -> Result<Vec<String>> {
+        let key = key(input)?;
+        if key.is("names") {
+            parens_list("a name is a word", word).parse_next(input)
+        } else {
+            value_or(key.span, "a name is a word", word.map(|w| vec![w])).parse_next(input)
+        }
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn derive_messages_point_at_the_value() {
+        let names = one("#[arg(names(a, b,), name = c)]")
+            .parse_args(list(worded))
+            .unwrap();
+        assert_eq!(names, [vec!["a".to_owned(), "b".into()], vec!["c".into()]]);
+        let error = |source: &str| {
+            let error = one(source).parse_args(list(worded)).unwrap_err();
+            (error.message().to_owned(), error.span.start().column)
+        };
+        assert_eq!(error("#[arg(name)]"), ("a name is a word".into(), 6));
+        assert_eq!(error("#[arg(name = ,)]"), ("a name is a word".into(), 6));
+        assert_eq!(error("#[arg(name = 1)]"), ("a name is a word".into(), 13));
+        assert_eq!(error("#[arg(name = a b)]"), ("a name is a word".into(), 13));
+        assert_eq!(error("#[arg(name(a))]"), ("a name is a word".into(), 10));
+        assert_eq!(
+            error("#[arg(names(a, 1))]"),
+            ("a name is a word".into(), 15)
+        );
+        // A committed error from inside the value is passed on as it is.
+        let cut = |input: &mut Tokens<'_>| -> Result<Vec<String>> {
+            key(input)?;
+            value_or(Span::call_site(), "unused", |input: &mut Tokens<'_>| {
+                Err(SpanError::new(input[0].span(), "inner").cut())
+            })
+            .parse_next(input)
+        };
+        let error = one("#[arg(name = x)]").parse_args(list(cut)).unwrap_err();
+        assert_eq!((error.expected, error.span.start().column), ("inner", 13));
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn ranged_errors_underline_from_start_to_end() {
+        let tokens = token_vec("a b".parse().unwrap());
+        let error = SpanError::ranged(tokens[0].span(), tokens[1].span(), "both");
+        let rendered = crate::error::render(&error);
+        let text = rendered.to_compile_error().to_string();
+        assert_eq!(
+            rendered.into_error().end().map(|s| s.start().column),
+            Some(2)
+        );
+        assert!(text.starts_with(":: core :: compile_error !"), "{text}");
+    }
+
     #[test]
     fn ident_is_compares_the_whole_text() {
         let ident = |text: &str| match text.parse::<TokenStream>().unwrap().into_iter().next() {
@@ -823,6 +967,21 @@ mod tests {
         assert!(crate::ident_is(&ident("r#type"), "r#type"));
     }
 
+    #[cfg(feature = "derive")]
+    #[test]
+    fn kind_of_a_foreign_attribute() {
+        let kind = |source: &str| {
+            let all = token_vec(source.parse().unwrap());
+            foreign_attribute(&all, &[]).unwrap().kind().unwrap()
+        };
+        assert!(matches!(kind("#[a::b]"), MetaKind::Flag));
+        assert!(matches!(kind("#[a = b c]"), MetaKind::Value(v) if v.to_string() == "b c"));
+        assert!(matches!(kind("#[a{1}]"), MetaKind::List(g) if g.delimiter() == Delimiter::Brace));
+        let all = token_vec("#[a(1) 2]".parse().unwrap());
+        let error = foreign_attribute(&all, &[]).unwrap().kind().unwrap_err();
+        assert_eq!(error.expected, "end of attribute");
+    }
+
     #[test]
     fn attribute_paths_can_start_with_a_separator() {
         let all = token_vec(
@@ -833,6 +992,17 @@ mod tests {
         let attrs = attributes(&mut all.as_slice()).unwrap();
         assert_eq!(attrs[0].path, "::core::prelude::v1::derive");
         assert_eq!(attrs[1].path, "::a");
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn foreign_attributes_keep_their_arguments() {
+        let source = "#[error(\"{0}\", .x)]";
+        let all = token_vec(source.parse().unwrap());
+        assert!(attributes(&mut all.as_slice()).is_err());
+        let attr = foreign_attribute(&all, &["deser"]).unwrap();
+        let expected: TokenStream = source.parse().unwrap();
+        assert_eq!(attr.to_token_stream().to_string(), expected.to_string());
     }
 
     #[test]
