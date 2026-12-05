@@ -1,0 +1,554 @@
+//! Feature `types`: paths, qualified paths and generic arguments, shared by types, expressions
+//! and patterns.
+//!
+//! [`parse_path`] reads a whole stream and [`path()`] one path in type position, where
+//! `Vec<u8>` has arguments.  In an expression or a pattern only `Vec::<u8>` does.
+
+use crate::ty::{bounds_after_colon, ty, Type};
+use crate::*;
+
+pub use crate::const_arg::ConstArg;
+
+/// A path: `std::vec::Vec<u8>`, `::core::marker::PhantomData<T>`, `f::<T>`, or the
+/// qualified `<T as Trait<Item = u8>>::Assoc`.
+#[derive(Debug, Clone)]
+pub struct Path {
+    /// A leading `::`.
+    pub leading_colon: bool,
+    /// The `<T as Trait>` of a qualified path.
+    pub qself: Option<Box<QSelf>>,
+    /// The segments, after `<T as Trait>::` when there is a qself.
+    pub segments: Vec<PathSegment>,
+}
+
+/// The `<T as Trait>` of a qualified path, or `<T>`.
+#[derive(Debug, Clone)]
+pub struct QSelf {
+    /// The type before `as`.
+    pub ty: Box<Type>,
+    /// The trait after `as`; `None` for `<T>::Assoc`.
+    pub trait_: Option<Path>,
+    /// The `<`.
+    pub span: Span,
+}
+
+/// One name with its generic arguments.
+#[derive(Debug, Clone)]
+pub struct PathSegment {
+    /// The name.
+    pub ident: Ident,
+    /// What is inside `<...>`, possibly nothing.
+    pub args: GenericArgs,
+}
+
+/// The `<...>` of a segment, an associated binding or a bound.
+#[derive(Debug, Clone, Default)]
+pub struct GenericArgs {
+    /// The arguments, in order.
+    pub args: Vec<GenericArg>,
+    /// Whether `<>` was written, even with nothing inside.
+    pub bracketed: bool,
+    /// Whether it was written `::<…>`.
+    pub turbofish: bool,
+    /// The `<`, when written.
+    pub open_span: Option<Span>,
+}
+
+/// One generic argument.
+#[derive(Debug, Clone)]
+pub enum GenericArg {
+    /// `'a`, without the `'`.
+    Lifetime(Ident),
+    /// A type, or a const named by a path, which cannot be told apart here.
+    Type(Type),
+    /// A literal, `{ … }` block, `-1`, `true` or `false`.
+    Const(ConstArg),
+    /// `Item = u8` or `Assoc<T> = U`.
+    Binding(Binding),
+    /// `Item: Clone` or `Assoc<'a>: Hash`.
+    Bound(AssocBound),
+    /// `_`.
+    Infer(Span),
+}
+
+/// An associated type binding: `Item = u8`.
+#[derive(Debug, Clone)]
+pub struct Binding {
+    /// The associated type.
+    pub ident: Ident,
+    /// Its own generic arguments: `Assoc<T> = U`.
+    pub args: GenericArgs,
+    /// The `=`.
+    pub eq_span: Span,
+    /// The type after `=`.
+    pub value: Type,
+}
+
+/// Bounds on an associated type: `Item: Clone + Send`.
+#[derive(Debug, Clone)]
+pub struct AssocBound {
+    /// The associated type.
+    pub ident: Ident,
+    /// Its own generic arguments: `Assoc<'a>: Hash`.
+    pub args: GenericArgs,
+    /// The bounds after `:`.
+    pub bounds: Vec<Type>,
+}
+
+impl Path {
+    /// A path of one segment without arguments, such as `T`.
+    pub fn ident(ident: Ident) -> Path {
+        Path {
+            leading_colon: false,
+            qself: None,
+            segments: vec![PathSegment {
+                ident,
+                args: GenericArgs::default(),
+            }],
+        }
+    }
+
+    /// The `<` of a qself, otherwise the first segment's name.
+    pub fn span(&self) -> Span {
+        if let Some(q) = &self.qself {
+            return q.span;
+        }
+        self.segments
+            .first()
+            .map(PathSegment::span)
+            .unwrap_or_else(Span::call_site)
+    }
+
+    /// Every identifier in the path, lifetimes and argument types included.
+    pub fn idents(&self) -> Vec<Ident> {
+        let mut out = Vec::new();
+        self.collect_idents(&mut out);
+        out
+    }
+
+    pub(crate) fn collect_idents(&self, out: &mut Vec<Ident>) {
+        if let Some(q) = &self.qself {
+            out.extend(q.ty.idents());
+            if let Some(trait_) = &q.trait_ {
+                trait_.collect_idents(out);
+            }
+        }
+        for segment in &self.segments {
+            out.push(segment.ident.clone());
+            segment.args.collect_idents(out);
+        }
+    }
+}
+
+impl PathSegment {
+    /// The name's span.
+    pub fn span(&self) -> Span {
+        self.ident.span()
+    }
+}
+
+impl GenericArgs {
+    /// Whether there are no arguments, with or without `<>`.
+    pub fn is_empty(&self) -> bool {
+        self.args.is_empty()
+    }
+
+    /// The type arguments, in order.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        self.args.iter().filter_map(|arg| match arg {
+            GenericArg::Type(ty) => Some(ty),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn collect_idents(&self, out: &mut Vec<Ident>) {
+        for arg in &self.args {
+            arg.collect_idents(out);
+        }
+    }
+}
+
+impl GenericArg {
+    /// The span of its first token.
+    pub fn span(&self) -> Span {
+        match self {
+            GenericArg::Lifetime(i) => i.span(),
+            GenericArg::Type(ty) => ty.span(),
+            GenericArg::Const(c) => c.span(),
+            GenericArg::Binding(b) => b.ident.span(),
+            GenericArg::Bound(b) => b.ident.span(),
+            GenericArg::Infer(s) => *s,
+        }
+    }
+
+    pub(crate) fn collect_idents(&self, out: &mut Vec<Ident>) {
+        match self {
+            GenericArg::Lifetime(i) => out.push(i.clone()),
+            GenericArg::Type(ty) => out.extend(ty.idents()),
+            GenericArg::Const(ConstArg::Block { tokens, .. }) => idents_in(tokens.clone(), out),
+            GenericArg::Const(_) => {}
+            GenericArg::Binding(b) => {
+                out.push(b.ident.clone());
+                b.args.collect_idents(out);
+                out.extend(b.value.idents());
+            }
+            GenericArg::Bound(b) => {
+                out.push(b.ident.clone());
+                b.args.collect_idents(out);
+                b.bounds.iter().for_each(|ty| out.extend(ty.idents()));
+            }
+            GenericArg::Infer(_) => {}
+        }
+    }
+}
+
+impl Binding {
+    /// The name's span.
+    pub fn span(&self) -> Span {
+        self.ident.span()
+    }
+}
+
+/// Collect every identifier in a token stream, recursing into groups.
+pub fn idents_in(tokens: TokenStream, out: &mut Vec<Ident>) {
+    for tt in tokens {
+        match tt {
+            TokenTree::Ident(i) => out.push(i),
+            TokenTree::Group(g) => idents_in(g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
+fn is_punct(tt: &TokenTree, c: char) -> bool {
+    matches!(tt, TokenTree::Punct(p) if p.as_char() == c)
+}
+
+fn at_double_colon(input: &[TokenTree]) -> bool {
+    input.len() >= 2 && is_punct(&input[0], ':') && is_punct(&input[1], ':')
+}
+
+/// `<` that opens generic arguments: `<=` after a cast's type, `x as usize <= y`, is a comparison.
+fn at_angle(input: &[TokenTree]) -> bool {
+    match input {
+        [TokenTree::Punct(lt), TokenTree::Punct(eq), ..]
+            if lt.spacing() == proc_macro2::Spacing::Joint && eq.as_char() == '=' =>
+        {
+            false
+        }
+        [first, ..] => is_punct(first, '<'),
+        [] => false,
+    }
+}
+
+/// The tokens inside the `<…>` at the head of `input`, and the `<`; the `>` of `->` closes nothing.
+pub fn angle_inner(input: &mut Input<'_>) -> Result<(Vec<TokenTree>, Span)> {
+    let open_span = match input.first() {
+        Some(tt) if is_punct(tt, '<') => tt.span(),
+        _ => return Err(SpanError::at(&*input, "`<`")),
+    };
+    let tokens = angle_args(input)?;
+    Ok((tokens, open_span))
+}
+
+/// The `<…>` at the head of `input`, `turbofish` if a `::` came before it.
+fn generic_args(input: &mut Input<'_>, turbofish: bool) -> Result<GenericArgs> {
+    let (inner, open_span) = angle_inner(input)?;
+    let mut args = Vec::new();
+    let parts = split_commas(&inner);
+    let last = parts.len().saturating_sub(1);
+    for (n, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            if n == last {
+                break;
+            }
+            return Err(SpanError::at(&part.as_slice(), "generic argument"));
+        }
+        args.push(generic_arg(part)?);
+    }
+    Ok(GenericArgs {
+        args,
+        bracketed: true,
+        turbofish,
+        open_span: Some(open_span),
+    })
+}
+
+/// The arguments in the `<…>` at the head of `input`, as in `use<'a, T>`.
+pub(crate) fn angle_generic_args(input: &mut Input<'_>) -> Result<Vec<GenericArg>> {
+    Ok(generic_args(input, false)?.args)
+}
+
+fn generic_arg(part: &[TokenTree]) -> Result<GenericArg> {
+    match part {
+        [TokenTree::Punct(q), TokenTree::Ident(name)] if q.as_char() == '\'' => {
+            return Ok(GenericArg::Lifetime(name.clone()));
+        }
+        // proc-macro2 lexes `_` as an identifier.
+        [TokenTree::Ident(i)] if i == "_" => return Ok(GenericArg::Infer(i.span())),
+        _ => {}
+    }
+    if let Some(arg) = assoc_arg(part)? {
+        return Ok(arg);
+    }
+    if let Some(c) = crate::const_arg::const_arg(part) {
+        return Ok(GenericArg::Const(c));
+    }
+    parse_all(part, ty).map(GenericArg::Type)
+}
+
+/// `Item = u8` or `Item: Clone`, each with optional arguments of its own: `Assoc<T> = U`.
+fn assoc_arg(part: &[TokenTree]) -> Result<Option<GenericArg>> {
+    let [TokenTree::Ident(ident), after @ ..] = part else {
+        return Ok(None);
+    };
+    // Look past the `<…>` before parsing it: parsing it here and again as a type doubles the work at each level of nesting.
+    let mut past = after;
+    if at_angle(past) && angle_args(&mut past).is_err() {
+        return Ok(None);
+    }
+    if !matches!(past.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=' || p.as_char() == ':')
+    {
+        return Ok(None);
+    }
+    let mut rest: Input<'_> = after;
+    let args = if at_angle(rest) {
+        generic_args(&mut rest, false)?
+    } else {
+        GenericArgs::default()
+    };
+    match rest {
+        [TokenTree::Punct(eq), value @ ..] if eq.as_char() == '=' && !value.is_empty() => {
+            Ok(Some(GenericArg::Binding(Binding {
+                ident: ident.clone(),
+                args,
+                eq_span: eq.span(),
+                value: parse_all(value, ty)?,
+            })))
+        }
+        // `Item::A` is a path.
+        [TokenTree::Punct(colon), list @ ..]
+            if colon.as_char() == ':' && !list.first().is_some_and(|tt| is_punct(tt, ':')) =>
+        {
+            Ok(Some(GenericArg::Bound(AssocBound {
+                ident: ident.clone(),
+                args,
+                bounds: parse_all(list, bounds_after_colon)?,
+            })))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn parse_all<T>(
+    tokens: &[TokenTree],
+    parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
+) -> Result<T> {
+    let mut input: Input<'_> = tokens;
+    let out = parser(&mut input)?;
+    if !input.is_empty() {
+        return Err(SpanError::at(&input, "`,` or `>`"));
+    }
+    Ok(out)
+}
+
+/// A segment; in an expression or a pattern only `::<` opens its arguments.
+fn segment(input: &mut Input<'_>, expr: bool) -> Result<PathSegment> {
+    let ident = ident(input)?;
+    let turbofish = at_double_colon(input) && input.get(2).is_some_and(|tt| is_punct(tt, '<'));
+    let args = if turbofish {
+        *input = &input[2..];
+        generic_args(input, true)?
+    } else if !expr && at_angle(input) {
+        generic_args(input, false)?
+    } else {
+        GenericArgs::default()
+    };
+    Ok(PathSegment { ident, args })
+}
+
+fn segments(input: &mut Input<'_>, expr: bool) -> Result<Vec<PathSegment>> {
+    let mut out = vec![segment(input, expr)?];
+    while at_double_colon(input) && matches!(input.get(2), Some(TokenTree::Ident(_))) {
+        *input = &input[2..];
+        out.push(segment(input, expr)?);
+    }
+    Ok(out)
+}
+
+/// `<T as Trait>::`, already at the `<`.
+fn qself(input: &mut Input<'_>) -> Result<QSelf> {
+    let (inner, span) = angle_inner(input)?;
+    let mut sub: Input<'_> = &inner;
+    let qself_ty = ty(&mut sub)?;
+    let trait_ = match sub.first() {
+        Some(TokenTree::Ident(i)) if i == "as" => {
+            sub = &sub[1..];
+            Some(path(&mut sub)?)
+        }
+        _ => None,
+    };
+    if !sub.is_empty() {
+        return Err(SpanError::at(&sub, "`as` or `>`"));
+    }
+    if !at_double_colon(input) {
+        return Err(SpanError::at(&*input, "`::` after a qualified path"));
+    }
+    *input = &input[2..];
+    Ok(QSelf {
+        ty: Box::new(qself_ty),
+        trait_,
+        span,
+    })
+}
+
+fn path_with(input: &mut Input<'_>, expr: bool) -> Result<Path> {
+    if input.first().is_some_and(|tt| is_punct(tt, '<')) {
+        let qself = qself(input)?;
+        return Ok(Path {
+            leading_colon: false,
+            qself: Some(Box::new(qself)),
+            segments: segments(input, expr)?,
+        });
+    }
+    let leading_colon = at_double_colon(input);
+    if leading_colon {
+        *input = &input[2..];
+    }
+    Ok(Path {
+        leading_colon,
+        qself: None,
+        segments: segments(input, expr)?,
+    })
+}
+
+/// A path in type position, where `Vec<u8>` has arguments.
+pub fn path(input: &mut Input<'_>) -> Result<Path> {
+    path_with(input, false)
+}
+
+/// A path in an expression or a pattern: `x < y` is a comparison, and only `f::<T>` has arguments.
+pub fn expr_path(input: &mut Input<'_>) -> Result<Path> {
+    path_with(input, true)
+}
+
+/// Parse a whole token stream as one path in type position.
+pub fn parse_path(tokens: TokenStream) -> Result<Path> {
+    parse_stream(tokens, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(src: &str) -> Path {
+        parse_path(src.parse().unwrap()).unwrap()
+    }
+
+    fn names(path: &Path) -> Vec<String> {
+        path.idents().into_iter().map(|i| i.to_string()).collect()
+    }
+
+    #[test]
+    fn segments_and_turbofish() {
+        let path = p("std::collections::HashMap<String, Vec<u8>>");
+        assert!(!path.leading_colon && path.qself.is_none());
+        assert_eq!(
+            names(&path),
+            ["std", "collections", "HashMap", "String", "Vec", "u8"]
+        );
+        assert!(p("::core::marker::PhantomData<T>").leading_colon);
+
+        let args = &p("Vec::<u8>").segments[0].args;
+        assert!(args.bracketed && args.turbofish && args.args.len() == 1);
+        let args = &p("f::<>").segments[0].args;
+        assert!(args.bracketed && args.turbofish && args.is_empty());
+    }
+
+    #[test]
+    fn only_a_turbofish_opens_arguments_in_an_expression() {
+        let tokens: Vec<TokenTree> = "a < b"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .collect();
+        let mut input: Input<'_> = &tokens;
+        let path = expr_path(&mut input).unwrap();
+        assert!(path.segments[0].args.is_empty());
+        assert_eq!(input.len(), 2);
+    }
+
+    #[test]
+    fn argument_kinds() {
+        let path = p("Iterator<'a, Item = u8, 3, _, { N + 1 }, -1, fn() -> u8>");
+        let args = &path.segments[0].args.args;
+        assert!(matches!(args[0], GenericArg::Lifetime(_)));
+        assert!(
+            matches!(&args[1], GenericArg::Binding(b) if b.ident == "Item" && b.args.is_empty())
+        );
+        assert!(matches!(args[2], GenericArg::Const(ConstArg::Lit(_))));
+        assert!(matches!(args[3], GenericArg::Infer(_)));
+        assert!(matches!(args[4], GenericArg::Const(ConstArg::Block { .. })));
+        assert!(matches!(args[5], GenericArg::Const(ConstArg::Expr { .. })));
+        // The `->` closes no angle.
+        assert!(matches!(args[6], GenericArg::Type(Type::BareFn { .. })));
+    }
+
+    #[test]
+    fn associated_items_with_their_own_arguments() {
+        let path = p("ArraySize<ArrayType<T> = [T; N]>");
+        let GenericArg::Binding(b) = &path.segments[0].args.args[0] else {
+            panic!()
+        };
+        assert!(b.ident == "ArrayType" && b.args.args.len() == 1);
+        assert!(matches!(b.value, Type::Array { .. }));
+
+        let path = p("IdOrd<Key<'a>: Hash + Eq, Item: Clone, T::A>");
+        let args = &path.segments[0].args.args;
+        assert!(
+            matches!(&args[0], GenericArg::Bound(b) if b.args.args.len() == 1 && b.bounds.len() == 2)
+        );
+        assert!(matches!(&args[1], GenericArg::Bound(b) if b.args.is_empty()));
+        assert!(
+            matches!(&p("Iterator<Item:>").segments[0].args.args[0], GenericArg::Bound(b) if b.bounds.is_empty())
+        );
+        assert!(matches!(&args[2], GenericArg::Type(Type::Path(_))));
+    }
+
+    #[test]
+    fn deep_nesting_is_parsed_once() {
+        let src = format!("{}u8{}", "UInt<".repeat(64), ", B1>".repeat(64));
+        let path = p(&src);
+        assert_eq!(path.idents().len(), 1 + 64 * 2);
+    }
+
+    #[test]
+    fn qualified_paths() {
+        let path = p("<Vec<T> as ::some::Trait<Item = u8>>::Assoc<'a>");
+        let q = path.qself.as_ref().unwrap();
+        assert!(matches!(*q.ty, Type::Path(_)));
+        let trait_ = q.trait_.as_ref().unwrap();
+        assert!(trait_.leading_colon && trait_.segments.len() == 2);
+        assert_eq!(path.segments.len(), 1);
+        assert_eq!(
+            names(&path),
+            ["Vec", "T", "some", "Trait", "Item", "u8", "Assoc", "a"]
+        );
+
+        let path = p("<T>::Assoc");
+        assert!(path.qself.as_ref().unwrap().trait_.is_none());
+    }
+
+    #[test]
+    fn malformed_arguments_are_errors() {
+        for bad in [
+            "Vec<u8 u8>",
+            "Vec<, u8>",
+            "Vec<Item = >",
+            "<T as>::A",
+            "<T>",
+        ] {
+            assert!(parse_path(bad.parse().unwrap()).is_err(), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "winnow-syn"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["full"]
+# A la carte.  Each layer only depends on the layers below it.
+attrs = ["winnow/parser"]
+types = ["winnow/parser", "attrs"]
+generics = ["types", "attrs"]
+full = ["generics"]
+
+[dependencies]
+winnow = { version = "=1.0.5", default-features = false, features = ["std"] }
+proc-macro2 = "1.0.91"
+quote = "1.0.35"
+
+[workspace]
+members = []
