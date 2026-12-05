@@ -1106,6 +1106,8 @@ mod tests {
         }
         // Bound analysis still sees the lifetime name.
         assert_eq!(names(&ty), ["Foo", "a"]);
+        #[cfg(feature = "expr")]
+        assert_eq!(crate::emit::type_tokens(&ty).to_string(), "Foo < 'a >");
     }
 
     #[test]

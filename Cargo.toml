@@ -8,9 +8,11 @@ publish = false
 default = ["full"]
 # A la carte.  Each layer only depends on the layers below it.
 attrs = ["winnow/parser"]
+expr = ["winnow/parser", "types", "attrs"]
 types = ["winnow/parser", "attrs"]
 generics = ["types", "attrs"]
-full = ["generics"]
+pat = ["expr"]
+full = ["pat", "generics"]
 
 [dependencies]
 winnow = { version = "=1.0.5", default-features = false, features = ["std"] }

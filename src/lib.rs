@@ -351,10 +351,17 @@ pub mod attrs;
 mod const_arg;
 #[cfg(feature = "types")]
 pub mod emit;
+// The grammars of the syn facade (expr, pat, item): their nodes are named after syn's.
+#[cfg(feature = "expr")]
+#[allow(missing_docs)]
+pub mod expr;
 #[cfg(feature = "generics")]
 pub mod generics;
-#[cfg(feature = "attrs")]
+#[cfg(any(feature = "attrs", feature = "expr"))]
 mod lit;
+#[cfg(feature = "pat")]
+#[allow(missing_docs)]
+pub mod pat;
 #[cfg(feature = "types")]
 pub mod path;
 #[cfg(feature = "attrs")]

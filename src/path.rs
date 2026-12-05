@@ -279,6 +279,16 @@ pub(crate) fn angle_generic_args(input: &mut Input<'_>) -> Result<Vec<GenericArg
     Ok(generic_args(input, false)?.args)
 }
 
+/// The arguments of a method call's `::<…>`, empty without one.
+#[cfg(feature = "expr")]
+pub(crate) fn turbofish(input: &mut Input<'_>) -> Result<GenericArgs> {
+    if at_double_colon(input) && input.get(2).is_some_and(|tt| is_punct(tt, '<')) {
+        *input = &input[2..];
+        return generic_args(input, true);
+    }
+    Ok(GenericArgs::default())
+}
+
 fn generic_arg(part: &[TokenTree]) -> Result<GenericArg> {
     match part {
         [TokenTree::Punct(q), TokenTree::Ident(name)] if q.as_char() == '\'' => {

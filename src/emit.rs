@@ -3,6 +3,15 @@
 //! [`Type`], [`WherePredicate`] and [`Path`] are `ToTokens`, so `quote!` takes them.
 //! [`generics_for_impl`] is syn's `split_for_impl`.
 
+#[cfg(feature = "expr")]
+mod expression;
+#[cfg(feature = "expr")]
+pub use expression::expr_tokens;
+#[cfg(feature = "pat")]
+mod pattern;
+#[cfg(feature = "pat")]
+pub use pattern::pat_tokens;
+
 #[cfg(feature = "generics")]
 use crate::generics::{GenericParam, Generics, WherePredicate};
 use crate::path::{GenericArg, GenericArgs, Path};
@@ -553,6 +562,17 @@ mod tests {
             panic!("expected path type")
         };
         assert_eq!(quote! { #path }.to_string(), path_tokens(&path).to_string());
+
+        #[cfg(feature = "expr")]
+        {
+            let expr = crate::expr::parse_expr("vec![1, 2]".parse().unwrap()).unwrap();
+            assert_eq!(quote! { #expr }.to_string(), expr_tokens(&expr).to_string());
+            let source = "s.parse::<Vec<u8>>()";
+            let expr = crate::expr::parse_expr(source.parse().unwrap()).unwrap();
+            let expected: TokenStream = source.parse().unwrap();
+            let compact = |tokens: TokenStream| tokens.to_string().replace(' ', "");
+            assert_eq!(compact(expr_tokens(&expr)), compact(expected));
+        }
 
         #[cfg(feature = "generics")]
         {

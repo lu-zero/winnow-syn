@@ -225,6 +225,18 @@ impl GenericParamExt {
             _ => Ok(None),
         }
     }
+
+    /// The default of a const parameter, parsed.
+    #[cfg(feature = "expr")]
+    pub fn const_default(&self) -> Result<Option<crate::expr::Expr>> {
+        match self {
+            GenericParamExt::Const {
+                default: Some(tokens),
+                ..
+            } => crate::expr::parse_expr(tokens.clone()).map(Some),
+            _ => Ok(None),
+        }
+    }
 }
 
 /// One `where` predicate, as written.
