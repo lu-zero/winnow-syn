@@ -1,7 +1,7 @@
-//! Token rendering shared by derive implementations built on winnow-syn.
+//! Feature `types`: nodes back to tokens, with their spans.
 //!
-//! These helpers take the generic AST nodes from this crate and emit Rust
-//! tokens. Deser-specific naming and codegen lives in `deser-derive-winnow`.
+//! [`Type`], [`WherePredicate`] and [`PathType`] are `ToTokens`, so `quote!` takes them.
+//! [`generics_for_impl`] is syn's `split_for_impl`.
 
 #[cfg(feature = "expr")]
 mod expression;
@@ -52,6 +52,7 @@ pub fn colon_pair_tokens(span: Span) -> TokenStream {
 
 /// Span of a path (its first identifier).
 pub trait TokenSpan {
+    /// The first identifier's span.
     fn span(&self) -> Span;
 }
 
@@ -261,7 +262,7 @@ impl ToTokens for Type {
     }
 }
 
-#[allow(dead_code)] // kept for callers that render a predicate without generics context
+/// `bounded: bounds`.  A bare path that names a lifetime is only one with [`where_predicate_tokens_with`].
 #[cfg(feature = "generics")]
 pub fn where_predicate_tokens(pred: &WherePredicate) -> TokenStream {
     where_predicate_tokens_with(pred, &lifetime_names(None))
@@ -314,6 +315,7 @@ fn without_trailing_semi(tokens: TokenStream) -> TokenStream {
     trees.into_iter().collect()
 }
 
+/// `bounded: bounds`, writing a bare path named like one of `lifetimes` as a lifetime.
 #[cfg(feature = "generics")]
 pub fn where_predicate_tokens_with(
     pred: &WherePredicate,
@@ -324,12 +326,6 @@ pub fn where_predicate_tokens_with(
     without_trailing_semi(quote! { #bounded : #(#bounds)+* })
 }
 
-/// Build the generics of an impl for the given direction.
-///
-/// For `Deserialize` the `'de` lifetime is prepended and all lifetimes of the
-/// type are bounded by it.  The inferred `Serialize` / `Deserialize<'de>`
-/// bounds for type parameters are replaced by explicit `bound(...)`,
-/// `serialize_bound(...)` or `deserialize_bound(...)` predicates when given.
 /// Render a `where` clause, or nothing when there are no predicates.
 pub fn where_clause_tokens(preds: &[TokenStream]) -> TokenStream {
     if preds.is_empty() {
@@ -414,12 +410,12 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
     (impl_generics, ty_generics, where_clause)
 }
 
-/// Apply a rename style to a field name (snake case in Rust source).
-/// Raw identifiers (`r#type`) are named without their prefix, like serde.
+/// A name without its `r#`, as serde names raw identifiers.
 pub fn unraw(name: &str) -> &str {
     name.strip_prefix("r#").unwrap_or(name)
 }
 
+/// A field's name (snake case in Rust) in a serde `rename_all` style; unknown styles leave it unchanged.
 pub fn apply_field_style(style: Option<&str>, name: &str) -> String {
     match style {
         None | Some("lowercase") | Some("snake_case") => name.to_string(),

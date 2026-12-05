@@ -1,4 +1,9 @@
-//! Feature `attrs`: outer/inner attributes and `#[deser(...)]` meta lists.
+//! Feature `attrs`: attributes, and the parsers to write a helper attribute's grammar with.
+//!
+//! A derive reads its options with [`Attribute::parse_args`] and a grammar over
+//! [`Tokens`]: [`key`] for an option's name, then [`eq`], [`parens`] or nothing,
+//! with [`list`] around them.  See the [crate documentation](crate) for an example.
+//! [`MetaItem`] and [`meta_list`] are the older API, which reads every entry the same way.
 
 pub use crate::lit::{unescape, unquote};
 use crate::tokens::{
@@ -17,10 +22,13 @@ use winnow::token::any;
 /// A parsed `#[path(...)]` attribute.
 #[derive(Debug, Clone)]
 pub struct Attribute {
+    /// The name as written, `a::b` for a qualified one: compare it with `==`.
     pub path: SharedStr,
+    /// The entries of `#[path(...)]`, read as [`MetaItem`]s; empty for other forms and other macros' attributes.
     pub meta: Vec<MetaItem>,
     /// The whole attribute as it was written, from the `#`.
     pub tokens: TokenStream,
+    /// The `#`.
     pub span: Span,
     /// The tokens inside `#[path(...)]`, kept so that [`Attribute::parse_args`] can lend them.
     args: Option<Vec<TokenTree>>,
@@ -38,7 +46,9 @@ impl ToTokens for Attribute {
 /// A name that can be qualified: `skip`, `serde::rename` or `::a::b`.
 #[derive(Debug, Clone)]
 pub struct AttrPath {
+    /// Whether it starts with `::`.
     pub leading_colon: bool,
+    /// The names between the `::`s.
     pub segments: Vec<Ident>,
     /// The span of the first token.
     pub span: Span,
@@ -60,10 +70,12 @@ impl AttrPath {
             .is_some_and(|ident| crate::ident_is(ident, name))
     }
 
+    /// The first name, qualified or not.
     pub fn first(&self) -> Option<&Ident> {
         self.segments.first()
     }
 
+    /// Every name, for code that has to check them all.
     pub fn idents(&self) -> Vec<Ident> {
         self.segments.clone()
     }
@@ -280,7 +292,9 @@ pub enum MetaKind {
 /// One `name`, `name = value` or `name(...)` entry inside an attribute.
 #[derive(Debug, Clone)]
 pub struct MetaItem {
+    /// The name before the value or the list.
     pub path: AttrPath,
+    /// How it was written, with its value or list.
     pub kind: MetaKind,
     /// Span covering the whole entry (`flag`, `key = value` or `key(...)`),
     /// not only the key.  Joins the first and last token when the compiler
@@ -713,14 +727,11 @@ pub fn attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
     })
 }
 
-/// Parse just the inner tokens of a `#[deser(...)]` attribute — the entry
-/// point needed to replace `attr.rs`'s `ParseNestedMeta` code.
+/// The entries of a meta list, from the tokens inside the parentheses.
 pub fn deser_meta(input: TokenStream) -> Result<Vec<MetaItem>> {
     parse_stream(input, meta_list)
 }
 
-/// The richer attribute/nested-meta API lives behind `meta` (which depends on
-/// `attrs`); re-export it here so callers only need one module path.
 #[cfg(feature = "meta")]
 pub use crate::meta::{
     attr, attr_with_helpers, attrs, attrs_with_helpers, parse_attr, parse_attrs, parse_nested_meta,

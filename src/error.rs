@@ -1,19 +1,12 @@
-//! WP8 — diagnostics helpers. Owned by the diagnostics agent.
+//! Feature `diagnostics`: errors as `compile_error!`, and spans.
 //!
-//! Three layers live here:
-//!
-//! * [`Spanned`] and the [`impl_spanned!`] macro give every AST node a single
-//!   node-level span; [`token_spans`] reaches the nested tokens inside a `Type`
-//!   or `Expr`, and [`spans_from_tokens`] does the same for `ToTokens` nodes.
-//! * [`RenderedError`] turns a [`SpanError`] into a message plus an optional
-//!   note, and emits it as a `compile_error!` token stream at the error span.
-//! * [`render_policy_error`] / [`render_policy_diagnostics`] render WP7's
-//!   derive-level policy errors at the offending node.
-//! * Free helpers for comparing/debug-printing spans without
-//!   `Span: PartialEq`. [`same_span`] is token-exact when `proc-macro2`'s
-//!   `span-locations` is available.
-//!
-//! The parse-fail corpus and the conformance harness live in `tests/`.
+//! * [`render`] turns a [`SpanError`] into a [`RenderedError`], whose
+//!   [`to_compile_error`](RenderedError::to_compile_error) is what a derive returns.
+//! * [`compile_error_ranged`] underlines everything from one token to another, as
+//!   syn's `Error::new_spanned` does.
+//! * [`Spanned`] gives a node's span, and [`impl_spanned!`](crate::impl_spanned) implements it.
+//! * [`same_span`] and [`span_key`] compare spans, which `proc_macro2::Span` cannot do.
+//!   They only tell tokens apart with `proc-macro2`'s `span-locations` feature, so they are for tests.
 
 use proc_macro2::{Punct, Spacing};
 use quote::quote_spanned;
@@ -33,6 +26,7 @@ pub use error_lex::{
 /// node-level span the subset parser stores. For nested token spans use
 /// [`token_spans`] (or [`token_span`] for an individual token tree).
 pub trait Spanned {
+    /// Where the node is.
     fn span(&self) -> Span;
 }
 
@@ -44,9 +38,6 @@ pub trait Spanned {
 /// impl_spanned!(MyNode => span);                 // a `span: Span` field
 /// impl_spanned!(MyNode => |this| this.name.span()); // derived from a child
 /// ```
-///
-/// Nodes owned by other work packages should use this macro in their own
-/// module instead of duplicating the trait impl.
 #[macro_export]
 macro_rules! impl_spanned {
     ($ty:ty => $field:ident) => {
@@ -342,7 +333,9 @@ pub fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
 /// owned diagnostic that is rendered verbatim.
 #[derive(Debug, Clone)]
 pub enum DiagnosticMessage {
+    /// Rendered as "expected ...".
     Expected(&'static str),
+    /// Rendered as it is.
     Owned(SharedStr),
 }
 
@@ -376,15 +369,20 @@ impl From<&SpanError> for DiagnosticMessage {
 /// An error ready to be rendered as a compiler diagnostic.
 #[derive(Debug, Clone)]
 pub struct RenderedError {
+    /// Where it points, or where it starts.
     pub span: Span,
+    /// What was expected, when there is no `message`.
     pub expected: &'static str,
+    /// The derive's own words.
     pub message: Option<SharedStr>,
+    /// A line after the message, as `note: ...`.
     pub note: Option<SharedStr>,
     /// Where the diagnostic ends, when it covers more than `span`.
     pub end: Option<Span>,
 }
 
 impl RenderedError {
+    /// "expected `expected`" at `span`.
     pub fn new(span: Span, expected: &'static str) -> Self {
         Self {
             span,
@@ -406,6 +404,7 @@ impl RenderedError {
         }
     }
 
+    /// The same as [`render`].
     pub fn from_error(error: &SpanError) -> Self {
         Self {
             span: error.span,
@@ -416,7 +415,7 @@ impl RenderedError {
         }
     }
 
-    /// Attach an explanatory note (e.g. deser's "use an adapter instead").
+    /// Adds a note, such as "use an adapter instead".
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
         self.note = Some(SharedStr::Owned(note.into()));
         self

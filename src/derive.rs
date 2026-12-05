@@ -1,4 +1,4 @@
-//! Feature `derive`: the `DeriveInput` shape deser-derive actually consumes.
+//! Feature `derive`: the item a derive is applied to, as [`DeriveInput`].
 //!
 //! The parser follows the grammar syn accepts for derive input (visibility,
 //! generics, where clauses, fields, variants and discriminants).  Rust tokens
@@ -6,7 +6,7 @@
 //! structurally: every token is accounted for and unexpected tokens are
 //! reported with a span instead of being silently dropped.
 //!
-//! [`derive_input`] is the strict entry point.  [`derive_input_diagnostic`]
+//! A derive calls [`derive_input_with_helpers`].  [`derive_input`] is stricter about other macros' attributes.  [`derive_input_diagnostic`]
 //! keeps parsing after a bad field or variant and returns every error it found
 //! with its span, which is what a derive needs when several attributes are
 //! wrong at once.
@@ -16,52 +16,79 @@ use crate::generics::{generics, Generics};
 use crate::ty::{ty, Type};
 use crate::*;
 
+/// A struct, enum or union, as `#[derive(...)]` receives it.
 #[derive(Debug, Clone)]
 pub struct DeriveInput {
+    /// The name's span.
     pub span: Span,
+    /// Its outer attributes, doc comments included.
     pub attrs: Vec<Attribute>,
+    /// The visibility as written, empty when inherited.  [`visibility`] reads it.
     pub vis: TokenStream,
+    /// The name.
     pub ident: Ident,
+    /// The parameters, and the `where` clause wherever it was written.
     pub generics: Generics,
+    /// The fields or the variants.
     pub data: Data,
 }
 
+/// What kind of item it is, with its fields or variants.
 #[derive(Debug, Clone)]
 pub enum Data {
+    /// `struct`, in any of its three forms.
     Struct(Fields),
+    /// `enum`, with its variants in order.
     Enum(Vec<Variant>),
+    /// `union`, whose fields are always named.
     Union(Fields),
 }
 
+/// The fields of a struct, a union or a variant.
 #[derive(Debug, Clone)]
 pub enum Fields {
+    /// `{ a: A, b: B }`, possibly empty.
     Named(Vec<Field>),
+    /// `(A, B)`, possibly empty.
     Unnamed(Vec<Field>),
+    /// No fields and no delimiters.
     Unit,
 }
 
+/// One field.
 #[derive(Debug, Clone)]
 pub struct Field {
+    /// The name's span, or the type's for an unnamed field.
     pub span: Span,
     /// Span of the enclosing `( ... )` group for an unnamed (tuple) field,
     /// when the input parser retained those tokens. `None` for named fields.
     /// This is additive: [`Field::span`] keeps its original meaning (the name
     /// for a named field, the type otherwise).
     pub delim_span: Option<Span>,
+    /// Its attributes, doc comments included.
     pub attrs: Vec<Attribute>,
+    /// The visibility as written, empty when inherited.
     pub vis: TokenStream,
+    /// The name, or `None` in a tuple.
     pub ident: Option<Ident>,
+    /// The type, parsed.
     pub ty: Type,
     /// The type as it was written, with its spans.
     pub ty_tokens: TokenStream,
 }
 
+/// One variant of an enum.
 #[derive(Debug, Clone)]
 pub struct Variant {
+    /// The name's span.
     pub span: Span,
+    /// Its attributes, doc comments included.
     pub attrs: Vec<Attribute>,
+    /// The name.
     pub ident: Ident,
+    /// Its fields.
     pub fields: Fields,
+    /// The expression after `=`, as written.
     pub discriminant: Option<TokenStream>,
     /// The whole variant as it was written, from its first attribute.
     pub tokens: TokenStream,
@@ -76,11 +103,14 @@ pub enum ItemKind {
     StructUnnamed,
     /// A unit struct.
     StructUnit,
+    /// An enum.
     Enum,
+    /// A union.
     Union,
 }
 
 impl Data {
+    /// The kind of item.  A struct with no fields is a unit struct, whatever its delimiters.
     pub fn kind(&self) -> ItemKind {
         match self {
             Data::Struct(Fields::Named(f)) if !f.is_empty() => ItemKind::StructNamed,
@@ -93,10 +123,12 @@ impl Data {
         }
     }
 
+    /// Whether it is an enum.
     pub fn is_enum(&self) -> bool {
         matches!(self, Data::Enum(_))
     }
 
+    /// The fields of a struct or a union; `None` for an enum.
     pub fn fields(&self) -> Option<&Fields> {
         match self {
             Data::Struct(f) | Data::Union(f) => Some(f),
@@ -104,6 +136,7 @@ impl Data {
         }
     }
 
+    /// The variants of an enum; `None` for a struct or a union.
     pub fn variants(&self) -> Option<&[Variant]> {
         match self {
             Data::Enum(v) => Some(v),
@@ -113,6 +146,7 @@ impl Data {
 }
 
 impl Fields {
+    /// How many fields there are.
     pub fn len(&self) -> usize {
         match self {
             Fields::Named(f) | Fields::Unnamed(f) => f.len(),
@@ -120,10 +154,12 @@ impl Fields {
         }
     }
 
+    /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// The fields in order.
     pub fn iter(&self) -> impl Iterator<Item = &Field> {
         match self {
             Fields::Named(f) | Fields::Unnamed(f) => f.iter(),
@@ -131,6 +167,7 @@ impl Fields {
         }
     }
 
+    /// Whether they are written `{ a: A }`.
     pub fn is_named(&self) -> bool {
         matches!(self, Fields::Named(_))
     }
@@ -178,16 +215,23 @@ fn join_with_attrs(first_attr: Option<Span>, item: Span) -> Span {
 /// about `pub` versus inherited visibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VisibilityKind {
+    /// Nothing written.
     #[default]
     Inherited,
+    /// `pub`.
     Public,
+    /// `pub(crate)`, `pub(super)`, `pub(self)` or `pub(in path)`.
     Restricted,
 }
 
+/// A visibility, as [`visibility`] reads it.
 #[derive(Debug, Clone)]
 pub struct Visibility {
+    /// Which one it is.
     pub kind: VisibilityKind,
+    /// The `pub`, or the call site when inherited.
     pub span: Span,
+    /// As written.
     pub tokens: TokenStream,
 }
 

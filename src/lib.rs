@@ -1,17 +1,141 @@
-//! `winnow-syn` — a pay-what-you-use Rust-syntax subset for derive macros.
+//! Parsers for the Rust syntax that derive macros read, built with winnow on
+//! `proc_macro2` tokens.
 //!
-//! Unlike syn, this crate does not parse all of Rust.  It parses exactly the
-//! shapes a derive like `deser-derive` needs, and each layer is behind a
-//! Cargo feature so you only pay for what you use:
+//! winnow-syn does not parse all of Rust: it parses derive input, the types
+//! and generics in it, and the helper attributes a derive defines.  Each layer
+//! is a Cargo feature, so a derive only compiles what it uses.
 //!
-//! ```text
-//! tokens (always) -> attrs -> derive
-//!                 -> types -> generics -> derive
+//! | feature | module | adds |
+//! |---|---|---|
+//! | (always) | this one | [`SpanError`], [`Input`] and token parsers such as [`ident`] and [`punct`] |
+//! | `attrs` | [`attrs`] | attributes, and parsers to write their grammars with, over [`Tokens`] |
+//! | `paths` | [`path`](mod@path) | paths, qualified paths and generic arguments |
+//! | `types` | [`ty`], [`emit`] | types, and the functions that emit them |
+//! | `generics` | [`generics`] | generic parameters, bounds and `where` clauses |
+//! | `derive` | [`derive`](mod@derive) | [`derive::DeriveInput`]: structs, enums and unions, with fields and variants |
+//! | `diagnostics` | [`error`] | `compile_error!` output, [`error::Spanned`] and span comparisons |
+//! | `meta` | [`meta`] | `cfg_attr`, doc comments and the older nested-meta API |
+//! | `attr-values` | [`attrs::expr`] | where an expression in an attribute ends, without parsing it |
+//! | `expr`, `pat`, `item` | [`expr`], [`pat`], [`item`] | expressions, patterns and items |
+//! | `full` (default) | | all of them |
+//!
+//! A derive usually needs `derive` and `diagnostics`.
+//!
+//! # Writing a derive
+//!
+//! 1. Parse the input with [`derive::derive_input_with_helpers`].  Give it no helper names when
+//!    the derive reads its attributes with grammars: it reads a named one as
+//!    [`attrs::MetaItem`]s first, and its errors would come before the grammar's.
+//! 2. Read each helper attribute with [`attrs::Attribute::parse_args`] and a
+//!    grammar made of [`attrs::key`], [`attrs::eq`], [`attrs::list`],
+//!    [`attrs::lit_str`], [`attrs::parens`] and winnow's combinators.
+//!    [`attrs::Attribute::kind`] says whether it is `#[a]`, `#[a = v]` or `#[a(...)]`.
+//! 3. Walk [`derive::Data`], [`derive::Fields`] and [`derive::Field`].
+//! 4. Emit with `quote!`: [`ty::Type`] and [`attrs::Attribute`] are `ToTokens`, and
+//!    [`emit::generics_for_impl`] splits the generics like syn's `split_for_impl`.
+//! 5. Turn an error into `compile_error!` with [`error::render`], or with
+//!    [`error::compile_error_ranged`] to underline several tokens.
+//!
+//! ```
+//! use proc_macro2::TokenStream;
+//! use quote::quote;
+//! use winnow::prelude::*;
+//! use winnow_syn::attrs::{eq, key, list, lit_str};
+//! use winnow_syn::derive::{derive_input_with_helpers, Data};
+//! use winnow_syn::{emit::generics_for_impl, error::render, Result, SharedStr, SpanError, Tokens};
+//!
+//! /// One option of `#[name(skip, rename = "x")]`.
+//! enum Opt {
+//!     Skip,
+//!     Rename(SharedStr),
+//! }
+//!
+//! fn opt(input: &mut Tokens<'_>) -> Result<Opt> {
+//!     let key = key(input)?;
+//!     if key.is("skip") {
+//!         Ok(Opt::Skip)
+//!     } else if key.is("rename") {
+//!         eq(lit_str).map(Opt::Rename).parse_next(input)
+//!     } else {
+//!         // `cut`, so that `list` reports it instead of ending the list here.
+//!         Err(SpanError::new_owned(key.span, format!("unknown option `{key}`")).cut())
+//!     }
+//! }
+//!
+//! /// `#[derive(Names)]` adds `fn names()`, with the names of the fields that are not skipped.
+//! fn derive_names(tokens: TokenStream) -> Result<TokenStream> {
+//!     let input = derive_input_with_helpers(tokens, &[])?;
+//!     let Data::Struct(fields) = &input.data else {
+//!         return Err(SpanError::new_owned(input.ident.span(), "expected a struct"));
+//!     };
+//!     let mut names = Vec::new();
+//!     for (index, field) in fields.iter().enumerate() {
+//!         let mut name = field.ident.as_ref().map_or(index.to_string(), ToString::to_string);
+//!         let mut skip = false;
+//!         for attr in field.attrs.iter().filter(|attr| attr.path == "name") {
+//!             for opt in attr.parse_args(list(opt))? {
+//!                 match opt {
+//!                     Opt::Skip => skip = true,
+//!                     Opt::Rename(new) => name = new.into_owned(),
+//!                 }
+//!             }
+//!         }
+//!         if !skip {
+//!             names.push(name);
+//!         }
+//!     }
+//!     let ident = &input.ident;
+//!     let (impl_generics, ty_generics, where_clause) = generics_for_impl(&input.generics);
+//!     Ok(quote! {
+//!         impl #impl_generics #ident #ty_generics #where_clause {
+//!             pub fn names() -> &'static [&'static str] { &[#(#names),*] }
+//!         }
+//!     })
+//! }
+//!
+//! /// What `#[proc_macro_derive(Names, attributes(name))]` calls.
+//! fn expand(tokens: TokenStream) -> TokenStream {
+//!     derive_names(tokens).unwrap_or_else(|error| render(&error).to_compile_error())
+//! }
+//!
+//! let output = expand(quote! {
+//!     struct S<'a, T: Clone> {
+//!         #[name(rename = "first")]
+//!         a: &'a T,
+//!         #[name(skip)]
+//!         b: u8,
+//!         c: u8,
+//!     }
+//! });
+//! assert_eq!(
+//!     output.to_string(),
+//!     quote! {
+//!         impl<'a, T: Clone> S<'a, T> {
+//!             pub fn names() -> &'static [&'static str] { &["first", "c"] }
+//!         }
+//!     }
+//!     .to_string()
+//! );
+//!
+//! let output = expand(quote! { struct S { #[name(skp)] a: u8 } });
+//! assert_eq!(output.to_string(), quote! { compile_error! { "unknown option `skp`" } }.to_string());
 //! ```
 //!
-//! Input is `&[proc_macro2::TokenTree]`: winnow's `Stream` is implemented for
-//! any `&[T: Clone + Debug]`, so the generic combinators work on tokens without
-//! byte-oriented machinery.  Errors carry a `Span` for diagnostics.
+//! # Errors
+//!
+//! Parsers return [`Result`], whose error is a [`SpanError`]: a span and a
+//! message.  winnow's `opt`, `alt` and repetitions take an error as "this did
+//! not match" and try something else, unless it is committed with `cut`, as
+//! above.  Commit once the tokens can only mean this rule, or the derive's
+//! message is lost.
+//!
+//! # Two input types
+//!
+//! [`Tokens`] lends its tokens, and the attribute grammars use it.  [`Input`]
+//! is a plain slice that clones each token it reads; the older parsers, such as
+//! [`ty::ty`] and [`generics::generics`], still take it.
+
+#![warn(missing_docs)]
 
 pub use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, TokenTree};
 
@@ -24,7 +148,9 @@ use winnow::stream::Stream;
 use winnow::token::any;
 use winnow::Parser;
 
+/// The input of parsers that clone each token they read.  [`Tokens`] lends them instead.
 pub type Input<'a> = &'a [TokenTree];
+/// What every parser here returns.
 pub type Result<T, E = SpanError> = winnow::Result<T, E>;
 
 /// Whether `ident` is written `text`, without the `String` that `ident == text` makes
@@ -48,8 +174,11 @@ pub fn ident_is(ident: &Ident, text: &str) -> bool {
 /// whichever diagnostic is present.
 #[derive(Debug, Clone)]
 pub struct SpanError {
+    /// Where the error points, or where it starts when it is [`ranged`](Self::ranged).
     pub span: Span,
+    /// What was expected, rendered as "expected ..." when there is no `message`.
     pub expected: &'static str,
+    /// The derive's own words, rendered as they are.
     pub message: Option<SharedStr>,
     /// Where the error ends, when it covers more than `span`.
     end: Option<Span>,
@@ -61,6 +190,7 @@ pub struct SpanError {
 }
 
 impl SpanError {
+    /// "expected `expected`" at `span`.  It does not commit: see [`ModalError::cut`].
     pub fn new(span: Span, expected: &'static str) -> Self {
         Self {
             span,
@@ -117,6 +247,7 @@ impl SpanError {
         }
     }
 
+    /// "expected `expected`" at the next token, or at the call site when there is none.
     pub fn at(input: &Input<'_>, expected: &'static str) -> Self {
         let span = input
             .first()
@@ -356,19 +487,25 @@ pub mod derive;
 pub mod emit;
 #[cfg(feature = "diagnostics")]
 pub mod error;
+// The grammars of the syn facade (expr, pat, item): their nodes are named after syn's.
 #[cfg(feature = "expr")]
+#[allow(missing_docs)]
 pub mod expr;
 #[cfg(feature = "attr-values")]
 mod extent;
 #[cfg(feature = "generics")]
 pub mod generics;
 #[cfg(feature = "item")]
+#[allow(missing_docs)]
 pub mod item;
 #[cfg(any(feature = "attrs", feature = "expr"))]
 mod lit;
+// The older attribute API, until the derives use only attribute grammars.
 #[cfg(feature = "meta")]
+#[allow(missing_docs)]
 pub mod meta;
 #[cfg(feature = "pat")]
+#[allow(missing_docs)]
 pub mod pat;
 #[cfg(feature = "paths")]
 pub mod path;

@@ -1,69 +1,104 @@
-//! Feature `types`: the subset of Rust types a derive needs to inspect.
+//! Feature `types`: Rust types, as [`Type`].
+//!
+//! [`parse_type`] reads a whole stream, and [`ty()`] reads one type from a parser's input.
+//! Emit a type with `quote!`, or keep the tokens it was written with, like [`Field::ty_tokens`](crate::derive::Field::ty_tokens).
 
 use crate::*;
 
+/// A path in a type, such as `std::vec::Vec<T>`.
 #[derive(Debug, Clone)]
 pub struct PathType {
+    /// Whether it starts with `::`.
     pub leading_colon: bool,
+    /// The segments between the `::`s.
     pub segments: Vec<PathSegment>,
 }
 
+/// One segment of a [`PathType`], with its generic arguments.
 #[derive(Debug, Clone)]
 pub struct PathSegment {
+    /// The name.
     pub ident: Ident,
+    /// What is inside `<...>`: lifetimes are [`Type::Lifetime`], and `Item = T` is [`Type::AssocBinding`].
     pub args: Vec<Type>,
 }
 
+/// A type.  Lifetimes are stored without their `'`.
 #[derive(Debug, Clone)]
 pub enum Type {
+    /// `a::B<C>`.
     Path(PathType),
+    /// `&'a mut T`.
     Ref {
+        /// The lifetime, if one is written.
         lifetime: Option<Ident>,
+        /// Whether it is `&mut`.
         mutable: bool,
+        /// What it refers to.
         inner: Box<Type>,
     },
     /// `*const T` / `*mut T`.
     Ptr {
+        /// Whether it is `*mut`.
         mutable: bool,
+        /// What it points to.
         inner: Box<Type>,
     },
     /// The `Self` keyword in type position (`Self::Assoc` is a `Path`).
     SelfType,
+    /// `(A, B)`, and `()`.
     Tuple(Vec<Type>),
+    /// `[T; N]`.
     Array {
+        /// The element type.
         elem: Box<Type>,
+        /// The length as written; [`Type::array_len`] parses it.
         len: TokenStream,
     },
     /// `[T]`, as distinct from the counted `Array`.
     Slice(Box<Type>),
     /// A macro invocation in type position: `m!(...)`, `m!{...}`, `m![...]`.
     Macro {
+        /// The macro's name.
         path: PathType,
+        /// The `!`.
         bang: Span,
+        /// The group after the `!`, with its delimiters.
         args: TokenStream,
     },
     /// `unsafe extern "C" fn(A) -> B`.  Parameter names are dropped: they are
     /// not part of the type.
     BareFn {
+        /// Whether it is `unsafe`.
         unsafety: bool,
+        /// The `extern`, if written.
         abi: Option<FnAbi>,
+        /// The parameter types.
         inputs: Vec<Type>,
+        /// The type after `->`.
         output: Option<Box<Type>>,
     },
     /// A parenthesized trait bound: `Fn(&'a str) -> bool`.
     TraitFn {
+        /// The trait: `Fn`, `FnMut`, `FnOnce` or another path.
         path: PathType,
+        /// The parameter types.
         inputs: Vec<Type>,
+        /// The type after `->`.
         output: Option<Box<Type>>,
     },
     /// An associated binding `Item = u8` inside generic arguments.
     AssocBinding {
+        /// The associated type's name.
         ident: Ident,
+        /// The type it is bound to.
         value: Box<Type>,
     },
     /// `for<'a> T`: a higher-ranked type (usually a fn pointer or trait bound).
     Forall {
+        /// The lifetimes in `for<...>`.
         lifetimes: Vec<Ident>,
+        /// What they apply to.
         inner: Box<Type>,
     },
     /// `'a`, used in bound lists.
@@ -72,15 +107,24 @@ pub enum Type {
     Maybe(Box<Type>),
     /// `<T as Trait>::Assoc`: a qualified path in type position.
     Qualified {
+        /// Whether the trait path starts with `::`.
         leading_colon: bool,
+        /// The type before `as`.
         qself: Box<Type>,
+        /// The trait after `as`; `None` for `<T>::Assoc`.
         trait_path: Option<PathType>,
+        /// What follows `>::`.
         assoc: PathType,
     },
+    /// `dyn A + B`, with its bounds.
     TraitObject(Vec<Type>),
+    /// `impl A + B`, with its bounds.
     ImplTrait(Vec<Type>),
+    /// `(T)`.
     Paren(Box<Type>),
+    /// `!`.
     Never,
+    /// `_`.
     Infer,
     /// Anything outside the subset, kept verbatim.
     Opaque(TokenStream),
@@ -89,12 +133,14 @@ pub enum Type {
 /// The `extern "C"` of a fn pointer; the name is optional.
 #[derive(Debug, Clone)]
 pub struct FnAbi {
+    /// The `extern`.
     pub span: Span,
+    /// The string after it.
     pub name: Option<Literal>,
 }
 
 impl Type {
-    /// All identifiers mentioned in the type — what `bound.rs` needs.
+    /// Every identifier in the type, lifetimes included, to find which type parameters it uses.
     pub fn idents(&self) -> Vec<Ident> {
         let mut out = Vec::new();
         self.collect_idents(&mut out);
@@ -180,6 +226,8 @@ impl Type {
         }
     }
 
+    /// The span of its first name or nested type: for `&T`, `T`'s.  The call site for
+    /// `Self`, `!`, `_` and `()`.  [`Field::ty_tokens`](crate::derive::Field::ty_tokens) keeps every span.
     pub fn span(&self) -> Span {
         match self {
             Type::Path(p) => p
@@ -229,24 +277,36 @@ impl Type {
 /// binary expression is recognised; anything else stays verbatim in `Opaque`.
 #[derive(Debug, Clone)]
 pub enum ArrayLen {
+    /// `3`.
     Lit(Literal),
+    /// `N` or `Self::LEN`.
     Path(PathType),
     /// The tokens *inside* `{ ... }`.
     ConstBlock(TokenStream),
+    /// `lhs op rhs`, for a one-character operator.
     Binary {
+        /// The operator.
         op: char,
+        /// The left operand.
         lhs: Box<ArrayLen>,
+        /// The right operand.
         rhs: Box<ArrayLen>,
     },
+    /// `m!(...)`.
     Macro {
+        /// The macro's name.
         path: PathType,
+        /// The `!`.
         bang: Span,
+        /// The group after the `!`.
         args: TokenStream,
     },
+    /// Anything else, as written.
     Opaque(TokenStream),
 }
 
 impl ArrayLen {
+    /// Every identifier in it.
     pub fn idents(&self) -> Vec<Ident> {
         let mut out = Vec::new();
         self.collect_idents(&mut out);
@@ -270,6 +330,7 @@ impl ArrayLen {
         }
     }
 
+    /// The span of its first token.
     pub fn span(&self) -> Span {
         match self {
             ArrayLen::Lit(lit) => lit.span(),

@@ -1,9 +1,7 @@
-//! WP2 — paths, qualified paths and generic arguments.
+//! Feature `paths`: paths, qualified paths and generic arguments.
 //!
-//! This module is the *single owner* of the path grammar: `ty.rs` and
-//! `expr.rs` call [`path`] / [`parse_path`] instead of duplicating segment
-//! parsing.  It deliberately depends only on the frozen token foundation, so
-//! the `paths` feature can be enabled without `types`.
+//! [`parse_path`] reads a whole stream and [`path()`] one path.  Types and expressions use
+//! this grammar too.  Generic arguments are kept as tokens, so `paths` does not need `types`.
 
 use crate::*;
 
@@ -37,13 +35,16 @@ pub struct QSelf {
 /// One `ident` with its optional `<...>` arguments.
 #[derive(Debug, Clone)]
 pub struct PathSegment {
+    /// The name.
     pub ident: Ident,
+    /// What is inside `<...>`, possibly nothing.
     pub args: GenericArgs,
 }
 
 /// The `<...>` attached to a segment.
 #[derive(Debug, Clone, Default)]
 pub struct GenericArgs {
+    /// The arguments, in order.
     pub args: Vec<GenericArg>,
     /// Whether the brackets were actually present (vs. a bare segment).
     pub bracketed: bool,
@@ -73,14 +74,25 @@ pub enum ConstArg {
     /// A literal such as `3` or `true` (represented as raw tokens).
     Lit(Literal),
     /// `{ N + 1 }`; `tokens` are the tokens *inside* the braces.
-    Block { tokens: TokenStream, span: Span },
+    Block {
+        /// Inside the braces.
+        tokens: TokenStream,
+        /// The braces.
+        span: Span,
+    },
     /// Any other const expression, e.g. `-1`, kept verbatim.
-    Expr { tokens: TokenStream, span: Span },
+    Expr {
+        /// As written.
+        tokens: TokenStream,
+        /// The first token.
+        span: Span,
+    },
 }
 
 /// An associated type/const binding inside `<...>`.
 #[derive(Debug, Clone)]
 pub struct Binding {
+    /// The associated item's name.
     pub ident: Ident,
     /// Tokens after `=`.
     pub value: TokenStream,
@@ -94,10 +106,15 @@ pub struct Binding {
 /// building its own `Vec<Type>`.
 #[derive(Debug, Clone)]
 pub enum MappedArg<T> {
+    /// [`GenericArg::Lifetime`].
     Lifetime(Ident),
+    /// A type, as the caller's function made it.
     Type(T),
+    /// [`GenericArg::Const`].
     Const(ConstArg),
+    /// [`GenericArg::Binding`].
     Binding(Binding),
+    /// [`GenericArg::Infer`].
     Infer(Span),
 }
 
@@ -173,6 +190,7 @@ impl Path {
 }
 
 impl PathSegment {
+    /// The name's span.
     pub fn span(&self) -> Span {
         self.ident.span()
     }
@@ -184,6 +202,7 @@ impl PathSegment {
 }
 
 impl GenericArgs {
+    /// Whether there are no arguments, with or without `<>`.
     pub fn is_empty(&self) -> bool {
         self.args.is_empty()
     }
@@ -195,7 +214,7 @@ impl GenericArgs {
     }
 
     /// Run `f` over each type argument's tokens, leaving the other argument
-    /// kinds intact.  `ty.rs` uses this to build `Vec<ty::Type>`.
+    /// kinds intact.  [`crate::ty`] uses this to build `Vec<Type>`.
     pub fn map_types<T>(
         &self,
         mut f: impl FnMut(&TokenStream) -> Result<T>,
@@ -214,6 +233,7 @@ impl GenericArgs {
 }
 
 impl GenericArg {
+    /// The span of its first token.
     pub fn span(&self) -> Span {
         match self {
             GenericArg::Lifetime(i) => i.span(),
@@ -247,6 +267,7 @@ impl GenericArg {
 }
 
 impl ConstArg {
+    /// The literal, the braces, or the first token.
     pub fn span(&self) -> Span {
         match self {
             ConstArg::Lit(l) => l.span(),
@@ -280,13 +301,14 @@ impl ConstArg {
 }
 
 impl Binding {
+    /// The name's span.
     pub fn span(&self) -> Span {
         self.ident.span()
     }
 }
 
 /// Consume a balanced `<...>` from `input`, returning the inner tokens and
-/// the span of `<`.  Unlike the foundation helper this does not mistake the
+/// the span of `<`.  Unlike [`crate::angle_args`], this does not mistake the
 /// `>` of a `->` inside a const/type expression for a closing angle.
 pub fn angle_inner(input: &mut Input<'_>) -> Result<(Vec<TokenTree>, Span)> {
     let Some(first) = input.first() else {

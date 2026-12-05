@@ -1,18 +1,21 @@
-//! Feature `generics`: generic parameter lists and where clauses.
+//! Feature `generics`: generic parameter lists and `where` clauses.
 //!
-//! The legacy AST below is the frozen API used by `derive.rs`,
-//! `deser_attrs.rs` and codegen.  The richer [`Bound`] / [`GenericsExt`]
-//! layer understands `for<'a>` bounds, `?Sized` and lifetime bounds; the
-//! legacy view is derived from it so there is only one grammar to maintain.
+//! There are two views of one grammar.  [`Generics`], which [`crate::derive::DeriveInput`]
+//! has, is what an impl needs: it has no defaults, and `'b: 'a` becomes a `where` predicate.
+//! [`GenericsExt`] keeps everything as written, with each bound as a [`Bound`].
 
 use crate::path::{angle_inner, idents_in};
 use crate::ty::{ty, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 
+/// Generic parameters and their `where` clause, as an impl uses them.
+/// [`emit::generics_for_impl`] emits them.
 #[derive(Debug, Clone, Default)]
 pub struct Generics {
+    /// The parameters, in order.
     pub params: Vec<GenericParam>,
+    /// The predicates, with lifetime bounds moved here; `None` when there are none.
     pub where_clause: Option<WhereClause>,
 }
 
@@ -28,21 +31,40 @@ impl Generics {
     }
 }
 
+/// One generic parameter, without its default.
 #[derive(Debug, Clone)]
 pub enum GenericParam {
+    /// `'a`, without the `'`.
     Lifetime(Ident),
-    Type { ident: Ident, bounds: Vec<Type> },
-    Const { ident: Ident, ty: Type },
+    /// `T: Bound`.
+    Type {
+        /// The name.
+        ident: Ident,
+        /// The bounds after `:`; `?Sized` is [`Type::Maybe`] and `'a` is [`Type::Lifetime`].
+        bounds: Vec<Type>,
+    },
+    /// `const N: usize`.
+    Const {
+        /// The name.
+        ident: Ident,
+        /// Its type.
+        ty: Type,
+    },
 }
 
+/// A `where` clause.
 #[derive(Debug, Clone)]
 pub struct WhereClause {
+    /// Its predicates, in order.
     pub predicates: Vec<WherePredicate>,
 }
 
+/// `bounded: bounds`.
 #[derive(Debug, Clone)]
 pub struct WherePredicate {
+    /// The type or lifetime before `:`.
     pub bounded: Type,
+    /// The bounds after it.
     pub bounds: Vec<Type>,
 }
 
@@ -54,16 +76,25 @@ pub enum Bound {
     /// A trait or path bound, e.g. `Clone` or `Fn(u8) -> bool`.
     Trait(TokenStream),
     /// `?Sized` and any other optional bound.
-    Maybe { question: Span, bound: Box<Bound> },
+    Maybe {
+        /// The `?`.
+        question: Span,
+        /// The bound after it.
+        bound: Box<Bound>,
+    },
     /// `for<'a> Fn(&'a str)`.
     For {
+        /// The `for`.
         for_span: Span,
+        /// The lifetimes it introduces.
         lifetimes: Vec<Ident>,
+        /// What they apply to.
         bounds: Vec<Bound>,
     },
 }
 
 impl Bound {
+    /// The span of its first token.
     pub fn span(&self) -> Span {
         match self {
             Bound::Lifetime(i) => i.span(),
@@ -76,6 +107,7 @@ impl Bound {
         }
     }
 
+    /// Adds every identifier in it to `out`.
     pub fn idents(&self, out: &mut Vec<Ident>) {
         match self {
             Bound::Lifetime(i) => out.push(i.clone()),
@@ -133,37 +165,55 @@ impl Bound {
 /// The fully structured view of a generic parameter list.
 #[derive(Debug, Clone, Default)]
 pub struct GenericsExt {
+    /// The parameters, in order.
     pub params: Vec<GenericParamExt>,
+    /// The `where` predicates, as written.
     pub where_predicates: Vec<PredicateExt>,
 }
 
+/// One generic parameter, as written.
 #[derive(Debug, Clone)]
 pub enum GenericParamExt {
     /// `'a: 'b + 'c`.
-    Lifetime { ident: Ident, bounds: Vec<Ident> },
+    Lifetime {
+        /// The name, without the `'`.
+        ident: Ident,
+        /// The lifetimes after `:`.
+        bounds: Vec<Ident>,
+    },
     /// `T: ?Sized + for<'a> Fn(&'a str) = Default`.
     Type {
+        /// The name.
         ident: Ident,
+        /// The bounds after `:`.
         bounds: Vec<Bound>,
+        /// The type after `=`.
         default: Option<TokenStream>,
     },
     /// `const N: usize = { 3 + 4 }`.
     Const {
+        /// The name.
         ident: Ident,
+        /// Its type, as written.
         ty: TokenStream,
+        /// The value after `=`.
         default: Option<TokenStream>,
+        /// Bounds after the type or the default: not Rust, but the parser reads them.
         bounds: Vec<Bound>,
     },
 }
 
+/// One `where` predicate, as written.
 #[derive(Debug, Clone)]
 pub struct PredicateExt {
     /// The bounded type, e.g. `<T as Trait>::Assoc` or `for<'a> Fn(&'a str)`.
     pub bounded: TokenStream,
+    /// The bounds after `:`.
     pub bounds: Vec<Bound>,
 }
 
 impl GenericsExt {
+    /// Every identifier in the parameters and the predicates.
     pub fn idents(&self) -> Vec<Ident> {
         let mut out = Vec::new();
         for p in &self.params {
@@ -366,6 +416,7 @@ pub fn bounds_ext(input: &mut Input<'_>) -> Result<Vec<Bound>> {
     Ok(out)
 }
 
+/// [`bounds_ext`] on a whole stream.
 pub fn parse_bounds_ext(tokens: TokenStream) -> Result<Vec<Bound>> {
     parse_stream(tokens, bounds_ext)
 }
@@ -474,6 +525,7 @@ pub fn generics_ext(input: &mut Input<'_>) -> Result<GenericsExt> {
     Ok(rv)
 }
 
+/// [`generics_ext`] on a whole stream.
 pub fn parse_generics_ext(tokens: TokenStream) -> Result<GenericsExt> {
     parse_stream(tokens, generics_ext)
 }
@@ -552,8 +604,7 @@ pub fn generics(input: &mut Input<'_>) -> Result<Generics> {
     Ok(to_legacy(&generics_ext(input)?))
 }
 
-/// Parse a comma-separated list of where predicates.  Also used by
-/// `#[deser(bound(...))]`, which contains the same grammar in parentheses.
+/// Parse a comma-separated list of where predicates, as in an attribute like `bound(T: Clone)`.
 pub fn where_predicates(input: &mut Input<'_>) -> Result<Vec<WherePredicate>> {
     // In a derive input the `where` clause is followed by the item's `;`; that
     // semicolon is not a predicate and must not be rendered into `impl` headers.
