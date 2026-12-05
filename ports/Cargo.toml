@@ -2,4 +2,4 @@
 # builds winnow-syn with only the features it names.
 [workspace]
 resolver = "2"
-members = ["args-b", "deser-b"]
+members = ["args-b", "deser-b", "thiserror-b"]

@@ -1,0 +1,15 @@
+[package]
+name = "thiserror-b"
+# The patch number names the runtime's private module, as in thiserror-impl.
+version = "2.0.21"
+edition = "2021"
+publish = false
+
+[lib]
+name = "derive_under_test"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+winnow-syn = { version = "0.1.0", path = "../..", default-features = false, features = ["derive", "diagnostics"] }
