@@ -1,7 +1,7 @@
 # Rosetta: syn 3 → winnow-syn
 
 How each piece of a syn derive is written with winnow-syn. Every row is taken
-from a port that passes its crate's tests: `bench/cases/args-b`, `deser-b`,
+from a port that passes its crate's tests: `ports/args-b`, `deser-b`,
 `thiserror-b` and `miette-b` in the winnow-syn repository. Read one of them
 next to its syn original when a row is not enough.
 

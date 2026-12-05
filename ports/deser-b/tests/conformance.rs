@@ -1,13 +1,9 @@
-//! WP8 conformance harness.
-//!
-//! Walks the read-only deser 0.10.2 checkout at
-//! `/home/lu_zero/Sources/deser`, extracts every real `#[deser(...)]`
+//! Walks a deser 0.10.2 checkout, read only, at `$DESER_SRC`, extracts every real `#[deser(...)]`
 //! attribute and every `#[derive(...)]`-shaped struct/enum/union, parses them
 //! with this crate, and prints how many pass and which ones fail.
 //!
-//! Run with `cargo test --offline --test conformance -- --nocapture` to see the
-//! report. If the checkout is absent, the tests report that and pass (the
-//! hard-coded sample in `conformance_smoke.rs` still pins the surface).
+//! `DESER_SRC=path cargo test -p deser-b conformance -- --nocapture` prints the report.
+//! Without `DESER_SRC` the tests say so and pass: `conformance_smoke.rs` still pins the surface.
 //!
 //! Excluded from the *count* (reported separately):
 //!
@@ -23,11 +19,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use deser_derive_winnow::deser_attrs::{DeserAttrs, Level};
-use winnow_syn::derive::derive_input;
+use crate::deser_attrs::{DeserAttrs, Level};
 use winnow_syn::TokenStream;
+use winnow_syn::derive::derive_input;
 
-const DESER_ROOT: &str = "/home/lu_zero/Sources/deser";
+/// The deser checkout, if `DESER_SRC` names one.
+fn deser_root() -> Option<PathBuf> {
+    std::env::var_os("DESER_SRC")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+}
 const LEVELS: [Level; 4] = [
     Level::Container,
     Level::Variant,
@@ -260,8 +261,8 @@ fn brackets(src: &[u8], mask: &[bool], open: usize, left: u8, right: u8) -> Opti
     None
 }
 
-fn stem(path: &Path) -> String {
-    path.strip_prefix(DESER_ROOT)
+fn stem(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
         .to_string()
@@ -429,7 +430,7 @@ fn collect(root: &Path) -> Report {
             continue;
         }
         let mask = unmasked(&src);
-        let where_ = stem(&path);
+        let where_ = stem(root, &path);
 
         for (line, body) in attribute_bodies(&src, &mask) {
             report.attributes_seen += 1;
@@ -495,11 +496,11 @@ fn collect(root: &Path) -> Report {
 
 #[test]
 fn conformance_against_deser_checkout() {
-    if !Path::new(DESER_ROOT).is_dir() {
-        println!("conformance skipped: {DESER_ROOT} is not available");
+    let Some(root) = deser_root() else {
+        println!("conformance skipped: DESER_SRC does not name a deser checkout");
         return;
-    }
-    let report = collect(Path::new(DESER_ROOT));
+    };
+    let report = collect(&root);
     report.print("deser 0.10.2 conformance");
     // The harness must actually have found real inputs; an empty run would be
     // a silent false positive.
@@ -519,7 +520,9 @@ fn conformance_against_deser_checkout() {
 
 #[test]
 fn excluded_compile_fail_files_are_not_counted() {
-    let path = Path::new(DESER_ROOT).join("deser/src/derive_errors.rs");
+    let Some(path) = deser_root().map(|root| root.join("deser/src/derive_errors.rs")) else {
+        return;
+    };
     if !path.is_file() {
         return;
     }

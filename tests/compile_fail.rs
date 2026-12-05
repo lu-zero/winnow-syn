@@ -5,27 +5,24 @@
 //! ```text
 //! // error: <the SpanError::expected string>
 //! // span:   <source text of the token the error must point at, or call_site>
-//! // parser: attrs | deser | derive | generics | type | expr
-//! // level:  Container | Variant | NamedField | UnnamedField   (deser only)
+//! // parser: attrs | derive | generics | type | expr
 //! ```
 //!
 //! The harness parses the snippet, requires a parse error, and pins both the
 //! expected form and the span. Spans are compared with [`error::same_span`]:
 //! with proc-macro2's `span-locations` feature that pins the exact token;
 //! without it proc-macro2 collapses every span to `call_site()` and the check
-//! degrades to "the error carries a span" (documented in the WP8 report).
+//! degrades to "the error carries a span".  deser-b has the corpus of its attributes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use deser_derive_winnow::deser_attrs::{DeserAttrs, Level};
-use winnow_syn::error::{self, same_span, Spanned};
+use winnow_syn::error::{same_span, Spanned};
 use winnow_syn::{Span, SpanError, TokenStream, TokenTree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Parser {
     Attrs,
-    Deser,
     Derive,
     Generics,
     Type,
@@ -46,19 +43,9 @@ fn fixture_source(text: &str) -> String {
         .join("\n")
 }
 
-fn level(hdr: Option<String>) -> Level {
-    match hdr.as_deref() {
-        Some("Variant") => Level::Variant,
-        Some("NamedField") => Level::NamedField,
-        Some("UnnamedField") => Level::UnnamedField,
-        _ => Level::Container,
-    }
-}
-
-fn parse_fixture(parser: Parser, tokens: TokenStream, lvl: Level) -> Result<(), SpanError> {
+fn parse_fixture(parser: Parser, tokens: TokenStream) -> Result<(), SpanError> {
     match parser {
         Parser::Attrs => winnow_syn::attrs::deser_meta(tokens).map(|_| ()),
-        Parser::Deser => DeserAttrs::parse(tokens, lvl).map(|_| ()),
         Parser::Derive => winnow_syn::derive::derive_input(tokens).map(|_| ()),
         Parser::Generics => winnow_syn::generics::parse_generics(tokens).map(|_| ()),
         Parser::Type => winnow_syn::ty::parse_type(tokens).map(|_| ()),
@@ -87,19 +74,17 @@ fn check_fixture(path: &Path) -> SpanError {
         header(&text, "span").unwrap_or_else(|| panic!("{}: missing // span", path.display()));
     let parser = match header(&text, "parser").as_deref() {
         Some("attrs") => Parser::Attrs,
-        Some("deser") => Parser::Deser,
         Some("derive") => Parser::Derive,
         Some("generics") => Parser::Generics,
         Some("type") => Parser::Type,
         Some("expr") => Parser::Expr,
         other => panic!("{}: bad // parser: {other:?}", path.display()),
     };
-    let lvl = level(header(&text, "level"));
     let tokens: TokenStream = fixture_source(&text)
         .parse()
         .unwrap_or_else(|e| panic!("{}: invalid fixture source: {e}", path.display()));
 
-    let failure = parse_fixture(parser, tokens.clone(), lvl)
+    let failure = parse_fixture(parser, tokens.clone())
         .expect_err(&format!("{}: fixture unexpectedly parsed", path.display()));
     let err = &failure;
     assert_eq!(
@@ -147,27 +132,9 @@ fn fixtures() -> Vec<PathBuf> {
 #[test]
 fn compile_fail_corpus() {
     let files = fixtures();
-    assert!(
-        files.len() >= 10,
-        "expected a corpus, found {}",
-        files.len()
-    );
+    assert!(!files.is_empty(), "no fixtures");
     for file in &files {
         check_fixture(file);
     }
     println!("compile-fail corpus: {} fixtures passed", files.len());
-}
-
-#[test]
-fn rendering_a_corpus_error_is_spanned() {
-    let path = fixtures()
-        .into_iter()
-        .find(|p| p.file_name().is_some_and(|n| n == "duplicate_flag.rs"))
-        .expect("duplicate_flag fixture");
-    let failure = check_fixture(&path);
-    let rendered = error::render(&failure);
-    assert_eq!(rendered.expected, "duplicate attribute");
-    let emitted = rendered.to_compile_error().to_string();
-    assert!(emitted.starts_with("compile_error !"), "{emitted}");
-    assert!(emitted.contains("duplicate attribute"), "{emitted}");
 }

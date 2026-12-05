@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs thiserror 2.0.21's test suite with bench/cases/thiserror-b, and compares
+# Runs thiserror 2.0.21's test suite with ports/thiserror-b, and compares
 # what it generates and reports with the released derive.
 #
 # usage: tools/thiserror-suite/run.sh WORK_DIR [REGISTRY_SRC]
@@ -12,7 +12,7 @@ set -eu
 work=${1:?usage: run.sh WORK_DIR [REGISTRY_SRC]}
 registry=${2:-$(ls -d "$HOME"/.cargo/registry/src/index.crates.io-* | head -n 1)}
 here=$(cd "$(dirname "$0")" && pwd)
-port=$(cd "$here/../../bench/cases/thiserror-b" && pwd)
+port=$(cd "$here/../../ports/thiserror-b" && pwd)
 source="$registry/thiserror-2.0.21"
 [ -d "$source" ] || { echo "no $source; run: cargo fetch in bench/" >&2; exit 1; }
 [ ! -e "$work" ] || { echo "$work exists; give a new directory" >&2; exit 1; }

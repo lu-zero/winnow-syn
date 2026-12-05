@@ -18,7 +18,7 @@ LIB = "derive_under_test"
 
 # What a case is built from.  Changes anywhere else cannot affect the results.
 BUILT_FROM = [
-    "Cargo.toml", "src", "deser-derive/src", "compat/Cargo.toml", "compat/src",
+    "Cargo.toml", "src", "ports", "compat/Cargo.toml", "compat/src",
     "bench/Cargo.toml", "bench/Cargo.lock", "bench/cases", "bench/checks", "bench/inputs",
     "bench/runtime", "bench/cases.py", "bench/run.py", "bench/wrapper.rs", "bench/expected.json",
 ]
@@ -39,20 +39,20 @@ class Case:
     local: str | None = None
     # A released derive that the case starts from.
     released: str | None = None
+    # Where its sources are, from the repository's root.
+    directory: str = "bench/cases"
     reference: bool = False
 
 
 SYN = dict(parser=("syn",), vendored=("syn-3.0.6",), reference=True)
 LIBRARY = dict(
-    parser=("winnow", "winnow_syn"), vendored=tuple(WINNOW), local="winnow-syn"
+    parser=("winnow", "winnow_syn"), vendored=tuple(WINNOW), local="winnow-syn", directory="ports"
 )
 
 CASES = [
     Case("args-syn", "args", released="winnow-args-derive-0.6.5", **SYN),
-    Case("args-a", "args", **LIBRARY),
     Case("args-b", "args", **LIBRARY),
     Case("deser-syn", "deser", released="deser-derive-0.10.2", **SYN),
-    Case("deser-a", "deser", **LIBRARY),
     Case("deser-b", "deser", **LIBRARY),
     Case("thiserror-syn", "thiserror", released="thiserror-impl-2.0.21", **SYN),
     Case("thiserror-b", "thiserror", **LIBRARY),
@@ -109,7 +109,7 @@ def assemble(case, third_party, vendor):
         unchecked.append(vendor / case.local)
         copy_crate(LOCAL_CRATES[case.local], vendor / case.local)
 
-    source, crate = BENCH / "cases" / case.name, vendor / case.name
+    source, crate = REPO / case.directory / case.name, vendor / case.name
     if case.released:
         shutil.copytree(third_party / case.released / "src", crate / "src")
         shutil.copy(source / "Cargo.toml", crate / "Cargo.toml")

@@ -22,13 +22,13 @@ the network.
 
 Cases in a family export the same macros and are built as one proc-macro crate.
 
-| family | syn | this repository |
+| family | syn | port, from `ports/` |
 |---|---|---|
-| winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-a`: through a syn-like layer<br>`args-b`: with the library's own API |
-| deser 0.10.2 derive | `deser-syn`: the released derive | `deser-a`: links to the files in `deser-derive/`<br>`deser-b`: with the library's own API |
-| thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-b`: with the library's own API |
-| miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-b`: with the library's own API and attribute grammars |
-| probe | `probe-syn`: syn without its grammar | `probe-compat`: the facade in `compat/`, which has no grammar |
+| winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-b` |
+| deser 0.10.2 derive | `deser-syn`: the released derive | `deser-b` |
+| thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-b` |
+| miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-b` |
+| probe | `probe-syn`: syn without its grammar | `probe-compat`, in `bench/cases/`: the facade in `compat/`, which has no grammar |
 
 `args-syn` needs `full` because some attributes accept any expression.
 
@@ -47,16 +47,20 @@ The ports always have open enums, so `deser-syn` turns them on too, which needs
 syn's `full` feature. They are off by default in the released derive. The
 results do not compare with that smaller build, because it does less.
 
-The winnow-args cases stay on 0.6.5 until `args-a` and `args-b` have the
+The winnow-args cases stay on 0.6.5 until `args-b` has the
 features that 0.6.6 added. Comparing different features would not be fair.
 
 ### Where the ports come from
 
-`args-a`, `args-b` and `deser-b` started as copies of the ports in the
-`deserde-test` repository at `3740ee9`. The source files are the same, except
-that each deser case has a new `src/lib.rs`, which joins the library and its
-macros in one crate. These copies are the ones that are measured. A change here
-also has to pass the derive's full test suite.
+`args-b` and `deser-b` started as copies of the ports in the `deserde-test`
+repository at `3740ee9`, with a new `src/lib.rs` for deser-b that joins the
+library and its macros in one crate. thiserror-b and miette-b were ported here.
+The bench copies each port's `src/` and manifest from `ports/`, so its tests in
+`tests/` are not part of what is measured. A change to a port also has to pass
+the derive's full test suite.
+
+The first ports, args-a and deser-a, read attributes by hand. They were retired
+once the grammar-based ports covered what they tested; git has them.
 
 To work on a case, use the workspace in this directory, for example
 `cargo check -p args-b`.

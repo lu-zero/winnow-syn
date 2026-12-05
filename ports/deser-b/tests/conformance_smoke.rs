@@ -4,9 +4,9 @@
 //! The full directory walker lives in `conformance.rs`; this file is kept
 //! independent of that checkout so the basic surface stays pinned everywhere.
 
-use deser_derive_winnow::deser_attrs::{DeserAttrs, Level};
+use crate::deser_attrs::{DeserAttrs, Level};
 use winnow_syn::derive::derive_input;
-use winnow_syn::error::{render, render_result, same_span, Spanned};
+use winnow_syn::error::{Spanned, render, render_result, same_span};
 use winnow_syn::{Span, TokenStream};
 
 /// Attribute bodies copied verbatim from deser 0.10.2's tests and derive docs.

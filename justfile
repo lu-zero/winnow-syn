@@ -8,10 +8,12 @@ export PYTHONDONTWRITEBYTECODE := "1"
 default:
     @just --list
 
-# Check the formatting, test the whole workspace, and check the benchmark cases
+# Check the formatting, test the library and the ports, and check the benchmark cases
 check:
     cargo fmt --all --check
     cargo test --locked --workspace
+    cargo fmt --all --check --manifest-path ports/Cargo.toml
+    cargo test --locked --manifest-path ports/Cargo.toml --workspace
     cargo check --locked --manifest-path bench/Cargo.toml --workspace
 
 # Compare with syn on the crates in a cargo registry directory, such as ~/.cargo/registry/src/index.crates.io-*

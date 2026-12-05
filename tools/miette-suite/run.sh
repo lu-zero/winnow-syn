@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs miette 7.6.0's tests, doc tests and examples with bench/cases/miette-b,
+# Runs miette 7.6.0's tests, doc tests and examples with ports/miette-b,
 # and compares what it generates and reports with the released derive, also on
 # the edge cases in accepted.rs and rejected.rs.
 #
@@ -13,7 +13,7 @@ set -eu
 work=${1:?usage: run.sh WORK_DIR [MIETTE_GIT_DIR]}
 repo=${2:-$HOME/Sources/miette}
 here=$(cd "$(dirname "$0")" && pwd)
-port=$(cd "$here/../../bench/cases/miette-b" && pwd)
+port=$(cd "$here/../../ports/miette-b" && pwd)
 [ ! -e "$work" ] || { echo "$work exists; give a new directory" >&2; exit 1; }
 
 mkdir -p "$work/released" "$work/port"

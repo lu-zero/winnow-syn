@@ -5,13 +5,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "cases/args-a",
-    "cases/args-b",
-    "cases/deser-a",
-    "cases/deser-b",
-    "cases/miette-b",
     "cases/probe-compat",
     "cases/probe-syn",
-    "cases/thiserror-b",
     "runtime",
 ]

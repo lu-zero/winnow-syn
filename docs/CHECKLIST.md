@@ -33,18 +33,18 @@ Legend: `[x]` done, tested · `[~]` partial · `[ ]` not yet.
 - [~] syn facade, stage 2: `parse_macro_input!` is done; there is no grammar
       yet. The probe in [bench/RESULTS.md](../bench/RESULTS.md) compares it with
       the same part of syn. See [SYN-FACADE.md](./SYN-FACADE.md).
-- [ ] Ports: update `args-syn`, `args-a` and `args-b` to winnow-args 0.6.6. Its
-      new features and a changed internal trait keep `args-a` and `args-b` from
+- [ ] Ports: update `args-syn` and `args-b` to winnow-args 0.6.6. Its
+      new features and a changed internal trait keep `args-b` from
       building with it. Also test a const parameter default, which `args-syn`
       changes.
 - [ ] Helper attributes that are not a list of entries, such as thiserror's
       `#[error("…")]`: the whole input is rejected. See
       [ROADMAP.md](./ROADMAP.md), which also has the next ports.
 - [ ] Attribute forms that syn rejects: of 108 that were tried with the
-      winnow-args derive, 21 are still accepted by `args-a` or `args-b`. For
+      winnow-args derive, 21 were still accepted by `args-a` or `args-b` (args-a is retired). For
       example, `long("x")` is read as `long`, which loses the name.
-- [ ] The deser conformance test is reported as passed when the deser checkout
-      is missing, and only needs one attribute and one item to parse.
+- [ ] deser-b's conformance test is reported as passed when `DESER_SRC` does not
+      name a deser checkout, and only needs one attribute and one item to parse.
 - [x] Semantics and codegen: direction filtering, level/kind validation,
       forwarding checks, `Self`/cycle checks, `_` rewriting, `default`/`repr`
       transforms, `rename_all`, `Spanned` helpers, a 17-case compile-fail
@@ -145,7 +145,7 @@ it has a test and a call site that uses it.
 - [ ] **Diagnostics with context.** `SpanError` mixes a static `expected` with
       an Optional owned message; add structured labels/`StrContext`, a
       `combine`-style multi-error path and consistent token spans, and move
-      `Diagnostics` out of `deser-derive` if it is generally useful.
+      `Diagnostics` out of `deser-b` if it is generally useful.
 - [ ] **Literal and escape fidelity.** Retire non-decoding `MetaItem::value_str()`, and make
       `Spanned for MetaItem` report the whole item rather than the key.
 - [ ] **Typed accessors at expression boundaries.** Cast types, item
@@ -153,7 +153,7 @@ it has a test and a call site that uses it.
       accessors without forcing callers to reparse tokens.
 - [ ] **Feature boundaries.** Fix `--no-default-features`, which does not
       build because `lib.rs` always needs `winnow/parser`. Document what each feature gate enables, keep
-      `deser_attrs` in `deser-derive`, and verify a la carte builds in CI.
+      `deser_attrs` in `deser-b`, and verify a la carte builds in CI.
 - [ ] **Cookbook and Rosetta coverage.** Add short examples for the common
       derive tasks and keep the syn → winnow-syn translation table current.
 - [ ] **Rustdoc.** Some older public items have no doc comment. `cargo doc`
@@ -183,7 +183,7 @@ changes the harness.
       for the benchmark only)
 - [x] Features are a la carte: `attrs`, `meta`, `expr`, `types`, `paths`,
       `generics`, `derive`, `pat`, `item`, `diagnostics`, `full`; a proc macro
-      can compile only `attrs`. `deser_attrs` is a module of `deser-derive`,
+      can compile only `attrs`. `deser_attrs` is a module of `deser-b`,
       not a feature of this crate
 
 ### Attributes (the `attr.rs` surface)
@@ -246,8 +246,8 @@ changes the harness.
 
 ### Verification
 
-- [x] 136 unit tests in `src/`, 18 tests against syn, plus 63 in `deser-derive/src/` covering the
-      surface above
+- [x] Unit tests in `src/` and tests against syn in `tests/`; deser-b's `src/` and `tests/` cover
+      its attributes
 - [x] `examples/show.rs` dumps a parsed struct; `examples/bench.rs` compares
       with syn
 - [x] `size-demo/` shows the cost of features: `attrs` only vs `full`
@@ -382,7 +382,7 @@ not mean equal coverage: the variants differ, and ours include `Opaque`.
 
 syn also has `parse_quote!`, `Punctuated`, lookahead, visitors, `extra-traits`
 and `syn::File`, keeps every token and span, and combines errors. winnow-syn
-has none of those; its `deser-derive` crate adds deser's own rules.
+has none of those; its `deser-b` port adds deser's own rules.
 
 ## Attribute dependency map
 

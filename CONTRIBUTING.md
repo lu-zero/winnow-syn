@@ -36,11 +36,12 @@ where we are.
 | path | what it is |
 |---|---|
 | `src/` | the library: tokens, the Rust grammar, attributes, errors and emission |
-| `deser-derive/` | the deser derive built on the library |
+| `ports/` | derives ported from syn to the library, in their own workspace: args-b, deser-b, thiserror-b, miette-b |
 | `compat/` | a syn 3 facade to help with migration; it does not use the library |
 | `compat/compiler-check/` | compares the facade with syn inside rustc |
 | `tools/syn-compare/` | compares the library with syn on real code |
-| `bench/` | the benchmark, in its own workspace, with everything it builds |
+| `bench/` | the benchmark, in its own workspace; it builds the ports against the released derives |
+| `skills/port-syn-derive/` | how to port a derive, with the syn → winnow-syn map and the commands to compare |
 | `size-demo/`, `examples/` | small demonstrations |
 | `docs/` | [`CHECKLIST.md`](./docs/CHECKLIST.md) is the current status; the rest is design notes and history |
 
@@ -114,7 +115,7 @@ Run `just` to list the recipes.
 ## Other projects' code
 
 Do not copy code from syn, deser, winnow-args or any other project into the
-library, `deser-derive` or `compat`. Reading it to learn how it behaves is fine.
+library, the ports or `compat`. Reading it to learn how it behaves is fine.
 
 The benchmark also builds the released deser and winnow-args derives. Cargo
 fetches them, and checks them against `bench/Cargo.lock`. Changes to them are

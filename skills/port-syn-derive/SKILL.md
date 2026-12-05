@@ -31,7 +31,7 @@ From the skill's directory:
   before writing the first module.
 - winnow-syn's crate documentation (`cargo doc -p winnow-syn --open`): the
   example derive at the top, and every type and parser.
-- The ports in winnow-syn's repository, `bench/cases/*-b`: miette-b and
+- The ports in winnow-syn's repository, `ports/`: miette-b and
   args-b read attributes with grammars, thiserror-b mostly by hand. Their
   modules follow the originals', so they can be read side by side.
 - The `winnow-1` skill, if available, for winnow's combinators and errors.

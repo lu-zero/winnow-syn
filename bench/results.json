@@ -72,77 +72,6 @@
      2.5073888720944524
     ]
    },
-   "args-a": {
-    "parser_cpu": [
-     1.474392,
-     1.463916,
-     1.468422,
-     1.458254,
-     1.462642,
-     1.463334,
-     1.4635259999999999
-    ],
-    "derive_cpu": [
-     2.882692,
-     2.8711100000000003,
-     2.870121,
-     2.866115,
-     2.8737939999999997,
-     2.882412,
-     2.8753830000000002
-    ],
-    "clean_cpu": [
-     5.177383000000001,
-     5.155654,
-     5.156461,
-     5.137962,
-     5.153611,
-     5.160679,
-     5.155634
-    ],
-    "clean_wall": [
-     3.566365107893944,
-     3.5528770899400115,
-     3.5541615469846874,
-     3.542899918043986,
-     3.5477394219487906,
-     3.562757160048932,
-     3.5529875510837883
-    ],
-    "code_kib": [
-     1776.671875
-    ],
-    "stripped_kib": [
-     2643.5234375
-    ],
-    "expand_cpu": [
-     0.7062120000000001,
-     0.704222,
-     0.703884,
-     0.702699,
-     0.7021949999999999,
-     0.707702,
-     0.705977
-    ],
-    "rebuild_cpu": [
-     2.905725,
-     2.916481,
-     2.909509,
-     2.907013,
-     2.892527,
-     2.901611,
-     2.903194
-    ],
-    "rebuild_wall": [
-     2.3768047080375254,
-     2.3883540199603885,
-     2.381782134063542,
-     2.3808964418713003,
-     2.3631186871789396,
-     2.3713682361412793,
-     2.3736897469498217
-    ]
-   },
    "args-b": {
     "parser_cpu": [
      1.3518630000000003,
@@ -283,77 +212,6 @@
      1.8167003160342574,
      1.8019174409564584,
      1.8084809470456094
-    ]
-   },
-   "deser-a": {
-    "parser_cpu": [
-     1.7959870000000002,
-     1.7914590000000001,
-     1.7964099999999998,
-     1.7980910000000003,
-     1.785823,
-     1.796058,
-     1.790511
-    ],
-    "derive_cpu": [
-     2.211994,
-     2.203356,
-     2.207059,
-     2.214554,
-     2.198932,
-     2.2020530000000003,
-     2.210771
-    ],
-    "clean_cpu": [
-     4.833146,
-     4.814721,
-     4.823375,
-     4.827427,
-     4.800689,
-     4.819659,
-     4.8201089999999995
-    ],
-    "clean_wall": [
-     3.2516699549742043,
-     3.2383884189184755,
-     3.2480776668526232,
-     3.2573220289777964,
-     3.2293924598488957,
-     3.2455992749892175,
-     3.244483459042385
-    ],
-    "code_kib": [
-     1566.90625
-    ],
-    "stripped_kib": [
-     2262.671875
-    ],
-    "expand_cpu": [
-     1.3775169999999999,
-     1.384193,
-     1.385692,
-     1.3859320000000002,
-     1.37762,
-     1.3819240000000002,
-     1.384171
-    ],
-    "rebuild_cpu": [
-     2.231233,
-     2.23325,
-     2.232413,
-     2.231728,
-     2.240074,
-     2.2326300000000003,
-     2.242044
-    ],
-    "rebuild_wall": [
-     1.8194692328106612,
-     1.8188932249322534,
-     1.8239634919445962,
-     1.8226447738707066,
-     1.8305506389588118,
-     1.8216920420527458,
-     1.8247522020246834
     ]
    },
    "deser-b": {
@@ -926,77 +784,6 @@
      2.4595782009419054
     ]
    },
-   "args-a": {
-    "parser_cpu": [
-     1.442564,
-     1.4415580000000001,
-     1.437314,
-     1.437173,
-     1.436037,
-     1.434999,
-     1.434925
-    ],
-    "derive_cpu": [
-     2.8101279999999997,
-     2.81388,
-     2.813228,
-     2.809549,
-     2.812221,
-     2.8160619999999996,
-     2.8102500000000004
-    ],
-    "clean_cpu": [
-     4.999924999999999,
-     5.006334,
-     5.003621,
-     5.002193,
-     4.995671000000001,
-     4.999567,
-     4.9911769999999995
-    ],
-    "clean_wall": [
-     3.4856864030007273,
-     3.486766138114035,
-     3.487065000925213,
-     3.485148415900767,
-     3.477455493994057,
-     3.488618020899594,
-     3.4755221479572356
-    ],
-    "code_kib": [
-     1732.140625
-    ],
-    "stripped_kib": [
-     2515.5234375
-    ],
-    "expand_cpu": [
-     0.687731,
-     0.688005,
-     0.690063,
-     0.6943269999999999,
-     0.6865819999999999,
-     0.687187,
-     0.6892389999999999
-    ],
-    "rebuild_cpu": [
-     2.854841,
-     2.84383,
-     2.8459779999999997,
-     2.842391,
-     2.846138,
-     2.84178,
-     2.851114
-    ],
-    "rebuild_wall": [
-     2.34749816195108,
-     2.3258888369891793,
-     2.3289171170908958,
-     2.326338103041053,
-     2.330014070030302,
-     2.318114854162559,
-     2.3285251311026514
-    ]
-   },
    "args-b": {
     "parser_cpu": [
      1.3270600000000001,
@@ -1137,77 +924,6 @@
      1.7725279729347676,
      1.7768717310391366,
      1.7630322880577296
-    ]
-   },
-   "deser-a": {
-    "parser_cpu": [
-     1.758793,
-     1.7673960000000002,
-     1.7584330000000001,
-     1.755779,
-     1.77009,
-     1.759059,
-     1.769034
-    ],
-    "derive_cpu": [
-     2.16126,
-     2.15081,
-     2.149102,
-     2.157366,
-     2.16099,
-     2.153268,
-     2.15343
-    ],
-    "clean_cpu": [
-     4.672051,
-     4.670197,
-     4.657274999999999,
-     4.665006,
-     4.689354,
-     4.662537,
-     4.6716050000000005
-    ],
-    "clean_wall": [
-     3.180714378133416,
-     3.189088227925822,
-     3.1776904379948974,
-     3.1779342419467866,
-     3.1981554680969566,
-     3.1757297918666154,
-     3.1921488689258695
-    ],
-    "code_kib": [
-     1524.65625
-    ],
-    "stripped_kib": [
-     2198.671875
-    ],
-    "expand_cpu": [
-     1.360118,
-     1.362806,
-     1.366231,
-     1.37184,
-     1.372798,
-     1.36563,
-     1.358848
-    ],
-    "rebuild_cpu": [
-     2.187146,
-     2.1909050000000003,
-     2.1800369999999996,
-     2.1837649999999997,
-     2.1900169999999997,
-     2.180046,
-     2.190403
-    ],
-    "rebuild_wall": [
-     1.784560170955956,
-     1.7861868729814887,
-     1.7761912220157683,
-     1.7796509268227965,
-     1.785193060990423,
-     1.776034640148282,
-     1.7872669270727783
     ]
    },
    "deser-b": {
@@ -1780,77 +1496,6 @@
      8.556047219084576
     ]
    },
-   "args-a": {
-    "parser_cpu": [
-     7.216823999999999,
-     7.221894,
-     7.239975,
-     7.233579,
-     7.219244,
-     7.244740999999999,
-     7.242813
-    ],
-    "derive_cpu": [
-     13.555366,
-     13.563373,
-     13.531137000000001,
-     13.564323,
-     13.539535,
-     13.612454999999999,
-     13.539121
-    ],
-    "clean_cpu": [
-     22.989998999999997,
-     23.002919,
-     22.986763,
-     23.003178000000002,
-     22.965857,
-     23.076774999999998,
-     22.996928
-    ],
-    "clean_wall": [
-     8.621764407027513,
-     8.701003072084859,
-     8.679206664906815,
-     8.68060740409419,
-     8.624086817028001,
-     8.660669201053679,
-     8.684883219888434
-    ],
-    "code_kib": [
-     1166.75
-    ],
-    "stripped_kib": [
-     1619.5234375
-    ],
-    "expand_cpu": [
-     0.499863,
-     0.502334,
-     0.5012639999999999,
-     0.49912799999999996,
-     0.501552,
-     0.49937499999999996,
-     0.500544
-    ],
-    "rebuild_cpu": [
-     13.561949,
-     13.610501,
-     13.591156000000002,
-     13.569543000000001,
-     13.589080000000001,
-     13.562071,
-     13.568679999999999
-    ],
-    "rebuild_wall": [
-     6.323986102128401,
-     6.359870076179504,
-     6.38021264388226,
-     6.3296836169902235,
-     6.351759189041331,
-     6.354314862051979,
-     6.363839867990464
-    ]
-   },
    "args-b": {
     "parser_cpu": [
      5.398306000000001,
@@ -1991,77 +1636,6 @@
      4.111858306918293,
      4.118797737872228,
      4.085262774955481
-    ]
-   },
-   "deser-a": {
-    "parser_cpu": [
-     9.862836,
-     9.897929999999999,
-     9.867114,
-     9.930565999999999,
-     9.863102,
-     10.02972,
-     9.875654
-    ],
-    "derive_cpu": [
-     10.858075,
-     10.869917000000001,
-     10.872629,
-     10.852265000000001,
-     10.873321,
-     10.874041,
-     10.862832
-    ],
-    "clean_cpu": [
-     22.927643,
-     22.993242000000002,
-     22.952152,
-     23.00068,
-     22.941877,
-     23.1565,
-     22.950812
-    ],
-    "clean_wall": [
-     6.864037009188905,
-     6.851175258867443,
-     6.867623117053881,
-     6.88762498088181,
-     6.914345313096419,
-     6.945497605018318,
-     6.861468696035445
-    ],
-    "code_kib": [
-     1252.296875
-    ],
-    "stripped_kib": [
-     1750.671875
-    ],
-    "expand_cpu": [
-     1.126297,
-     1.1240539999999999,
-     1.119498,
-     1.11586,
-     1.122017,
-     1.120327,
-     1.1227019999999999
-    ],
-    "rebuild_cpu": [
-     10.902436,
-     10.872825,
-     10.880607000000001,
-     10.896031,
-     10.853824,
-     10.940686,
-     10.88326
-    ],
-    "rebuild_wall": [
-     3.887718989048153,
-     3.8891677281353623,
-     3.954168386058882,
-     3.888849563896656,
-     3.88748616585508,
-     3.9276675761211663,
-     3.886228389106691
     ]
    },
    "deser-b": {
@@ -2566,10 +2140,8 @@
  "dylibs": {
   "dev": {
    "args-syn": "7a158a1714eabc44d5792172d04a884d51a75c039bad99e4ea344fbd5f32c7fc",
-   "args-a": "3dd9ecab0cb26f7178a9d483db47339ec8738b5929dd1f135123b29766f2d532",
    "args-b": "c86bad9e22f8a9201b0d320ae62f3be3c55a9c50d2d0dd74a357b3a8ea752174",
    "deser-syn": "54411e0c07ad8db9753d269c06be97b767ac42e0b9f9387cf12e5c259e3597e0",
-   "deser-a": "29a35c14add16a543950c5d923abec1e797ce69f8f7543e82f895eeb10216f2b",
    "deser-b": "8f47c5e8e923fef40095e9e25bf2024ce533e945a2b44e45c48a1d3e9c2a1c85",
    "thiserror-syn": "6c3b16c5d1b6f3655c2aa69ce37895bc2fd590252546f22afdd50ca6e672763d",
    "thiserror-b": "60d0043117520495fe49c79992409efc8c35158853de462ea1f1132f5979bfcd",
@@ -2580,10 +2152,8 @@
   },
   "release": {
    "args-syn": "fab6121f8f7719b33b05913adc2a39e94a5c74da0707bdc6badd3462f42a87aa",
-   "args-a": "86d62d0cc0ebc5772a235fbb76b28e77cae2bb06a0e1309f1ec79cd0c1d259e7",
    "args-b": "d5de8a4f50df53db308a76e5c21ffc46d5390d23e853d0cddd4e678fea22261b",
    "deser-syn": "40ea5cb93145543647f05a1f84bc94e3389ec29d17b08cb11969b2667fc3d9b8",
-   "deser-a": "a525446775ce1f764216ea8f0dab49e336258f74846d36cd5ec633a615c6d06f",
    "deser-b": "dda73a76ba41c9e861006699aba182a707e23a130e7e00a1e7fcf0e4ebe6a17c",
    "thiserror-syn": "9c605da9e8ee5591da8553976448533f535304682ceb012609e78142d2291a95",
    "thiserror-b": "21068e23c3d96bf2472cbc8d3c22dd7e9afbe455e421ff6bc1314c0aaa8d2595",
@@ -2594,10 +2164,8 @@
   },
   "optimized": {
    "args-syn": "d090a276bbc97e9e4bb018281cba84c490f3944c9e0dcb171f7e2d03d8c857de",
-   "args-a": "cd9c0ab6af7b2440be1f27fb3afc34622760fdbdc192bc0428aab89e5409f84d",
    "args-b": "0a4dec3315efbff9fc94043f4237767a853b53bb3315f33561b7848e845f2bfc",
    "deser-syn": "28c9efe29bcc3e3a8b2553cafb9e760a1e2f7ab433aa94994465041e7f3780b4",
-   "deser-a": "16b2e06e3095ff5ef7e5594f7faf51d70f312ce3b1dae5942fc18932886e8037",
    "deser-b": "6391da9a599e37448f60d26151bc28ca6a058ba44391e328d37bc48337b0a8f0",
    "thiserror-syn": "ae9753e1fc7d40c97ee88b8d228302dbbc61219d0cecc8f3c8bb1194911d2203",
    "thiserror-b": "c9fde8128e8b4db5b4890705995dd4c89077a7c4095d4923032e5e554ceb66ff",
@@ -2691,99 +2259,6 @@
      "cfgs": []
     }
    ],
-   "args-a": [
-    {
-     "name": "unicode_ident",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "proc_macro2",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": [
-      "proc_macro_span_file",
-      "proc_macro_span_location",
-      "wrap_proc_macro"
-     ]
-    },
-    {
-     "name": "quote",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "alloc",
-      "parser",
-      "std"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow_syn",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "attrs",
-      "derive",
-      "diagnostics",
-      "expr",
-      "generics",
-      "paths",
-      "types"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "derive_under_test",
-     "type": "proc-macro",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "app",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    }
-   ],
    "args-b": [
     {
      "name": "unicode_ident",
@@ -2955,105 +2430,6 @@
       "default",
       "open-enums"
      ],
-     "cfgs": []
-    },
-    {
-     "name": "app",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    }
-   ],
-   "deser-a": [
-    {
-     "name": "unicode_ident",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "proc_macro2",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": [
-      "proc_macro_span_file",
-      "proc_macro_span_location",
-      "wrap_proc_macro"
-     ]
-    },
-    {
-     "name": "quote",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "alloc",
-      "parser",
-      "std"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow_syn",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "attr-values",
-      "attrs",
-      "default",
-      "derive",
-      "diagnostics",
-      "expr",
-      "full",
-      "generics",
-      "item",
-      "meta",
-      "pat",
-      "paths",
-      "types"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "derive_under_test",
-     "type": "proc-macro",
-     "edition": "2021",
-     "features": [],
      "cfgs": []
     },
     {
@@ -3754,99 +3130,6 @@
      "cfgs": []
     }
    ],
-   "args-a": [
-    {
-     "name": "unicode_ident",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "proc_macro2",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": [
-      "proc_macro_span_file",
-      "proc_macro_span_location",
-      "wrap_proc_macro"
-     ]
-    },
-    {
-     "name": "quote",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "alloc",
-      "parser",
-      "std"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow_syn",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "attrs",
-      "derive",
-      "diagnostics",
-      "expr",
-      "generics",
-      "paths",
-      "types"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "derive_under_test",
-     "type": "proc-macro",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "app",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    }
-   ],
    "args-b": [
     {
      "name": "unicode_ident",
@@ -4018,105 +3301,6 @@
       "default",
       "open-enums"
      ],
-     "cfgs": []
-    },
-    {
-     "name": "app",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    }
-   ],
-   "deser-a": [
-    {
-     "name": "unicode_ident",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "proc_macro2",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": [
-      "proc_macro_span_file",
-      "proc_macro_span_location",
-      "wrap_proc_macro"
-     ]
-    },
-    {
-     "name": "quote",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "alloc",
-      "parser",
-      "std"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow_syn",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "attr-values",
-      "attrs",
-      "default",
-      "derive",
-      "diagnostics",
-      "expr",
-      "full",
-      "generics",
-      "item",
-      "meta",
-      "pat",
-      "paths",
-      "types"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "derive_under_test",
-     "type": "proc-macro",
-     "edition": "2021",
-     "features": [],
      "cfgs": []
     },
     {
@@ -4817,99 +4001,6 @@
      "cfgs": []
     }
    ],
-   "args-a": [
-    {
-     "name": "unicode_ident",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "alloc",
-      "parser",
-      "std"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "quote",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "proc_macro2",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": [
-      "proc_macro_span_file",
-      "proc_macro_span_location",
-      "wrap_proc_macro"
-     ]
-    },
-    {
-     "name": "winnow_syn",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "attrs",
-      "derive",
-      "diagnostics",
-      "expr",
-      "generics",
-      "paths",
-      "types"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "derive_under_test",
-     "type": "proc-macro",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "app",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    }
-   ],
    "args-b": [
     {
      "name": "unicode_ident",
@@ -5081,105 +4172,6 @@
       "default",
       "open-enums"
      ],
-     "cfgs": []
-    },
-    {
-     "name": "app",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    }
-   ],
-   "deser-a": [
-    {
-     "name": "unicode_ident",
-     "type": "lib",
-     "edition": "2021",
-     "features": [],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "build_script_build",
-     "type": "bin",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "winnow",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "alloc",
-      "parser",
-      "std"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "quote",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "proc_macro2",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "default",
-      "proc-macro"
-     ],
-     "cfgs": [
-      "proc_macro_span_file",
-      "proc_macro_span_location",
-      "wrap_proc_macro"
-     ]
-    },
-    {
-     "name": "winnow_syn",
-     "type": "lib",
-     "edition": "2021",
-     "features": [
-      "attr-values",
-      "attrs",
-      "default",
-      "derive",
-      "diagnostics",
-      "expr",
-      "full",
-      "generics",
-      "item",
-      "meta",
-      "pat",
-      "paths",
-      "types"
-     ],
-     "cfgs": []
-    },
-    {
-     "name": "derive_under_test",
-     "type": "proc-macro",
-     "edition": "2021",
-     "features": [],
      "cfgs": []
     },
     {
@@ -5966,15 +4958,6 @@
    "syn-3.0.6": "bae829f731ccf9c238649943e8a1fb2112273a068310097aa42df93920c132b1",
    "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d"
   },
-  "args-a": {
-   "args-a": "320f8ebab45a94a5c96c29ad07df6e45f0fb6989872d5f280cb00c4b2dedf342",
-   "memchr-2.8.3": "c06763af1cf85e7718843145f021878ecf22d4198fab924de5e0510c2d28cef9",
-   "proc-macro2-1.0.107": "f22d4c83f7bc4560cf4466e3613ebcf7a27dc08449e9ac21a097f4f8342911df",
-   "quote-1.0.47": "aab9bec2950c1fa98957045d51d6eef1dd7d770629199ec78bcf008051d3bb65",
-   "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d",
-   "winnow-1.0.5": "dee58b7e90de9b5a3652beae86e74b644a51bb8f4159ad15225af830ae017dc9",
-   "winnow-syn": "1af8b90928a97c9b9511901da999840d4050bcdb80af3192132c3a85bcfaf1b9"
-  },
   "args-b": {
    "args-b": "14e6732acae5966115d6f938ca484aa419663e50b04ac4bcf63b0ca7607dc5ca",
    "memchr-2.8.3": "c06763af1cf85e7718843145f021878ecf22d4198fab924de5e0510c2d28cef9",
@@ -5990,15 +4973,6 @@
    "quote-1.0.47": "aab9bec2950c1fa98957045d51d6eef1dd7d770629199ec78bcf008051d3bb65",
    "syn-3.0.6": "bae829f731ccf9c238649943e8a1fb2112273a068310097aa42df93920c132b1",
    "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d"
-  },
-  "deser-a": {
-   "deser-a": "3d44e46a042f6d9dc202dfcb3ac385d46de3538d53df1bd301a95a11c8094afc",
-   "memchr-2.8.3": "c06763af1cf85e7718843145f021878ecf22d4198fab924de5e0510c2d28cef9",
-   "proc-macro2-1.0.107": "f22d4c83f7bc4560cf4466e3613ebcf7a27dc08449e9ac21a097f4f8342911df",
-   "quote-1.0.47": "aab9bec2950c1fa98957045d51d6eef1dd7d770629199ec78bcf008051d3bb65",
-   "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d",
-   "winnow-1.0.5": "dee58b7e90de9b5a3652beae86e74b644a51bb8f4159ad15225af830ae017dc9",
-   "winnow-syn": "1af8b90928a97c9b9511901da999840d4050bcdb80af3192132c3a85bcfaf1b9"
   },
   "deser-b": {
    "deser-b": "00f22d67f523c19b80d4ae4119ebd15ccd409fe7edf217d1a840d7742592ef47",

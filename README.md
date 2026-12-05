@@ -76,17 +76,14 @@ end-to-end comparison.
 `size-demo/` has two proc-macro crates with different feature sets. They show
 how to leave out whole grammar layers. They are not a benchmark.
 
-## Derive ports A and B
+## Ported derives
 
-Both ports use this crate, but through different API surfaces:
-
-- **A** — winnow-syn behind a compatibility layer: `args_syn.rs` in the args
-  derive, the `crate::attrs`/`crate::ty` re-exports in `deser-derive-winnow`.
-- **B** — native use of winnow-syn's AST and `emit` API:
-  `winnow-args-derive-wsyn` and `deser-derive-wsyn`, with no shim.
-
-Both are in [`bench/cases`](bench/README.md), next to the syn derives that they
-are compared with.
+[`ports/`](ports/Cargo.toml) has four derives ported from syn: winnow-args
+0.6.5 (`args-b`), deser 0.10.2 (`deser-b`), thiserror 2.0.21 (`thiserror-b`)
+and miette 7.6.0 (`miette-b`). They pass their crates' tests, and
+[`bench/`](bench/README.md) compares them with the released derives.
+[`skills/port-syn-derive`](skills/port-syn-derive/SKILL.md) says how to port
+another one.
 
 ## Limitations / next steps
 

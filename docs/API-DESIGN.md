@@ -63,12 +63,12 @@ think today; some still have to be checked.
 | A helper attribute has to be a list of entries, or the whole input is rejected. This affects 1,119 of 1,261 types that use `thiserror` and 1,424 in total. No port shows it, because their attributes are lists. See the [roadmap](./ROADMAP.md). | gap | open |
 | Every port has its own helpers to read entries. `args-b` has 15 for finding and reading them, such as `has_value`, `value_span` and `str_list`. | API | open |
 | `deser-b` has two sets of these helpers. `open_enum.rs` has its own for values, flags, duplicates, names and styles. | API, port | open |
-| An option that a port gets wrong can look like a missing one. `args-a` and `args-b` read `long("x")` as `long`. The [checklist](./CHECKLIST.md) counts the forms that syn rejects and a port accepts. | API, port | open |
+| An option that a port gets wrong can look like a missing one. `args-b` reads `long("x")` as `long`. The [checklist](./CHECKLIST.md) counts the forms that syn rejects and a port accepts. | API, port | open |
 | `deser-b` checks all attributes once, then reads them again when it generates code. `field_attrs` alone has 10 calls. Some calls replace an error with the default. | port, maybe API | open |
 | `args-b` splits lists with `split_commas`, and then parses each part. | API | open |
 | `deser-b` scans tokens for paths and generic arguments. | not checked | open |
 | `open_enum.rs` finds the parts of a trait or `impl` by scanning tokens and copies the rest. `item` can parse them, but whether it can write everything back has not been checked. | not checked | open |
-| None of the ports need the typed values in `meta.rs`. `args-a`, `args-b` and `deser-b` build without it. | not checked | open |
+| None of the ports need the typed values in `meta.rs`. `args-b` and `deser-b` build without it. | not checked | open |
 | `contains_ident` and `variant_name_tokens` are written twice in `deser-b`. | port | open |
 
 Their test suites did not find the first two. Comparing the ports with syn on
@@ -286,7 +286,7 @@ One message replaces the static `expected` and the optional owned `message`.
 Ranged emission stays automatic for whole meta items. `Spanned` covers all
 nodes, including the full span of a `MetaItem` and the spans of literal tokens.
 
-`deser-derive` and `deser-b` already have a `Diagnostics` that reports all
+`deser-b` already has a `Diagnostics` that reports all
 attribute errors together. Move it to the library only if the args ports can
 use it too.
 

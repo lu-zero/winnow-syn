@@ -3,25 +3,6 @@
 version = 4
 
 [[package]]
-name = "args-a"
-version = "1.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow-syn",
-]
-
-[[package]]
-name = "args-b"
-version = "1.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow",
- "winnow-syn",
-]
-
-[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -102,26 +83,6 @@ checksum = "d76d6df21374422dad94c9ee880dcb7b7038fa853d8c98677cc6d17b01866945"
 dependencies = [
  "deser-core",
  "deser-derive",
-]
-
-[[package]]
-name = "deser-a"
-version = "1.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow",
- "winnow-syn",
-]
-
-[[package]]
-name = "deser-b"
-version = "1.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow",
- "winnow-syn",
 ]
 
 [[package]]
@@ -279,16 +240,6 @@ dependencies = [
  "cfg-if",
  "miette-derive",
  "unicode-width",
-]
-
-[[package]]
-name = "miette-b"
-version = "7.6.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow",
- "winnow-syn",
 ]
 
 [[package]]
@@ -584,15 +535,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "thiserror-b"
-version = "2.0.21"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow-syn",
-]
-
-[[package]]
 name = "thiserror-impl"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -732,15 +674,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "winnow-syn"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "winnow",
 ]
 
 [[package]]

@@ -142,6 +142,17 @@ fn _quote_marker() -> proc_macro2::TokenStream {
     quote! {}
 }
 
+// In tests/, which the benchmark does not copy; here, because a proc-macro crate exports only macros.
+#[cfg(test)]
+#[path = "../tests/compile_fail.rs"]
+mod compile_fail;
+#[cfg(test)]
+#[path = "../tests/conformance.rs"]
+mod conformance;
+#[cfg(test)]
+#[path = "../tests/conformance_smoke.rs"]
+mod conformance_smoke;
+
 #[cfg(test)]
 mod tests {
     use super::*;
