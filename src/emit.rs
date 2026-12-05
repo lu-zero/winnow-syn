@@ -11,6 +11,10 @@ pub use expression::expr_tokens;
 mod pattern;
 #[cfg(feature = "pat")]
 pub use pattern::pat_tokens;
+#[cfg(feature = "item")]
+mod item;
+#[cfg(feature = "item")]
+pub use item::item_tokens;
 
 #[cfg(feature = "generics")]
 use crate::generics::{GenericParam, Generics, WherePredicate};

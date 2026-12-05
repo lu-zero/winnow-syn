@@ -16,8 +16,9 @@ types = ["winnow/parser", "attrs"]
 generics = ["types", "attrs"]
 derive = ["generics", "attrs"]
 pat = ["expr"]
+item = ["pat", "meta", "derive"]
 diagnostics = ["winnow/parser"]
-full = ["derive", "meta", "pat", "diagnostics", "attr-values"]
+full = ["derive", "meta", "pat", "item", "diagnostics", "attr-values"]
 
 [dependencies]
 winnow = { version = "=1.0.5", default-features = false, features = ["std"] }

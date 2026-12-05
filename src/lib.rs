@@ -15,7 +15,7 @@
 //! | `diagnostics` | [`error`] | `compile_error!` output, [`error::Spanned`] and span comparisons |
 //! | `meta` | [`meta`] | `cfg_attr`, doc comments and the older nested-meta API |
 //! | `attr-values` | [`attrs::expr`] | where an expression in an attribute ends, without parsing it |
-//! | `expr`, `pat` | [`expr`], [`pat`] | expressions and patterns |
+//! | `expr`, `pat`, `item` | [`expr`], [`pat`], [`item`] | expressions, patterns and items |
 //! | `full` (default) | | all of them |
 //!
 //! A derive usually needs `derive` and `diagnostics`.
@@ -498,6 +498,9 @@ pub mod expr;
 mod extent;
 #[cfg(feature = "generics")]
 pub mod generics;
+#[cfg(feature = "item")]
+#[allow(missing_docs)]
+pub mod item;
 #[cfg(any(feature = "attrs", feature = "expr"))]
 mod lit;
 // The older attribute API, until the derives use only attribute grammars.
