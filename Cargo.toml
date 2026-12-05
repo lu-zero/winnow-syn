@@ -10,13 +10,14 @@ default = ["full"]
 attrs = ["winnow/parser"]
 # Where an expression in an attribute ends, without parsing it.
 attr-values = ["attrs"]
+meta = ["attrs"]
 expr = ["winnow/parser", "types", "attrs"]
 types = ["winnow/parser", "attrs"]
 generics = ["types", "attrs"]
 derive = ["generics", "attrs"]
 pat = ["expr"]
 diagnostics = ["winnow/parser"]
-full = ["derive", "pat", "diagnostics", "attr-values"]
+full = ["derive", "meta", "pat", "diagnostics", "attr-values"]
 
 [dependencies]
 winnow = { version = "=1.0.5", default-features = false, features = ["std"] }

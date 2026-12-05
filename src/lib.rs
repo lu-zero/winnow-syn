@@ -13,6 +13,7 @@
 //! | `generics` | [`generics`] | generic parameters, bounds and `where` clauses |
 //! | `derive` | [`derive`](mod@derive) | [`derive::DeriveInput`]: structs, enums and unions, with fields and variants |
 //! | `diagnostics` | [`error`] | `compile_error!` output, [`error::Spanned`] and span comparisons |
+//! | `meta` | [`meta`] | `cfg_attr`, doc comments and the older nested-meta API |
 //! | `attr-values` | [`attrs::expr`] | where an expression in an attribute ends, without parsing it |
 //! | `expr`, `pat` | [`expr`], [`pat`] | expressions and patterns |
 //! | `full` (default) | | all of them |
@@ -499,6 +500,10 @@ mod extent;
 pub mod generics;
 #[cfg(any(feature = "attrs", feature = "expr"))]
 mod lit;
+// The older attribute API, until the derives use only attribute grammars.
+#[cfg(feature = "meta")]
+#[allow(missing_docs)]
+pub mod meta;
 #[cfg(feature = "pat")]
 #[allow(missing_docs)]
 pub mod pat;

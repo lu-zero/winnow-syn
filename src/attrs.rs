@@ -755,6 +755,13 @@ pub fn deser_meta(input: TokenStream) -> Result<Vec<MetaItem>> {
     parse_stream(input, meta_list)
 }
 
+#[cfg(feature = "meta")]
+pub use crate::meta::{
+    attr, attr_with_helpers, attrs, attrs_with_helpers, parse_attr, parse_attrs, parse_nested_meta,
+    Attr, AttrForm, AttrStyle, CfgAttr, MetaAtom, MetaValue, MetaValueCursor, MetaValueKind,
+    NestedMeta, NestedMetaKind,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
