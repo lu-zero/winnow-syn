@@ -1,7 +1,9 @@
 # winnow-syn
 
 Parsers for the Rust syntax that derive macros read, built with
-[winnow](https://crates.io/crates/winnow) on `proc_macro2` tokens.
+[winnow](https://crates.io/crates/winnow) on `proc_macro2` tokens. It builds
+with rustc 1.71 or newer (checked with 1.71.0 through 1.100.1); the benchmark
+pins rustc 1.100.0 for its numbers.
 
 > [!WARNING]
 > Not released yet. The API will change; there are no semver guarantees.
@@ -10,18 +12,22 @@ Parsers for the Rust syntax that derive macros read, built with
 ## Why
 
 A derive built on winnow-syn should be smaller and faster to build than the
-same derive on syn, with the same features, output and error messages.
-[bench/RESULTS.md](bench/RESULTS.md) says where we are, including where we are
-behind, and [bench/README.md](bench/README.md) how the comparison is kept fair.
+same derive on syn, with the same features and output, and the same error
+messages apart from the differences [docs/CHECKLIST.md](docs/CHECKLIST.md)
+records. [bench/RESULTS.md](bench/RESULTS.md) says where we are, including
+where we are behind, and [bench/README.md](bench/README.md) how the
+comparison is kept fair.
 
 The biggest win, not building syn at all, only comes when every proc macro in
 a build avoids it. Each derive still gets smaller and builds faster on its own.
 
 ## What it parses
 
-winnow-syn does not parse all of Rust. It parses derive input, the types and
-generics in it, and the helper attributes a derive defines. Each layer is a
-Cargo feature, so a derive only compiles what it uses:
+winnow-syn does not parse all of Rust: what a derive does not need — fn
+bodies, initializers, generic defaults — stays as tokens, parsed on demand.
+It parses derive input and the helper attributes a derive defines, and with
+the `full` feature the whole type, expression, pattern and item grammar.
+Each layer is a Cargo feature, so a derive only compiles what it uses:
 
 | feature | adds |
 |---|---|
@@ -41,14 +47,17 @@ A derive usually needs `derive` and `diagnostics`:
 winnow-syn = { git = "https://github.com/lu-zero/winnow-syn", default-features = false, features = ["derive", "diagnostics"] }
 ```
 
-`cargo doc --open` shows how to write a derive, with a complete example.
+The crate-level docs (`cargo doc --open`) walk through a complete example
+derive.
 
 ## Ported derives
 
-[`ports/`](ports/Cargo.toml) has four derives ported from syn: winnow-args
-0.6.5 (`args-b`), deser 0.10.2 (`deser-b`), thiserror 2.0.21 (`thiserror-b`)
-and miette 7.6.0 (`miette-b`). They pass their crates' tests, and the
-benchmark compares each with the released derive.
+[`ports/`](ports/Cargo.toml) has four derives ported from syn:
+winnow-args-derive 0.6.5 (`args-b`), deser-derive 0.10.2 (`deser-b`),
+thiserror-impl 2.0.21 (`thiserror-b`) and miette-derive 7.6.0 (`miette-b`).
+They pass their crates' tests — deser-b's conformance walk needs a deser
+checkout at `DESER_SRC` and skips without it — and `just bench` compares each
+with the released derive.
 [skills/port-syn-derive](skills/port-syn-derive/SKILL.md) says how to port
 another one, with a [syn → winnow-syn map](skills/port-syn-derive/references/rosetta.md)
 and a script that compares a port with the original.
@@ -59,6 +68,7 @@ and a script that compares a port with the original.
 |---|---|
 | `src/` | the library |
 | `tests/` | the library's tests, many against syn 3 |
+| `examples/` | `show` parses and prints a struct; `bench` times `derive_input` against syn |
 | `ports/` | the ported derives, in their own workspace |
 | `bench/` | the benchmark, in its own workspace |
 | `compat/` | a syn 3 facade, to help migrate; `compat/compiler-check` compares it with syn inside rustc |
@@ -72,8 +82,9 @@ The `history` branch has the plans and notes from before this layout.
 ## Checking
 
 ```sh
-just check          # formatting, the library's and the ports' tests, the benchmark cases
-just bench-quick    # one round of the benchmark, not saved
+just check              # formatting, the library's and the ports' tests, the benchmark cases
+just compare <registry> # no differences from syn on a cargo registry's crates
+just bench-quick        # one round of the benchmark, not saved
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules.
