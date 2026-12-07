@@ -4,22 +4,16 @@
 //! [`field_option`] and [`struct_option`], with the value parsers in
 //! `crate::grammar`.  No syn-shaped AST or parse-stream emulation is used here.
 
-#![allow(dead_code, unused_imports, unused_variables, unreachable_code)]
-
-use proc_macro2::{
-    Delimiter, Group as TokenGroup, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree,
-};
-use quote::{format_ident, quote, quote_spanned};
-use std::collections::HashSet;
+use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree};
+use quote::{format_ident, quote};
 use winnow_syn::attrs::{unquote, Attribute, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field as SynField, Fields};
-use winnow_syn::emit::{self, type_tokens};
-use winnow_syn::generics::Generics;
+use winnow_syn::emit::type_tokens;
 use winnow_syn::path::GenericArgs;
 use winnow_syn::ty::Type;
 use winnow_syn::TokenStream;
 
-use crate::common::{self, Error, Result};
+use crate::common::{self, Error, Result, DOC_LEFT_OUT};
 use crate::grammar::{
     self, entry_end, entry_span, expression, names, needs_group, needs_value, one_of, skip_value,
     text_of, text_only, ENV_READ, TEXT_EXPECTED,
@@ -31,10 +25,6 @@ use winnow_syn::attrs::list;
 use winnow_syn::attrs::{item_or, parens, parens_list, value_or};
 use winnow_syn::{SpanError, Tokens, P};
 
-thread_local! {
-    /// Doc comments the derive cannot read, warned about with a deprecated item.
-    static DOC_LEFT_OUT: std::cell::RefCell<Vec<Span>> = const { std::cell::RefCell::new(Vec::new()) };
-}
 const DEFAULT_AND_EXTERNAL: &str =
     "`default_subcommand` takes every word an `external` variant would take";
 
@@ -45,15 +35,6 @@ fn first_span(tokens: &TokenStream, fallback: Span) -> Span {
         .clone()
         .into_iter()
         .next()
-        .map(|tt| tt.span())
-        .unwrap_or(fallback)
-}
-
-fn end_span(tokens: &TokenStream, fallback: Span) -> Span {
-    tokens
-        .clone()
-        .into_iter()
-        .last()
         .map(|tt| tt.span())
         .unwrap_or(fallback)
 }
@@ -496,9 +477,6 @@ impl DeprecationDoc {
 /// The value object a field's attributes describe.
 struct Field {
     ident: Ident,
-    ty: Type,
-    ty_tokens: TokenStream2,
-    spec: Option<String>,
     kind: Kind,
     role: Role,
     delimiter: Option<u8>,
@@ -529,8 +507,6 @@ struct Field {
     help: String,
     long_help: String,
     heading: Option<String>,
-    surface: Option<String>,
-    available_if: Vec<String>,
     hide: bool,
     value_name: Option<String>,
     hint: Option<String>,
@@ -541,7 +517,6 @@ struct Field {
     display_order: Option<usize>,
     from_str: bool,
     parse_with: Option<TokenStream2>,
-    effect: Option<String>,
     negative_numbers: bool,
     hyphen_values: bool,
     require_equals: bool,
@@ -581,10 +556,6 @@ fn value_type(field: &Field) -> Option<Type> {
         Kind::Optional(ty) | Kind::Required(ty) | Kind::Many(ty) => Some(ty.clone()),
         Kind::Switch | Kind::Count(_) => None,
     }
-}
-
-fn choices_type(field: &Field) -> Option<Type> {
-    value_type(field).filter(|_| field.choices.is_none())
 }
 
 impl Field {
@@ -2242,8 +2213,6 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         long_help,
         heading,
         hide,
-        surface,
-        available_if,
         admonitions,
         hide_default_value,
         hide_env,
@@ -2252,7 +2221,6 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         parse_with,
         bool_value,
         value_names,
-        effect,
         conflicts,
         overrides,
         requires,
@@ -2645,9 +2613,6 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
     }
     Ok(Field {
         ident,
-        ty: f.ty.clone(),
-        ty_tokens: type_tokens(&f.ty),
-        spec,
         kind,
         role,
         delimiter,
@@ -2678,8 +2643,6 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         long_help: long_help.or_else(|| help.clone()).unwrap_or(doc_long_help),
         help: help.unwrap_or(doc_help),
         heading,
-        surface,
-        available_if,
         hide,
         value_name: if tristate { None } else { flag_value_name },
         hint,
@@ -2690,7 +2653,6 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         display_order,
         from_str,
         parse_with,
-        effect,
         negative_numbers,
         hyphen_values,
         require_equals,
@@ -3865,27 +3827,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
     let verbatim = common::flag(&input.attrs, "verbatim_doc_comment");
     let (doc_about, doc_long_about) = docs(&input.attrs, verbatim)?;
-    let about_text = options
-        .about
-        .as_ref()
-        .map_or_else(|| doc_about.clone(), |s| s.page(&doc_about));
-    let long_about_text = options
-        .long_about
-        .as_ref()
-        .map_or_else(|| doc_long_about.clone(), |s| s.page(&doc_long_about));
     let about = options.about.map_or_else(|| text(&doc_about), |s| s.help());
     let long_about = options
         .long_about
         .map_or_else(|| text(&doc_long_about), |s| s.help());
-    let (after_text, after_long_text) = (
-        options.after_help.page(""),
-        options.after_long_help.page(""),
-    );
     let (after_help, after_long_help) = (options.after_help.help(), options.after_long_help.help());
-    let (before_text, before_long_text) = (
-        options.before_help.page(""),
-        options.before_long_help.page(""),
-    );
     let (before_help, before_long_help) =
         (options.before_help.help(), options.before_long_help.help());
     let usage_text = options.usage.page("");
@@ -5700,27 +5646,5 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
 
         #flatten_impl
     };
-
-    let mut read = ENV_READ.with_borrow_mut(std::mem::take);
-    read.sort();
-    read.dedup();
-    let mut left_out = DOC_LEFT_OUT.with_borrow_mut(std::mem::take);
-    let mut seen = HashSet::new();
-    left_out.retain(|span| seen.insert(format!("{span:?}")));
-    let left_out = left_out.into_iter().map(|span| {
-        quote_spanned! {span=>
-            const _: () = {
-                #[deprecated(note = "help and the pages leave this doc comment out: \
-                    they read a string literal or `env!(\"VAR\")`")]
-                const DOC_COMMENT_LEFT_OUT: () = ();
-                DOC_COMMENT_LEFT_OUT
-            };
-        }
-    });
-    Ok(quote! {
-        #expanded
-        const _: ::core::option::Option<&str> = ::core::option_env!("WINNOW_ARGS_SPEC");
-        #(const _: &str = ::core::env!(#read);)*
-        #(#left_out)*
-    })
+    Ok(expanded)
 }

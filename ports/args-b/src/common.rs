@@ -7,7 +7,7 @@
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
 use quote::{quote, quote_spanned};
 use winnow_syn::attrs::Attribute;
-use winnow_syn::derive::{DeriveInput, Field, Variant};
+use winnow_syn::derive::DeriveInput;
 use winnow_syn::emit::apply_variant_style;
 use winnow_syn::ty::Type;
 use winnow_syn::SharedStr;
@@ -62,8 +62,37 @@ pub fn compile_error(err: Error) -> TokenStream2 {
     }
 }
 
+thread_local! {
+    /// Doc comments the derive cannot read, warned about with a deprecated item.
+    pub static DOC_LEFT_OUT: std::cell::RefCell<Vec<Span>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The expansion, or its error, and what tells Cargo to compile again when an
+/// `env!` read or `WINNOW_ARGS_SPEC` changes, or a doc comment was left out.
 pub fn finish(result: Result<TokenStream2>) -> TokenStream2 {
-    result.unwrap_or_else(compile_error)
+    let expanded = result.unwrap_or_else(compile_error);
+    let mut read = crate::grammar::ENV_READ.with_borrow_mut(std::mem::take);
+    read.sort();
+    read.dedup();
+    let mut left_out = DOC_LEFT_OUT.with_borrow_mut(std::mem::take);
+    let mut seen = std::collections::HashSet::new();
+    left_out.retain(|span| seen.insert(format!("{span:?}")));
+    let left_out = left_out.into_iter().map(|span| {
+        quote_spanned! {span=>
+            const _: () = {
+                #[deprecated(note = "help and the pages leave this doc comment out: \
+                    they read a string literal or `env!(\"VAR\")`")]
+                const DOC_COMMENT_LEFT_OUT: () = ();
+                DOC_COMMENT_LEFT_OUT
+            };
+        }
+    });
+    quote! {
+        #expanded
+        const _: ::core::option::Option<&str> = ::core::option_env!("WINNOW_ARGS_SPEC");
+        #(const _: &str = ::core::env!(#read);)*
+        #(#left_out)*
+    }
 }
 
 /// `#[arg(...)]` and `#[winnow_args(...)]`, qualified or bare.
@@ -77,24 +106,6 @@ pub fn ours_attrs<'a>(attrs: &'a [Attribute]) -> impl Iterator<Item = &'a Attrib
 
 pub fn flag(attrs: &[Attribute], name: &str) -> bool {
     crate::grammar::has_option(attrs, name)
-}
-
-/// First paragraph of the doc comments on an item.
-pub fn about(attrs: &[Attribute]) -> String {
-    let mut out = String::new();
-    for attr in attrs.iter().filter(|a| a.is_doc()) {
-        if let Some(text) = attr.doc_text() {
-            let text = text.trim();
-            if out.is_empty() && text.is_empty() {
-                continue;
-            }
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(text);
-        }
-    }
-    out.split("\n\n").next().unwrap_or("").to_string()
 }
 
 pub fn text(prose: &str) -> TokenStream2 {
@@ -200,36 +211,6 @@ pub fn is_type(ty: &Type, name: &str) -> bool {
     last_ident(ty).as_deref() == Some(name)
 }
 
-pub fn is_option(ty: &Type) -> bool {
-    is_type(ty, "Option")
-}
-
-pub fn is_vec(ty: &Type) -> bool {
-    is_type(ty, "Vec")
-}
-
 pub fn is_bool(ty: &Type) -> bool {
     is_type(ty, "bool")
-}
-
-pub fn type_name(ty: &Type) -> String {
-    winnow_syn::emit::type_tokens(ty)
-        .to_string()
-        .replace(' ', "")
-}
-
-pub fn field_name(field: &Field) -> String {
-    field
-        .ident
-        .as_ref()
-        .map(ToString::to_string)
-        .unwrap_or_default()
-}
-
-pub fn variant_span(variant: &Variant) -> Span {
-    variant.full_span()
-}
-
-pub fn field_span(field: &Field) -> Span {
-    field.full_span()
 }
