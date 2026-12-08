@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img">
+<title>winnow-syn release card</title>
+<!-- Rewrite the feature rows and the terminal snippet for each release, then `just release-card`. -->
+<rect width="1600" height="900" fill="#17181a"/>
+<rect x="0" y="0" width="1600" height="8" fill="#5fafaf"/>
+
+<text x="80" y="115" font-family="Helvetica, Arial, sans-serif" font-size="40" fill="#8a8a8a" letter-spacing="2">RELEASE</text>
+<text x="80" y="228" font-family="Helvetica, Arial, sans-serif" font-size="104" font-weight="700" fill="#e8eaec">winnow-syn</text>
+<text x="80" y="340" font-family="Helvetica, Arial, sans-serif" font-size="84" font-weight="700" fill="#5faf5f">{{VERSION}}</text>
+<text x="80" y="412" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#8a8a8a">Rust syntax parsers for derives, on winnow.</text>
+
+<text x="80" y="470" font-family="Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#5fafaf">What's new</text>
+<g font-family="Menlo, SF Mono, Monaco, monospace" font-size="26" fill="#5faf5f">
+  <text x="80" y="528">derive</text>
+  <text x="80" y="578">full</text>
+  <text x="80" y="628">compat</text>
+  <text x="80" y="678">ports/</text>
+</g>
+<g font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#8a8a8a">
+  <text x="450" y="528">the derive input path</text>
+  <text x="450" y="578">types, exprs, items, patterns</text>
+  <text x="450" y="628">a syn 3 facade, to migrate</text>
+  <text x="450" y="678">four derives, benchmarked</text>
+</g>
+
+<text x="80" y="820" font-family="Menlo, SF Mono, Monaco, monospace" font-size="26" fill="#8a8a8a">winnow-syn = { git = "https://github.com/lu-zero/winnow-syn" }</text>
+<text x="80" y="862" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#6a6a6a">github.com/lu-zero/winnow-syn</text>
+
+<rect x="880" y="90" width="640" height="700" rx="16" fill="#0f1011" stroke="#2a2c2f" stroke-width="2"/>
+<circle cx="912" cy="122" r="8" fill="#d75f5f"/><circle cx="940" cy="122" r="8" fill="#d7af5f"/><circle cx="968" cy="122" r="8" fill="#5faf5f"/>
+
+<g font-family="Menlo, SF Mono, Monaco, monospace" font-size="18" fill="#d8dadc">
+  <text x="912" y="200">let output = <tspan fill="#5faf87">expand</tspan>(quote! {</text>
+  <text x="912" y="236">    struct S&lt;'a, T: Clone&gt; {</text>
+  <text x="912" y="272">        #[name(<tspan fill="#87afaf">rename</tspan> = <tspan fill="#5faf5f">"first"</tspan>)]</text>
+  <text x="912" y="308">        a: &amp;'a T,</text>
+  <text x="912" y="344">        #[name(<tspan fill="#87afaf">skip</tspan>)]</text>
+  <text x="912" y="380">        b: u8,</text>
+  <text x="912" y="416">        c: u8,</text>
+  <text x="912" y="452">    }</text>
+  <text x="912" y="488">});</text>
+
+  <text x="912" y="560" fill="#8a8a8a">// impl&lt;'a, T: Clone&gt; S&lt;'a, T&gt; {</text>
+  <text x="912" y="596" fill="#8a8a8a">//     pub fn names() -&gt; &amp;'static [&amp;'static str] {</text>
+  <text x="912" y="632" fill="#8a8a8a">//         &amp;[<tspan fill="#5faf5f">"first"</tspan>, <tspan fill="#5faf5f">"c"</tspan>]</text>
+  <text x="912" y="668" fill="#8a8a8a">//     }</text>
+  <text x="912" y="704" fill="#8a8a8a">// }</text>
+</g>
+</svg>

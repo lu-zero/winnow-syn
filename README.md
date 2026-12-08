@@ -75,7 +75,7 @@ and a script that compares a port with the original.
 | `examples/` | `show` parses and prints a struct; `bench` times `derive_input` against syn |
 | `ports/` | the ported derives, in their own workspace |
 | `bench/` | the benchmark, in its own workspace |
-| `docs/` | `CHECKLIST.md` is the status; the figures are drawn by `tools/docs_svgs.py` |
+| `docs/` | `CHECKLIST.md` is the status; `tools/docs_svgs.py` draws the figures, and `just release-card` renders `release-template.svg` |
 | `compat/` | a syn 3 facade, to help migrate; `compat/compiler-check` compares it with syn inside rustc |
 | `tools/syn-compare/` | compares the library with syn on the crates of a registry |
 | `tools/*-suite/` | runs miette's and thiserror's tests with their ports |

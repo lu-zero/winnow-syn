@@ -38,3 +38,29 @@ bench-self-test:
 # After a deliberate toolchain change, record its compiler flags for review
 bench-accept-flags:
     bench/run.py accept-flags --cpus {{ cpus }}
+
+# Redraw the figures in docs/ from the saved benchmark results
+figures:
+    python3 tools/docs_svgs.py
+
+# The 1600 x 900 release image: docs/release-template.svg with {{VERSION}}
+# filled in, written to release.png. Rewrite the feature rows and the terminal
+# snippet first. The version defaults to the crate's.
+#
+#   just release-card          # the version in Cargo.toml
+#   just release-card 0.1.1
+[doc("Render docs/release-template.svg to release.png")]
+release-card *version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version='{{version}}'
+    version=${version:-$(cargo metadata --no-deps --format-version 1 |
+      python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "winnow-syn"))')}
+    mkdir -p target
+    sed "s/{{ '{{' }}VERSION{{ '}}' }}/$version/" docs/release-template.svg > target/release-card.svg
+    if command -v rsvg-convert >/dev/null; then
+        rsvg-convert -w 1600 -o release.png target/release-card.svg
+    else
+        resvg -w 1600 target/release-card.svg release.png
+    fi
+    echo "release.png: winnow-syn $version"
