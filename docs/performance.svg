@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="791" viewBox="0 0 1180 791" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="811" viewBox="0 0 1180 811" role="img">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="40" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="600" fill="#1f2328" text-anchor="start">Where the derives stand against syn</text>
 <text x="40" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="normal" fill="#59636e" text-anchor="start">Each cell is the median change from syn over 7 rounds: negative is better. Green is faster, red is slower.</text>
@@ -151,6 +151,18 @@
 <text x="757.0" y="706" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-0.4%</text>
 <rect x="866" y="688" width="190" height="26" rx="5" fill="#eaeef2"/>
 <text x="961.0" y="706" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.0%</text>
-<text x="40" y="751" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#59636e" text-anchor="start">The facade probe measures compat/, not a derive: it is the one family where the port is behind.</text>
-<text x="40" y="771" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">Source: bench/results.json, from `just bench`. Lower is better.</text>
+<rect x="40" y="731" width="14" height="14" rx="3" fill="#0b6b2f"/>
+<text x="60" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">≤ -20%</text>
+<rect x="190" y="731" width="14" height="14" rx="3" fill="#1f883d"/>
+<text x="210" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">-20 to -8%</text>
+<rect x="340" y="731" width="14" height="14" rx="3" fill="#57ab5a"/>
+<text x="360" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">-8 to -3%</text>
+<rect x="490" y="731" width="14" height="14" rx="3" fill="#eaeef2"/>
+<text x="510" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">-3 to +3%</text>
+<rect x="640" y="731" width="14" height="14" rx="3" fill="#d29922"/>
+<text x="660" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">+3 to +10%</text>
+<rect x="790" y="731" width="14" height="14" rx="3" fill="#cf222e"/>
+<text x="810" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">≥ +10%</text>
+<text x="40" y="771" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#59636e" text-anchor="start">The facade probe measures compat/, not a derive: it is the one family where the port is behind.</text>
+<text x="40" y="791" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">Source: bench/results.json, from `just bench`. Lower is better.</text>
 </svg>

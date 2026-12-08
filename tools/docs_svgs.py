@@ -130,13 +130,21 @@ def performance():
                 body.append(text(cx + cell_w / 2, ry + 18, f"{percent:+.1f}%",
                                  13, ink, "600", "middle", MONO))
         y += block + family_gap
-    body.append(text(left, y + 24,
+    legend = [
+        ("\u2264 -20%", "#0b6b2f"), ("-20 to -8%", "#1f883d"), ("-8 to -3%", "#57ab5a"),
+        ("-3 to +3%", "#eaeef2"), ("+3 to +10%", "#d29922"), ("\u2265 +10%", "#cf222e"),
+    ]
+    for i, (label, fill) in enumerate(legend):
+        lx = left + i * 150
+        body.append(rect(lx, y + 4, 14, 14, fill, 3))
+        body.append(text(lx + 20, y + 16, label, 11, MUTED))
+    body.append(text(left, y + 44,
                      "The facade probe measures compat/, not a derive: it is the one family "
                      "where the port is behind.", 13, MUTED))
-    body.append(text(left, y + 44,
+    body.append(text(left, y + 64,
                      "Source: bench/results.json, from `just bench`. Lower is better.",
                      12, MUTED))
-    return svg(y + 64, body)
+    return svg(y + 84, body)
 
 
 def features():
