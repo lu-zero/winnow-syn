@@ -18,6 +18,8 @@ records. [bench/RESULTS.md](bench/RESULTS.md) says where we are, including
 where we are behind, and [bench/README.md](bench/README.md) how the
 comparison is kept fair.
 
+![How the derives compare with syn](docs/performance.svg)
+
 The biggest win, not building syn at all, only comes when every proc macro in
 a build avoids it. Each derive still gets smaller and builds faster on its own.
 
@@ -47,6 +49,8 @@ A derive usually needs `derive` and `diagnostics`:
 winnow-syn = { git = "https://github.com/lu-zero/winnow-syn", default-features = false, features = ["derive", "diagnostics"] }
 ```
 
+![What winnow-syn covers, against syn](docs/features.svg)
+
 The crate-level docs (`cargo doc --open`) walk through a complete example
 derive.
 
@@ -71,6 +75,7 @@ and a script that compares a port with the original.
 | `examples/` | `show` parses and prints a struct; `bench` times `derive_input` against syn |
 | `ports/` | the ported derives, in their own workspace |
 | `bench/` | the benchmark, in its own workspace |
+| `docs/` | `CHECKLIST.md` is the status; the figures are drawn by `tools/docs_svgs.py` |
 | `compat/` | a syn 3 facade, to help migrate; `compat/compiler-check` compares it with syn inside rustc |
 | `tools/syn-compare/` | compares the library with syn on the crates of a registry |
 | `tools/*-suite/` | runs miette's and thiserror's tests with their ports |
