@@ -47,7 +47,7 @@ with it by `just bench`.
 - [x] `miette-b`, miette-derive 7.6.0: miette's tests and the same expansions.
       One message differs: syn's "unexpected end of input, " prefix
       (`tools/miette-suite`).
-- [ ] `args-b` and `args-syn` to winnow-args 0.6.6, whose new features and a
+- [ ] `args-b` and `args-syn` to winnow-args 0.6.8, whose new features and a
       changed internal trait keep `args-b` from building with it.
 - [ ] deser-b's conformance test passes when `DESER_SRC` is not set.
 - [ ] deser-b has about 30 unused items and an `#[allow(dead_code)]`, and its
@@ -108,10 +108,11 @@ Variant counts. Equal counts do not mean equal coverage.
 | enum | syn | winnow-syn | notes |
 |---|---:|---:|---|
 | `Expr` | 40 | 40 | no `Group`, `Let`; ours adds `Labeled`, `Become` and `Attributed` |
-| `Item` | 16 | 13 | structs, enums and unions share `Derive`; no `TraitAlias` |
+| `Item` | 16 | 15 | structs, enums and unions share `Derive`; ours adds `Macro2` |
 | `Pat` | 18 | 15 | no `Type`, `Const`, `Guard` |
 | `Type` | 15 | 20 | no `Group`; ours adds `SelfType`, `TraitFn`, `Lifetime`, `PreciseCapture` and others |
 | `Lit` | 9 | 9 | ours keeps decoded text, so the spelling can change |
 
 syn also has `parse_quote!`, `Punctuated`, lookahead, visitors and
-`syn::File`, and keeps every token and span. winnow-syn has none of those.
+`syn::File`, and keeps every token and span. The native crate has none of
+those; the facade in `compat/` has `parse_quote!` and `Punctuated`.

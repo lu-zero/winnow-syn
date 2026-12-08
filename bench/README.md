@@ -48,7 +48,7 @@ syn's `full` feature. They are off by default in the released derive. The
 results do not compare with that smaller build, because it does less.
 
 The winnow-args cases stay on 0.6.5 until `args-b` has the
-features that 0.6.6 added. Comparing different features would not be fair.
+features added since 0.6.5. Comparing different features would not be fair.
 
 ### Where the ports come from
 
