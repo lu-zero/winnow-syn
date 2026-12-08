@@ -39,8 +39,11 @@ pub struct ParseBuffer<'a> {
 
 impl Drop for ParseBuffer<'_> {
     fn drop(&mut self) {
-        if let (Some(unexpected), Some(span)) = (&self.unexpected, leftover(self.rest())) {
-            if unexpected.get().is_none() {
+        let Some(unexpected) = &self.unexpected else {
+            return;
+        };
+        if unexpected.get().is_none() {
+            if let Some(span) = leftover(self.rest()) {
                 unexpected.set(Some(span));
             }
         }

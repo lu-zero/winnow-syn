@@ -327,17 +327,21 @@ fn match_puncts<'a, const N: usize>(
     mut input: Input<'a>,
     text: &str,
 ) -> Result<([Span; N], Input<'a>), Option<Span>> {
-    let start = next_punct(input).map(|(punct, _)| punct.span());
     let mut spans = [Span::call_site(); N];
+    let mut first = None;
     for (i, (ch, span)) in text.chars().zip(&mut spans).enumerate() {
         match next_punct(input) {
             Some((punct, rest))
                 if punct.as_char() == ch && (i + 1 == N || punct.spacing() == Spacing::Joint) =>
             {
+                if i == 0 {
+                    first = Some(punct.span());
+                }
                 *span = punct.span();
                 input = rest;
             }
-            _ => return Err(start),
+            Some((punct, _)) => return Err(first.or(Some(punct.span()))),
+            None => return Err(first),
         }
     }
     Ok((spans, input))
