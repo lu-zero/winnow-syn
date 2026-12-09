@@ -15,8 +15,10 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH = 1180
-FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
-MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, "
+        "'Liberation Sans', 'DejaVu Sans', sans-serif")
+MONO = ("ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', "
+        "'DejaVu Sans Mono', monospace")
 INK = "#1f2328"
 MUTED = "#59636e"
 GRID = "#d8dee4"
@@ -180,8 +182,16 @@ def features():
         for column, present in ((180, native), (280, facade)):
             cx = x + column - 11
             body.append(rect(cx, y, 22, 20, "#1f883d" if present else "#eaeef2", 4))
-            body.append(text(cx + 11, y + 15, "✓" if present else "–", 13,
-                             "#ffffff" if present else MUTED, "600", "middle"))
+            if present:
+                body.append(
+                    f'<path d="M {cx + 5} {y + 10} l 4 4 l 8 -9" fill="none" '
+                    'stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" '
+                    'stroke-linejoin="round"/>'
+                )
+            else:
+                body.append(f'<line x1="{cx + 6}" y1="{y + 10}" x2="{cx + 16}" '
+                            f'y2="{y + 10}" stroke="{MUTED}" stroke-width="2.5" '
+                            'stroke-linecap="round"/>')
 
     body.append(text(left, 380,
                      "Grammar coverage: derive input and the full grammar round-trip against syn "
