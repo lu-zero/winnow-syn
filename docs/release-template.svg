@@ -30,20 +30,20 @@
 <circle cx="912" cy="122" r="8" fill="#d75f5f"/><circle cx="940" cy="122" r="8" fill="#d7af5f"/><circle cx="968" cy="122" r="8" fill="#5faf5f"/>
 
 <g font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="18" fill="#d8dadc">
-  <text x="912" y="200">let output = <tspan fill="#5faf87">expand</tspan>(quote! {</text>
-  <text x="912" y="236">    struct S&lt;'a, T: Clone&gt; {</text>
-  <text x="912" y="272">        #[name(<tspan fill="#87afaf">rename</tspan> = <tspan fill="#5faf5f">"first"</tspan>)]</text>
-  <text x="912" y="308">        a: &amp;'a T,</text>
-  <text x="912" y="344">        #[name(<tspan fill="#87afaf">skip</tspan>)]</text>
-  <text x="912" y="380">        b: u8,</text>
-  <text x="912" y="416">        c: u8,</text>
-  <text x="912" y="452">    }</text>
-  <text x="912" y="488">});</text>
+  <text x="912" y="200">#[derive(<tspan fill="#5faf87">Names</tspan>)]</text>
+  <text x="912" y="236">struct S&lt;'a, T: Clone&gt; {</text>
+  <text x="912" y="272">    #[name(<tspan fill="#87afaf">rename</tspan> = <tspan fill="#5faf5f">"first"</tspan>)]</text>
+  <text x="912" y="308">    a: &amp;'a T,</text>
+  <text x="912" y="344">    #[name(<tspan fill="#87afaf">skip</tspan>)]</text>
+  <text x="912" y="380">    b: u8,</text>
+  <text x="912" y="416">    c: u8,</text>
+  <text x="912" y="452">}</text>
 
-  <text x="912" y="560" fill="#8a8a8a">// impl&lt;'a, T: Clone&gt; S&lt;'a, T&gt; {</text>
-  <text x="912" y="596" fill="#8a8a8a">//     pub fn names() -&gt; &amp;'static [&amp;'static str] {</text>
-  <text x="912" y="632" fill="#8a8a8a">//         &amp;[<tspan fill="#5faf5f">"first"</tspan>, <tspan fill="#5faf5f">"c"</tspan>]</text>
-  <text x="912" y="668" fill="#8a8a8a">//     }</text>
-  <text x="912" y="704" fill="#8a8a8a">// }</text>
+  <text x="912" y="524" fill="#8a8a8a">// expands to</text>
+  <text x="912" y="560">impl&lt;'a, T: Clone&gt; S&lt;'a, T&gt; {</text>
+  <text x="912" y="596">    pub fn names() -&gt; &amp;'static [&amp;'static str] {</text>
+  <text x="912" y="632">        &amp;[<tspan fill="#5faf5f">"first"</tspan>, <tspan fill="#5faf5f">"c"</tspan>]</text>
+  <text x="912" y="668">    }</text>
+  <text x="912" y="704">}</text>
 </g>
 </svg>
