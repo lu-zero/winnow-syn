@@ -56,11 +56,12 @@ release-card *version:
     version='{{version}}'
     version=${version:-$(cargo metadata --no-deps --format-version 1 |
       python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "winnow-syn"))')}
-    mkdir -p target
-    sed "s/{{ '{{' }}VERSION{{ '}}' }}/$version/" docs/release-template.svg > target/release-card.svg
+    tmp=$(mktemp --suffix=.svg)
+    trap 'rm -f "$tmp"' EXIT
+    sed "s/{{ '{{' }}VERSION{{ '}}' }}/$version/" docs/release-template.svg > "$tmp"
     if command -v rsvg-convert >/dev/null; then
-        rsvg-convert -w 1600 -o release.png target/release-card.svg
+        rsvg-convert -w 1600 -o release.png "$tmp"
     else
-        resvg -w 1600 target/release-card.svg release.png
+        resvg -w 1600 "$tmp" release.png
     fi
     echo "release.png: winnow-syn $version"
