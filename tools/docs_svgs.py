@@ -14,8 +14,6 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
-PERF_WIDTH = 900
-FEATURE_WIDTH = 860
 FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, "
         "'Liberation Sans', 'DejaVu Sans', sans-serif")
 MONO = ("ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', "
@@ -57,7 +55,18 @@ FEATURES = [
 ]
 
 
+# The drawn extent of the current figure, so the SVG can be cropped to it.
+BOUNDS = []
+
+
+def drawn(x0, y0, x1, y1):
+    BOUNDS.append((x0, y0, x1, y1))
+
+
 def text(x, y, value, size=14, fill=INK, weight="normal", anchor="start", family=FONT):
+    width = len(value) * size * (0.60 if family == MONO else 0.62)
+    left = x - width / 2 if anchor == "middle" else x - width if anchor == "end" else x
+    drawn(left, y - size * 0.8, left + width, y + size * 0.25)
     return (
         f'<text x="{x}" y="{y}" font-family="{family}" font-size="{size}" '
         f'font-weight="{weight}" fill="{fill}" text-anchor="{anchor}">{escape(value)}</text>'
@@ -65,14 +74,21 @@ def text(x, y, value, size=14, fill=INK, weight="normal", anchor="start", family
 
 
 def rect(x, y, w, h, fill, rx=6):
+    drawn(x, y, x + w, y + h)
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}"/>'
 
 
-def svg(width, height, body):
+def svg(body):
+    # One pixel past the estimated ink, so a bearing or a descender is not cut.
+    x0 = int(min(b[0] for b in BOUNDS)) - 1
+    y0 = int(min(b[1] for b in BOUNDS)) - 1
+    x1 = int(max(b[2] for b in BOUNDS)) + 2
+    y1 = int(max(b[3] for b in BOUNDS)) + 2
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img">\n'
-        '<rect width="100%" height="100%" fill="#ffffff"/>\n' + "\n".join(body) + "\n</svg>\n"
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{x1 - x0}" height="{y1 - y0}" '
+        f'viewBox="{x0} {y0} {x1 - x0} {y1 - y0}" role="img">\n'
+        f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" fill="#ffffff"/>\n'
+        + "\n".join(body) + "\n</svg>\n"
     )
 
 
@@ -99,6 +115,7 @@ def color(percent):
 
 
 def performance():
+    BOUNDS.clear()
     body = [
         text(40, 44, "Where the derives stand against syn", 26, INK, "600"),
         text(40, 66, "Median change from syn over 7 rounds; negative is better.",
@@ -140,10 +157,11 @@ def performance():
     body.append(text(left, y + 62,
                      "Source: bench/results.json, from `just bench`. Lower is better.",
                      12, MUTED))
-    return svg(PERF_WIDTH, y + 90, body)
+    return svg(body)
 
 
 def features():
+    BOUNDS.clear()
     body = [
         text(40, 44, "Feature comparison", 26, INK, "600"),
         text(40, 66, "winnow-syn against syn 3.0.6, as recorded in docs/CHECKLIST.md.",
@@ -199,7 +217,7 @@ def features():
     body.append(text(40, 444,
                      "const and static initializers, generic defaults, let and arm patterns.",
                      13, MUTED))
-    return svg(FEATURE_WIDTH, 472, body)
+    return svg(body)
 
 
 def main():
