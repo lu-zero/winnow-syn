@@ -14,15 +14,14 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
-PERF_WIDTH = 1100
-FEATURE_WIDTH = 1040
+PERF_WIDTH = 900
+FEATURE_WIDTH = 860
 FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, "
         "'Liberation Sans', 'DejaVu Sans', sans-serif")
 MONO = ("ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', "
         "'DejaVu Sans Mono', monospace")
 INK = "#1f2328"
 MUTED = "#59636e"
-GRID = "#d8dee4"
 
 FAMILIES = [
     ("winnow-args", "args-syn", "args-b"),
@@ -65,9 +64,8 @@ def text(x, y, value, size=14, fill=INK, weight="normal", anchor="start", family
     )
 
 
-def rect(x, y, w, h, fill, rx=6, stroke=None):
-    stroke_attr = f' stroke="{stroke}"' if stroke else ""
-    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}"{stroke_attr}/>'
+def rect(x, y, w, h, fill, rx=6):
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}"/>'
 
 
 def svg(width, height, body):
@@ -101,19 +99,14 @@ def color(percent):
 
 
 def performance():
-    body = []
-    body.append(text(40, 48, "Where the derives stand against syn", 26, INK, "600"))
-    body.append(
-        text(
-            40, 72,
-            "Each cell is the median change from syn over 7 rounds: negative is better. "
-            "Green is faster, red is slower.",
-            14, MUTED,
-        )
-    )
-    left, top, row_h, head_h, row_gap, family_gap = 40, 112, 26, 26, 3, 10
-    label_w, cell_w, cell_gap = 190, 190, 14
-    x0 = left + label_w + 24
+    body = [
+        text(40, 44, "Where the derives stand against syn", 26, INK, "600"),
+        text(40, 66, "Median change from syn over 7 rounds; negative is better.",
+             14, MUTED),
+    ]
+    left, top, row_h, head_h, row_gap, family_gap = 40, 104, 26, 24, 3, 10
+    label_w, cell_w, cell_gap = 170, 150, 12
+    x0 = left + label_w + 20
     for column, (_, title) in enumerate(METRICS):
         body.append(text(x0 + column * (cell_w + cell_gap) + cell_w / 2, top - 10,
                          title, 13, MUTED, "600", "middle"))
@@ -121,10 +114,10 @@ def performance():
     for name, syn, port in FAMILIES:
         block = head_h + len(PROFILES) * (row_h + row_gap)
         body.append(rect(left, y, label_w, block, "#f6f8fa", 8))
-        body.append(text(left + 14, y + 18, name, 15, INK, "600"))
+        body.append(text(left + 12, y + 17, name, 15, INK, "600"))
         for row, profile in enumerate(PROFILES):
             ry = y + head_h + row * (row_h + row_gap)
-            body.append(text(left + 14, ry + 17, profile, 12, MUTED))
+            body.append(text(left + 12, ry + 17, profile, 12, MUTED))
             for column, (key, _) in enumerate(METRICS):
                 percent = delta(profile, syn, port, key)
                 fill, ink = color(percent)
@@ -138,49 +131,49 @@ def performance():
         ("-3 to +3%", "#eaeef2"), ("+3 to +10%", "#d29922"), ("\u2265 +10%", "#cf222e"),
     ]
     for i, (label, fill) in enumerate(legend):
-        lx = left + i * 150
-        body.append(rect(lx, y + 4, 14, 14, fill, 3))
-        body.append(text(lx + 20, y + 16, label, 11, MUTED))
-    body.append(text(left, y + 44,
-                     "The facade probe measures compat/, not a derive: it is the one family "
-                     "where the port is behind.", 13, MUTED))
-    body.append(text(left, y + 64,
+        lx = left + i * 140
+        body.append(rect(lx, y + 2, 14, 14, fill, 3))
+        body.append(text(lx + 20, y + 14, label, 11, MUTED))
+    body.append(text(left, y + 42,
+                     "The facade probe measures compat/, not a derive: it is the one "
+                     "family where the port is behind.", 13, MUTED))
+    body.append(text(left, y + 62,
                      "Source: bench/results.json, from `just bench`. Lower is better.",
                      12, MUTED))
-    return svg(PERF_WIDTH, y + 84, body)
+    return svg(PERF_WIDTH, y + 90, body)
 
 
 def features():
-    body = []
-    body.append(text(40, 48, "Feature comparison", 26, INK, "600"))
-    body.append(text(40, 72, "winnow-syn against syn 3.0.6, as recorded in docs/CHECKLIST.md.",
-                     14, MUTED))
-    left = 40
-    body.append(text(left, 116, "Syntax tree variants", 17, INK, "600"))
-    body.append(text(left, 136, "Syn's count against ours. Equal counts do not mean equal coverage.", 12, MUTED))
-    scale = 6.0
-    bar_x, bar_max = left + 90, 260
+    body = [
+        text(40, 44, "Feature comparison", 26, INK, "600"),
+        text(40, 66, "winnow-syn against syn 3.0.6, as recorded in docs/CHECKLIST.md.",
+             14, MUTED),
+        text(40, 110, "Syntax tree variants", 17, INK, "600"),
+        text(40, 130, "syn's count against ours. Equal counts do not mean equal coverage.",
+             12, MUTED),
+    ]
+    bar_x, scale = 110, 6
     for i, (name, theirs, ours) in enumerate(VARIANTS):
-        y = 162 + i * 34
-        body.append(text(left, y + 15, name, 14, INK, "600", family=MONO))
+        y = 156 + i * 34
+        body.append(text(40, y + 15, name, 14, INK, "600", family=MONO))
         body.append(rect(bar_x, y, max(theirs * scale, 2), 12, "#d0d7de", 3))
         body.append(rect(bar_x, y + 14, max(ours * scale, 2), 12, "#0969da", 3))
-        body.append(text(bar_x + bar_max + 16, y + 10, f"syn {theirs}", 12, MUTED, family=MONO))
-        body.append(text(bar_x + bar_max + 16, y + 24, f"ours {ours}", 12, MUTED, family=MONO))
-    body.append(rect(bar_x - 2, 330, 14, 10, "#d0d7de", 2))
-    body.append(text(bar_x + 18, 339, "syn", 11, MUTED))
-    body.append(rect(bar_x + 56, 330, 14, 10, "#0969da", 2))
-    body.append(text(bar_x + 76, 339, "winnow-syn", 11, MUTED))
+        body.append(text(bar_x + 240 + 16, y + 10, f"syn {theirs}", 12, MUTED, family=MONO))
+        body.append(text(bar_x + 240 + 16, y + 24, f"ours {ours}", 12, MUTED, family=MONO))
+    body.append(rect(bar_x - 2, 340, 14, 10, "#d0d7de", 2))
+    body.append(text(bar_x + 18, 349, "syn", 11, MUTED))
+    body.append(rect(bar_x + 56, 340, 14, 10, "#0969da", 2))
+    body.append(text(bar_x + 76, 349, "winnow-syn", 11, MUTED))
 
-    x = 700
-    body.append(text(x, 116, "API surface", 17, INK, "600"))
-    body.append(text(x, 136, "syn has all of these.", 12, MUTED))
-    body.append(text(x + 180, 160, "native", 12, MUTED, "600", "middle"))
-    body.append(text(x + 280, 160, "facade", 12, MUTED, "600", "middle"))
+    x = 560
+    body.append(text(x, 110, "API surface", 17, INK, "600"))
+    body.append(text(x, 130, "syn has all of these.", 12, MUTED))
+    body.append(text(x + 150, 154, "native", 12, MUTED, "600", "middle"))
+    body.append(text(x + 250, 154, "facade", 12, MUTED, "600", "middle"))
     for i, (name, facade, native) in enumerate(FEATURES):
-        y = 176 + i * 30
+        y = 170 + i * 30
         body.append(text(x, y + 14, name, 13, INK, family=MONO))
-        for column, present in ((180, native), (280, facade)):
+        for column, present in ((150, native), (250, facade)):
             cx = x + column - 11
             body.append(rect(cx, y, 22, 20, "#1f883d" if present else "#eaeef2", 4))
             if present:
@@ -194,14 +187,19 @@ def features():
                             f'y2="{y + 10}" stroke="{MUTED}" stroke-width="2.5" '
                             'stroke-linecap="round"/>')
 
-    body.append(text(left, 380,
-                     "Grammar coverage: derive input and the full grammar round-trip against syn "
-                     "on real crates, with the gaps docs/CHECKLIST.md lists.", 13, MUTED))
-    body.append(text(left, 402,
-                     "Kept as tokens and parsed on demand: fn bodies, items in blocks, "
+    body.append(text(40, 372,
+                     "Grammar coverage: derive input and the full grammar round-trip",
+                     13, MUTED))
+    body.append(text(40, 394,
+                     "against syn on real crates; docs/CHECKLIST.md lists the gaps.",
+                     13, MUTED))
+    body.append(text(40, 422,
+                     "Kept as tokens and parsed on demand: fn bodies, items in blocks,",
+                     13, MUTED))
+    body.append(text(40, 444,
                      "const and static initializers, generic defaults, let and arm patterns.",
                      13, MUTED))
-    return svg(FEATURE_WIDTH, 432, body)
+    return svg(FEATURE_WIDTH, 472, body)
 
 
 def main():
