@@ -14,7 +14,8 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
-WIDTH = 1180
+PERF_WIDTH = 1100
+FEATURE_WIDTH = 1040
 FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, "
         "'Liberation Sans', 'DejaVu Sans', sans-serif")
 MONO = ("ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', "
@@ -69,10 +70,10 @@ def rect(x, y, w, h, fill, rx=6, stroke=None):
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}"{stroke_attr}/>'
 
 
-def svg(height, body):
+def svg(width, height, body):
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
-        f'viewBox="0 0 {WIDTH} {height}" role="img">\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" role="img">\n'
         '<rect width="100%" height="100%" fill="#ffffff"/>\n' + "\n".join(body) + "\n</svg>\n"
     )
 
@@ -146,7 +147,7 @@ def performance():
     body.append(text(left, y + 64,
                      "Source: bench/results.json, from `just bench`. Lower is better.",
                      12, MUTED))
-    return svg(y + 84, body)
+    return svg(PERF_WIDTH, y + 84, body)
 
 
 def features():
@@ -200,7 +201,7 @@ def features():
                      "Kept as tokens and parsed on demand: fn bodies, items in blocks, "
                      "const and static initializers, generic defaults, let and arm patterns.",
                      13, MUTED))
-    return svg(432, body)
+    return svg(FEATURE_WIDTH, 432, body)
 
 
 def main():
