@@ -2,8 +2,7 @@
 
 Where winnow-syn stands, and what is open. `[x]` is done and tested, `[~]`
 partial, `[ ]` not done. Size and speed against syn are in
-[bench/RESULTS.md](../bench/RESULTS.md). The `history` branch has the design
-notes and plans that led here.
+[bench/RESULTS.md](../bench/RESULTS.md).
 
 ## Grammar
 

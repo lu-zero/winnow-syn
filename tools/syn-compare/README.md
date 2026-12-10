@@ -35,7 +35,6 @@ What is compared:
   split into entries is not compared.
 - **types, outermost expressions, patterns, items**: the emitted tokens. Only
   `--by-variant` reaches the patterns inside expressions, such as match arms.
-- **items**: the emitted tokens.
 
 A node with an `Opaque` or `Verbatim` part counts as rejected, also in derive
 input: its tokens are kept without being parsed, so they always round-trip.

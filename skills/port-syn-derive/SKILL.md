@@ -133,8 +133,8 @@ Report every difference you leave. Do not explain one away.
 ### 8. Write down what the port needed
 
 The gaps from steps 5 and 6, with how many lines each copy took. They are
-what winnow-syn should add next, so put them where its maintainers will see
-them (`docs/CHECKLIST.md` in the repository lists the gaps the ports work around).
+what winnow-syn should add next: put them in winnow-syn's
+`docs/CHECKLIST.md`, which lists the gaps the ports work around.
 Changing winnow-syn itself is a separate decision.
 
 ## Mistakes that ports made

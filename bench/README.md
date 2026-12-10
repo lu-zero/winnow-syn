@@ -59,9 +59,6 @@ The bench copies each port's `src/` and manifest from `ports/`, so its tests in
 `tests/` are not part of what is measured. A change to a port also has to pass
 the derive's full test suite.
 
-The first ports, args-a and deser-a, read attributes by hand. They were retired
-once the grammar-based ports covered what they tested; the `history` branch has them.
-
 To work on a port, use its workspace, for example
 `cargo check --manifest-path ports/Cargo.toml -p args-b` from the repository's root.
 
