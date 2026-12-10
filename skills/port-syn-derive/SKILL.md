@@ -91,9 +91,8 @@ not by copying syn's code.
 
 ### 5. Port in this order, comparing after each one
 
-1. **Entry point:** `derive_input_with_helpers(tokens, &[])`. With
-   grammars, give it no helper names: a named attribute is first read as a
-   meta list, and that parser's errors would replace the derive's.
+1. **Entry point:** `derive_input_with_helpers(tokens, &[])` for a derive
+   that reads its attributes with grammars.
 2. **One attribute, completely**, as a grammar: `key`, `eq`, `parens`,
    `list`, and `.cut()` on errors once the option is known. Check its
    accepted and rejected cases before the next attribute, because the others

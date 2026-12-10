@@ -80,7 +80,6 @@ and a script that compares a port with the original.
 | `tools/syn-compare/` | compares the library with syn on the crates of a registry |
 | `tools/*-suite/` | runs miette's and thiserror's tests with their ports |
 | `skills/port-syn-derive/` | how to port a derive |
-| `docs/CHECKLIST.md` | the status |
 
 The `history` branch has the plans and notes from before this layout.
 

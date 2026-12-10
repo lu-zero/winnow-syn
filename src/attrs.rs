@@ -368,7 +368,7 @@ impl MetaItem {
         }
     }
 
-    /// Span covering all tokens of this entry, not just the key.
+    /// The whole entry's span, as syn's `Spanned` gives it.
     pub fn full_span(&self) -> Span {
         self.span
     }
@@ -635,8 +635,7 @@ fn attribute_body(group: &Group) -> Vec<TokenTree> {
     inner
 }
 
-/// A path as text: `deser`, `my::path`.
-/// `a::b`, or `::a::b` as in `#[::core::prelude::v1::derive(Clone)]`.
+/// The path as text: `a::b`, or `::a::b` as in `#[::core::prelude::v1::derive(Clone)]`.
 fn path_text(path: &AttrPath) -> SharedStr {
     let mut text = String::new();
     for (n, segment) in path.segments.iter().enumerate() {

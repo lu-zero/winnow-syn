@@ -169,7 +169,8 @@ impl ToTokens for Path {
     }
 }
 
-/// Render a frozen `Type` back into tokens (preserving its tokens verbatim).
+/// Render a `Type` into tokens.  `Type::Opaque` keeps its tokens; the others
+/// are rebuilt from their parts.
 pub fn type_tokens(ty: &Type) -> TokenStream {
     match ty {
         Type::Path(path) => path_tokens(path),

@@ -115,8 +115,8 @@ edited third-party crate, and one case with another macro.
 The check for macros cannot see a difference inside a macro. Before you add a
 case, compare the features of the released derive with the port's.
 
-The programs in `checks/` are small. They show that the cases do the same work,
-but do not replace the full test suites.
+They show that the cases do the same work, but do not replace the full test
+suites.
 
 ## What is measured
 

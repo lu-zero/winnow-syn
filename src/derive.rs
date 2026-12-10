@@ -25,7 +25,7 @@ pub struct DeriveInput {
     pub attrs: Vec<Attribute>,
     /// The visibility as written, empty when inherited.  [`visibility`] reads it.
     pub vis: TokenStream,
-    /// The name.
+    /// The item's name.
     pub ident: Ident,
     /// The parameters, and the `where` clause wherever it was written.
     pub generics: Generics,
@@ -702,8 +702,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
 /// only difference from `syn::parse_quote!` is that parse failures are
 /// returned as a span-bearing [`SpanError`] instead of panicking, so a
 /// synthetic input for a derive can be constructed without a separate
-/// builder API.  See the `synthetic_derive_input_from_variant_fields` test
-/// for a worked example.
+/// builder API.
 ///
 /// Every attribute must be a meta list.  A derive should normally call
 /// [`derive_input_with_helpers`], because the item can also carry attributes
@@ -714,7 +713,9 @@ pub fn derive_input(input: TokenStream) -> Result<DeriveInput> {
 
 /// Like [`derive_input`], but only attributes whose path names one of
 /// `helpers` must be a meta list.  Pass the names from
-/// `#[proc_macro_derive(..., attributes(...))]`.
+/// `#[proc_macro_derive(..., attributes(...))]` for attributes read through
+/// [`Attribute::meta`]; pass none for attributes read with a grammar, whose
+/// errors the meta parser would otherwise replace.
 ///
 /// An attribute of another macro that is not a meta list, such as
 /// `#[error("...")]`, is kept with an empty [`Attribute::meta`].

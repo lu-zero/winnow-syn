@@ -313,10 +313,9 @@ pub fn span_key(span: Span) -> String {
 ///
 /// With `proc-macro2`'s `span-locations` feature this compares the byte range
 /// *and* the source text of the token, so two equal-looking tokens at different
-/// offsets compare unequal. Without that feature `proc-macro2` collapses every
-/// span to `call_site()`, and this degrades to the historical debug-key
-/// comparison performed by [`span_key`]. Use [`locations_available`] to tell
-/// which mode is active.
+/// offsets compare unequal. Without it `proc-macro2` collapses every span to
+/// `call_site()`, and this degrades to [`span_key`]'s comparison;
+/// [`locations_available`] says which mode is active.
 pub fn same_span(a: Span, b: Span) -> bool {
     error_lex::same_span_with(a, b, locations_available())
 }
@@ -496,10 +495,6 @@ pub fn compile_error_tokens(
 /// `::core::compile_error!` path carries `start`, while the brace group and its
 /// message literal carry `end`. rustc uses the two ends to underline the whole
 /// offending item (e.g. `key = value`) instead of only its first token.
-///
-/// Message rendering is identical to [`compile_error_tokens`]: a static string
-/// gets the `expected ` prefix, an owned message is verbatim, and a note is
-/// appended as `\nnote: ...`.
 pub fn compile_error_ranged(
     start: Span,
     end: Span,

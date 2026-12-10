@@ -5,15 +5,6 @@ from a port that passes its crate's tests: `ports/args-b`, `deser-b`,
 `thiserror-b` and `miette-b` in the winnow-syn repository. Read one of them
 next to its syn original when a row is not enough.
 
-## Contents
-
-- [Conventions](#conventions)
-- [Entry point](#entry-point)
-- [Table](#table)
-- [Recipes](#recipes): attribute grammars, the form of an attribute, errors,
-  where clauses, spans
-- [No counterpart yet](#no-counterpart-yet)
-
 ## Conventions
 
 | | syn | winnow-syn |
@@ -26,9 +17,8 @@ next to its syn original when a row is not enough.
 | emission | `quote!(#node)` | `quote!(#node)` for `Type`, `Attribute`, `WherePredicate`, `Ident`; tokens kept as written elsewhere |
 | combinators | `Lookahead1`, `peek`, `parse_terminated` | winnow: `opt`, `alt`, `dispatch!`, `peek`, `cut_err`, `.map`, `.verify_map` |
 
-Add `winnow = { version = "1", default-features = false }` to use the
-combinators. The version must be the one winnow-syn uses; `cargo tree -i winnow`
-shows it.
+Use winnow-syn's own winnow version for the combinators (`cargo tree -i
+winnow`); SKILL.md has the dependency line.
 
 ## Entry point
 

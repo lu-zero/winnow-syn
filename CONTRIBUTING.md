@@ -33,17 +33,8 @@ where we are.
 
 ## Layout
 
-| path | what it is |
-|---|---|
-| `src/` | the library: tokens, the Rust grammar, attributes, errors and emission |
-| `ports/` | derives ported from syn to the library, in their own workspace: args-b, deser-b, thiserror-b, miette-b |
-| `compat/` | a syn 3 facade to help with migration; it does not use the library |
-| `compat/compiler-check/` | compares the facade with syn inside rustc |
-| `tools/syn-compare/` | compares the library with syn on real code |
-| `bench/` | the benchmark, in its own workspace; it builds the ports against the released derives |
-| `skills/port-syn-derive/` | how to port a derive, with the syn → winnow-syn map and the commands to compare |
-| `examples/` | `show` prints a parsed struct; `bench` times parsing against syn |
-| `docs/` | [`CHECKLIST.md`](./docs/CHECKLIST.md) is the current status; the `history` branch has the design notes |
+The tree is in the [README](./README.md#layout). `ports/` and `bench/` are
+separate workspaces with their own manifests; the rest is the root workspace.
 
 ## What to run
 
@@ -117,9 +108,8 @@ Run `just` to list the recipes.
 Do not copy code from syn, deser, winnow-args or any other project into the
 library, the ports or `compat`. Reading it to learn how it behaves is fine.
 
-The benchmark also builds the released deser and winnow-args derives. Cargo
-fetches them, and checks them against `bench/Cargo.lock`. Changes to them are
-small patches in `bench/cases/`.
+The benchmark also builds the released deser and winnow-args derives. Changes
+to them are small patches in `bench/cases/`.
 
 ## Working on changes
 

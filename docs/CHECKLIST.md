@@ -48,7 +48,7 @@ with it by `just bench`.
       (`tools/miette-suite`).
 - [ ] `args-b` and `args-syn` to winnow-args 0.6.8, whose new features and a
       changed internal trait keep `args-b` from building with it.
-- [ ] deser-b's conformance test passes when `DESER_SRC` is not set.
+- [ ] deser-b's conformance test runs without `DESER_SRC`; it skips today.
 - [ ] deser-b has about 30 unused items and an `#[allow(dead_code)]`, and its
       modules do not follow deser-derive's, so the two cannot be read side by side.
 

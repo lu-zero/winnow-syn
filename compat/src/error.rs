@@ -55,7 +55,7 @@ impl Error {
             .collect()
     }
 
-    /// One `compile_error!` for each message.
+    /// Like [`Error::to_compile_error`], by value.
     pub fn into_compile_error(self) -> TokenStream {
         self.to_compile_error()
     }
