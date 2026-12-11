@@ -47,8 +47,7 @@ struct Repr {
 
 impl Repr {
     /// Splits a quoted literal after its closing quote.
-    fn quoted(token: Literal) -> Self {
-        let text = token.to_string();
+    fn quoted(token: Literal, text: &str) -> Self {
         let close = text.rfind(['"', '\'']).map_or(text.len(), |at| at + 1);
         let hashes = text[close..].bytes().take_while(|&b| b == b'#').count();
         let (value, suffix) = text.split_at(close + hashes);
@@ -113,7 +112,8 @@ macro_rules! define_quoted_literal {
             pub fn new(value: $value, span: Span) -> Self {
                 let mut token = Literal::$constructor(value);
                 token.set_span(span);
-                Self::from_repr(Repr::quoted(token))
+                let text = token.to_string();
+                Self::from_repr(Repr::quoted(token, &text))
             }
         }
     };
@@ -348,7 +348,7 @@ impl Lit {
     /// The kind of literal that `token` is.
     pub fn new(token: Literal) -> Self {
         let text = token.to_string();
-        let quoted = || Repr::quoted(token.clone());
+        let quoted = || Repr::quoted(token.clone(), &text);
         match text.as_bytes() {
             [b'"', ..] | [b'r', ..] => Lit::Str(LitStr::from_repr(quoted())),
             [b'b', b'\'', ..] => Lit::Byte(LitByte::from_repr(quoted())),
@@ -511,11 +511,22 @@ fn split_int(text: &str) -> Option<(Box<str>, Box<str>)> {
     if !digits.contains(|c: char| c != '_') || !is_suffix(suffix) || has_exponent {
         return None;
     }
-    let digits = digits.chars().filter_map(|c| c.to_digit(radix));
-    Some((
-        (sign.to_owned() + &to_base10(digits, radix)).into(),
-        suffix.into(),
-    ))
+    let value = match small_base10(digits, radix) {
+        Some(value) => value.to_string(),
+        None => to_base10(digits.chars().filter_map(|c| c.to_digit(radix)), radix),
+    };
+    Some(((sign.to_owned() + &value).into(), suffix.into()))
+}
+
+/// The value of `digits` in base 10, while it fits in a `u64`.
+fn small_base10(digits: &str, radix: u32) -> Option<u64> {
+    let mut value: u64 = 0;
+    for c in digits.chars().filter(|&c| c != '_') {
+        value = value
+            .checked_mul(radix as u64)?
+            .checked_add(c.to_digit(radix)? as u64)?;
+    }
+    Some(value)
 }
 
 fn split_sign(text: &str) -> (&str, &str) {
