@@ -1,6 +1,8 @@
 //! String-literal decoding shared by the attribute and expression layers.
 
-use crate::{SharedStr, TokenStream};
+use crate::SharedStr;
+#[cfg(any(feature = "attrs", feature = "expr"))]
+use crate::TokenStream;
 
 /// Decode Rust escapes in the body of a string or character literal.
 ///
@@ -114,6 +116,7 @@ pub fn unescape(body: &str) -> String {
 
 /// Unquote a string literal token stream: raw strings and escapes are
 /// handled, and an unknown escape is preserved verbatim.
+#[cfg(any(feature = "attrs", feature = "expr"))]
 pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
     unquote_text(&tokens.to_string())
 }
@@ -129,7 +132,78 @@ pub(crate) fn unquote_text(raw: &str) -> Option<SharedStr> {
     Some(SharedStr::Owned(unescape(body)))
 }
 
-#[cfg(test)]
+/// Splits an integer literal into its base 10 digits and its suffix.
+///
+/// `None` for anything that is not an integer, a float among them.
+pub(crate) fn split_int(text: &str) -> Option<(String, &str)> {
+    let (radix, rest) = match text.get(..2) {
+        Some("0x") => (16, &text[2..]),
+        Some("0o") => (8, &text[2..]),
+        Some("0b") => (2, &text[2..]),
+        _ => (10, text),
+    };
+    let end = rest
+        .find(|c: char| c != '_' && !c.is_digit(radix))
+        .unwrap_or(rest.len());
+    let (digits, suffix) = rest.split_at(end);
+    if !digits.contains(|c: char| c != '_') || is_float(radix, suffix) {
+        return None;
+    }
+    let value = match small_base10(digits, radix) {
+        Some(value) => value.to_string(),
+        None => to_base10(digits.chars().filter_map(|c| c.to_digit(radix)), radix),
+    };
+    Some((value, suffix))
+}
+
+/// Whether a candidate integer literal's text after its digits makes it a float.
+fn is_float(radix: u32, suffix: &str) -> bool {
+    if suffix.starts_with('.') || suffix == "f32" || suffix == "f64" {
+        return true;
+    }
+    if radix != 10 || !suffix.starts_with(['e', 'E']) {
+        return false;
+    }
+    let exponent = suffix[1..].strip_prefix(['+', '-']).unwrap_or(&suffix[1..]);
+    exponent
+        .trim_start_matches('_')
+        .starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// The value of `digits`, while it fits in a `u64`.
+fn small_base10(digits: &str, radix: u32) -> Option<u64> {
+    let mut value: u64 = 0;
+    for c in digits.chars().filter(|&c| c != '_') {
+        value = value
+            .checked_mul(radix as u64)?
+            .checked_add(c.to_digit(radix)? as u64)?;
+    }
+    Some(value)
+}
+
+/// Converts digits of any radix and length to base 10.
+fn to_base10(digits: impl Iterator<Item = u32>, radix: u32) -> String {
+    // Least significant digit first.
+    let mut base10 = vec![0];
+    for mut carry in digits {
+        for digit in &mut base10 {
+            carry += *digit * radix;
+            *digit = carry % 10;
+            carry /= 10;
+        }
+        while carry > 0 {
+            base10.push(carry % 10);
+            carry /= 10;
+        }
+    }
+    base10
+        .iter()
+        .rev()
+        .filter_map(|&digit| char::from_digit(digit, 10))
+        .collect()
+}
+
+#[cfg(all(test, any(feature = "attrs", feature = "expr")))]
 mod tests {
     use super::*;
 

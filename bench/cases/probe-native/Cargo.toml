@@ -1,0 +1,15 @@
+[package]
+name = "probe-native"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "derive_under_test"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+winnow = { version = "=1.0.5", default-features = false, features = ["std", "parser"] }
+winnow-syn = { version = "0.1.0", default-features = false, features = ["grammar", "diagnostics"], path = "../../.." }

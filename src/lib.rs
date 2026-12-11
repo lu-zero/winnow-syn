@@ -8,7 +8,8 @@
 //! | feature | module | adds |
 //! |---|---|---|
 //! | (always) | this one | [`SpanError`], [`Input`] and token parsers such as [`ident`] and [`punct`] |
-//! | `attrs` | [`attrs`] | attributes, and parsers to write their grammars with, over [`Tokens`] |
+//! | `grammar` | [`grammar`] | attribute grammars over [`Tokens`] |
+//! | `attrs` | [`attrs`] | attributes and the `MetaItem` API, and [`grammar`] |
 //! | `types` | [`ty`], [`path`](mod@path), [`emit`] | types, paths and generic arguments, and the functions that emit them |
 //! | `generics` | [`generics`] | generic parameters, bounds and `where` clauses |
 //! | `derive` | [`derive`](mod@derive) | [`derive::DeriveInput`]: structs, enums and unions, with fields and variants |
@@ -184,7 +185,7 @@ pub struct SpanError {
     /// Where the error ends, when it covers more than `span`.
     end: Option<Span>,
     /// The input ended, so `span` is only a fallback.
-    #[cfg(feature = "attrs")]
+    #[cfg(feature = "grammar")]
     at_end: bool,
     /// No other parser can match instead.
     cut: bool,
@@ -198,7 +199,7 @@ impl SpanError {
             expected,
             message: None,
             end: None,
-            #[cfg(feature = "attrs")]
+            #[cfg(feature = "grammar")]
             at_end: false,
             cut: false,
         }
@@ -232,7 +233,7 @@ impl SpanError {
     }
 
     /// Points an error at the end of its input to `end`, which comes next.
-    #[cfg(feature = "attrs")]
+    #[cfg(feature = "grammar")]
     pub(crate) fn or_at(mut self, end: Span) -> Self {
         if std::mem::take(&mut self.at_end) {
             self.span = end;
@@ -255,7 +256,7 @@ impl SpanError {
             .map(TokenTree::span)
             .unwrap_or_else(Span::call_site);
         Self {
-            #[cfg(feature = "attrs")]
+            #[cfg(feature = "grammar")]
             at_end: input.is_empty(),
             ..Self::new(span, expected)
         }
@@ -490,6 +491,8 @@ pub mod derive;
 pub mod emit;
 #[cfg(feature = "diagnostics")]
 pub mod error;
+#[cfg(feature = "grammar")]
+pub mod grammar;
 // The grammars of the syn facade (expr, pat, item): their nodes are named after syn's.
 #[cfg(feature = "expr")]
 #[allow(missing_docs)]
@@ -501,7 +504,7 @@ pub mod generics;
 #[cfg(feature = "item")]
 #[allow(missing_docs)]
 pub mod item;
-#[cfg(any(feature = "attrs", feature = "expr"))]
+#[cfg(any(feature = "grammar", feature = "expr"))]
 mod lit;
 // The older attribute API, until the derives use only attribute grammars.
 #[cfg(feature = "meta")]
@@ -512,9 +515,9 @@ pub mod meta;
 pub mod pat;
 #[cfg(feature = "types")]
 pub mod path;
-#[cfg(feature = "attrs")]
+#[cfg(feature = "grammar")]
 mod tokens;
-#[cfg(feature = "attrs")]
+#[cfg(feature = "grammar")]
 pub use tokens::{Tokens, P};
 #[cfg(feature = "types")]
 pub mod ty;

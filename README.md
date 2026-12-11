@@ -34,7 +34,8 @@ Each layer is a Cargo feature, so a derive only compiles what it uses:
 | feature | adds |
 |---|---|
 | (always) | `SpanError`, the token parsers |
-| `attrs` | attributes, and parsers to write their grammars with |
+| `grammar` | `Tokens`, `P` and the parsers to write attribute grammars with |
+| `attrs` | attributes, and the `MetaItem` API |
 | `types`, `generics` | types, paths, generics and `where` clauses |
 | `derive` | `DeriveInput`: structs, enums and unions |
 | `diagnostics` | `compile_error!` output and spans |

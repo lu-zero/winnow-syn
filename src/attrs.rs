@@ -1,17 +1,17 @@
-//! Feature `attrs`: attributes, and the parsers to write a helper attribute's grammar with.
+//! Feature `attrs`: the attribute and meta-item API, on top of [`grammar`](crate::grammar).
 //!
 //! A derive reads its options with [`Attribute::parse_args`] and a grammar over
 //! [`Tokens`]: [`key`] for an option's name, then [`eq`], [`parens`] or nothing,
 //! with [`list`] around them.  See the [crate documentation](crate) for an example.
 //! [`MetaItem`] and [`meta_list`] are the older API, which reads every entry the same way.
 
+pub use crate::grammar::*;
+use crate::grammar::{name, segments};
 pub use crate::lit::{unescape, unquote};
-use crate::tokens::{
-    at, borrowed, eat, eat_path_sep, group, ident, inside, next, parse_inside, Next, Tokens, P,
-};
+use crate::tokens::{at, borrowed, eat, group, inside, next, parse_inside, Next, Tokens, P};
 use crate::{
-    parse_stream, token_vec, Angles, Delimiter, Group, Ident, Input, Result, SharedStr, Span,
-    SpanError, TokenStream, TokenTree,
+    parse_stream, token_vec, Angles, Delimiter, Group, Input, Result, SharedStr, Span, SpanError,
+    TokenStream, TokenTree,
 };
 use quote::ToTokens;
 use winnow::combinator::{alt, cut_err, dispatch, empty, eof, peek, preceded, terminated};
@@ -40,156 +40,6 @@ pub struct Attribute {
 impl ToTokens for Attribute {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         tokens.extend(self.tokens.clone());
-    }
-}
-
-/// A name that can be qualified: `skip`, `serde::rename` or `::a::b`.
-#[derive(Debug, Clone)]
-pub struct AttrPath {
-    /// Whether it starts with `::`.
-    pub leading_colon: bool,
-    /// The names between the `::`s.
-    pub segments: Vec<Ident>,
-    /// The span of the first token.
-    pub span: Span,
-}
-
-impl AttrPath {
-    /// The name, if it is not qualified: `skip`, but not `foo::skip` or
-    /// `::skip`.
-    pub fn ident(&self) -> Option<&Ident> {
-        match self.segments.as_slice() {
-            [ident] if !self.leading_colon => Some(ident),
-            _ => None,
-        }
-    }
-
-    /// Whether this is exactly the unqualified `name`.
-    pub fn is(&self, name: &str) -> bool {
-        self.ident()
-            .is_some_and(|ident| crate::ident_is(ident, name))
-    }
-
-    /// The first name, qualified or not.
-    pub fn first(&self) -> Option<&Ident> {
-        self.segments.first()
-    }
-
-    /// Every name, for code that has to check them all.
-    pub fn idents(&self) -> Vec<Ident> {
-        self.segments.clone()
-    }
-}
-
-impl From<Ident> for AttrPath {
-    fn from(ident: Ident) -> Self {
-        Self {
-            leading_colon: false,
-            span: ident.span(),
-            segments: vec![ident],
-        }
-    }
-}
-
-impl std::fmt::Display for AttrPath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, segment) in self.segments.iter().enumerate() {
-            if index > 0 || self.leading_colon {
-                f.write_str("::")?;
-            }
-            write!(f, "{segment}")?;
-        }
-        Ok(())
-    }
-}
-
-impl ToTokens for AttrPath {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        for (index, segment) in self.segments.iter().enumerate() {
-            if index > 0 || self.leading_colon {
-                let span = segment.span();
-                tokens.extend(quote::quote_spanned!(span=> ::));
-            }
-            segment.to_tokens(tokens);
-        }
-    }
-}
-
-/// `a::b::c`
-fn segments(input: &mut Tokens<'_>) -> Result<Vec<Ident>> {
-    let mut segments = vec![ident(input)?.clone()];
-    while eat_path_sep(input) {
-        segments.push(cut_err(ident).parse_next(input)?.clone());
-    }
-    Ok(segments)
-}
-
-/// A name that can be qualified, and can start with `::`.
-fn name(input: &mut Tokens<'_>) -> Result<AttrPath> {
-    let span = input.first().map_or_else(Span::call_site, TokenTree::span);
-    Ok(AttrPath {
-        leading_colon: eat_path_sep(input),
-        segments: segments(input)?,
-        span,
-    })
-}
-
-/// An option's name in an attribute grammar, like `skip` or `xml::ns`.
-pub fn key(input: &mut Tokens<'_>) -> Result<AttrPath> {
-    name.context("an option").parse_next(input)
-}
-
-/// `= value`
-pub fn eq<'t, T>(
-    value: impl Parser<Tokens<'t>, T, SpanError>,
-) -> impl Parser<Tokens<'t>, T, SpanError> {
-    preceded(P('=').context("`=`"), value)
-}
-
-/// `(...)`, all of it read by `inner`.  Its tokens are not the attribute's, so `inner` cannot return slices of them.
-pub fn parens<'t, T>(
-    inner: impl FnMut(&mut Tokens<'_>) -> Result<T>,
-) -> impl Parser<Tokens<'t>, T, SpanError> {
-    inside(Delimiter::Parenthesis, "`)`", inner)
-}
-
-/// A string literal, raw or not, unescaped.
-pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(literal) => crate::lit::unquote_text(&literal.to_string()),
-        _ => None,
-    })
-    .context("a string")
-    .parse_next(input)
-}
-
-/// `item (, item)* ,?`, as the options in `#[arg(skip, name = "x",)]` are.  An element that fails
-/// before the end of the input is an error, with the element's own message.
-pub fn list<'t, T>(
-    mut item: impl Parser<Tokens<'t>, T, SpanError>,
-) -> impl Parser<Tokens<'t>, Vec<T>, SpanError> {
-    move |input: &mut Tokens<'t>| {
-        let mut items = Vec::new();
-        list_loop(input, &mut |input| Ok(items.push(item.parse_next(input)?)))?;
-        Ok(items)
-    }
-}
-
-/// [`list`]'s loop, not generic, so that each grammar does not compile its own copy.
-fn list_loop<'t>(
-    input: &mut Tokens<'t>,
-    item: &mut dyn FnMut(&mut Tokens<'t>) -> Result<()>,
-) -> Result<()> {
-    loop {
-        if input.is_empty() {
-            return Ok(());
-        }
-        item(input).map_err(SpanError::cut)?;
-        let after = input.checkpoint();
-        if P(',').parse_next(input).is_err() {
-            input.reset(&after);
-            return Ok(());
-        }
     }
 }
 
@@ -380,21 +230,6 @@ impl MetaItem {
     pub fn span(&self) -> Span {
         self.span
     }
-}
-
-/// Decode a character literal token stream such as `'o'`, `'\n'`, `'\x6F'`
-/// or `'\u{1F600}'`.  Returns `None` for anything that is not exactly one
-/// decoded character.
-pub fn unquote_char(tokens: &TokenStream) -> Option<char> {
-    let raw = tokens.to_string();
-    let body = raw.strip_prefix('\'')?.strip_suffix('\'')?;
-    if body.is_empty() {
-        return None;
-    }
-    let decoded = unescape(body);
-    let mut chars = decoded.chars();
-    let ch = chars.next()?;
-    chars.next().is_none().then_some(ch)
 }
 
 fn is_string_literal_text(text: &str) -> bool {
@@ -764,6 +599,8 @@ pub use crate::meta::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "derive")]
+    use crate::tokens::ident as token_ident;
 
     #[test]
     fn deser_meta_items() {
@@ -845,7 +682,7 @@ mod tests {
 
     #[cfg(feature = "derive")]
     fn word(input: &mut Tokens<'_>) -> Result<String> {
-        ident
+        token_ident
             .map(ToString::to_string)
             .context("identifier")
             .parse_next(input)
@@ -1192,5 +1029,98 @@ mod tests {
             .join(value_span)
             .unwrap_or_else(|| inner[0].span());
         assert_eq!(span_key(parsed[0].meta[0].span), span_key(expected));
+    }
+
+    #[test]
+    fn braces_report_the_closing_delimiter() {
+        let tokens: TokenStream = "{ a }".parse().unwrap();
+        let group = match tokens.clone().into_iter().next().unwrap() {
+            TokenTree::Group(group) => group,
+            _ => unreachable!(),
+        };
+        let tokens = token_vec(tokens);
+        let mut input = Tokens::new(&tokens);
+        let error = braces(|input| {
+            key(input)?;
+            key(input).map(|_| ())
+        })
+        .parse_next(&mut input)
+        .unwrap_err();
+        assert!(crate::error::same_span(error.span, group.span_close()));
+    }
+
+    #[test]
+    fn lit_int_matches_syn() {
+        for text in [
+            "0",
+            "1",
+            "0xff",
+            "0o17",
+            "0b1010",
+            "1_000",
+            "1u8",
+            "0xff_u8",
+            "1i128",
+            "1n",
+            "0x1e5",
+            "1e5f64",
+            "1e1_0",
+            "1e_5",
+            "1e+_5",
+            "1E5_",
+            "1e_",
+            "1em",
+            "1.5",
+            "\"x\"",
+            "'a'",
+            "18446744073709551616",
+        ] {
+            let tokens = token_vec(text.parse::<TokenStream>().unwrap());
+            let ours = lit_int(&mut Tokens::new(&tokens)).ok();
+            let theirs = syn::parse_str::<syn::LitInt>(text).ok();
+            assert_eq!(ours.is_some(), theirs.is_some(), "{text}");
+            if let (Some(ours), Some(theirs)) = (ours, theirs) {
+                assert_eq!(ours.base10_digits(), theirs.base10_digits(), "{text}");
+                assert_eq!(ours.suffix(), theirs.suffix(), "{text}");
+            }
+        }
+        // syn reads these as integers with a suffix; Rust reads them as floats.
+        for text in ["1e5", "1f32"] {
+            let tokens = token_vec(text.parse::<TokenStream>().unwrap());
+            assert!(lit_int(&mut Tokens::new(&tokens)).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn lit_bool_matches_syn() {
+        for text in ["true", "false", "r#true", "True", "_", "1"] {
+            let tokens = token_vec(text.parse::<TokenStream>().unwrap());
+            assert_eq!(
+                lit_bool(&mut Tokens::new(&tokens)).ok(),
+                syn::parse_str::<syn::LitBool>(text)
+                    .ok()
+                    .map(|lit| lit.value),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn ident_reads_keywords_only_when_asked() {
+        let parsed = |text: &str| {
+            let tokens = token_vec(text.parse::<TokenStream>().unwrap());
+            ident(&mut Tokens::new(&tokens))
+                .ok()
+                .map(|ident| ident.to_string())
+        };
+        assert_eq!(parsed("foo").as_deref(), Some("foo"));
+        assert_eq!(parsed("r#type").as_deref(), Some("r#type"));
+        assert_eq!(parsed("type"), None);
+        assert_eq!(parsed("_"), None);
+        let tokens = token_vec("type".parse::<TokenStream>().unwrap());
+        assert_eq!(
+            any_ident(&mut Tokens::new(&tokens)).unwrap().to_string(),
+            "type"
+        );
     }
 }

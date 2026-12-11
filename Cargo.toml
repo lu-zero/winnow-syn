@@ -7,7 +7,8 @@ publish = false
 [features]
 default = ["full"]
 # A la carte.  Each layer only depends on the layers below it.
-attrs = ["winnow/parser"]
+grammar = ["winnow/parser"]
+attrs = ["grammar"]
 # Where an expression in an attribute ends, without parsing it.
 attr-values = ["attrs"]
 meta = ["attrs"]

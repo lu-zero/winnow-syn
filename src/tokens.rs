@@ -7,7 +7,9 @@ use winnow::prelude::*;
 use winnow::stream::{Stream, TokenSlice};
 use winnow::token::any;
 
-use crate::{token_vec, Delimiter, Group, Ident, Input, Result, Span, SpanError, TokenTree};
+#[cfg(feature = "attrs")]
+use crate::Input;
+use crate::{token_vec, Delimiter, Group, Ident, Result, Span, SpanError, TokenTree};
 
 /// The input of parsers that borrow their tokens.
 pub type Tokens<'t> = TokenSlice<'t, TokenTree>;
@@ -27,6 +29,7 @@ impl<'t> Parser<Tokens<'t>, &'t Punct, SpanError> for P {
 }
 
 /// What the next token is, for `dispatch!`.
+#[cfg(feature = "attrs")]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Next {
     Punct(char),
@@ -37,6 +40,7 @@ pub(crate) enum Next {
 
 /// Looks at the next token.  This never fails, unlike `peek(any)`, so nothing
 /// makes an error when a part of the grammar is missing.
+#[cfg(feature = "attrs")]
 pub(crate) fn next(input: &mut Tokens<'_>) -> Result<Next> {
     Ok(match input.first() {
         Some(TokenTree::Punct(punct)) => Next::Punct(punct.as_char()),
@@ -46,11 +50,13 @@ pub(crate) fn next(input: &mut Tokens<'_>) -> Result<Next> {
     })
 }
 
+#[cfg(feature = "attrs")]
 pub(crate) fn at(input: &Tokens<'_>, c: char) -> bool {
     matches!(input.first(), Some(TokenTree::Punct(punct)) if punct.as_char() == c)
 }
 
 /// Takes `c` if it comes next, where `opt(P(c))` would make an error first.
+#[cfg(feature = "attrs")]
 pub(crate) fn eat(input: &mut Tokens<'_>, c: char) -> bool {
     let found = at(input, c);
     if found {
@@ -114,6 +120,7 @@ pub(crate) fn inside<'t, T>(
 }
 
 /// Runs a parser of borrowed tokens for a caller that still has an `Input`.
+#[cfg(feature = "attrs")]
 pub(crate) fn borrowed<'t, T>(
     input: &mut Input<'t>,
     mut parser: impl Parser<Tokens<'t>, T, SpanError>,
