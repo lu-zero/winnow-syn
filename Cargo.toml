@@ -21,7 +21,7 @@ diagnostics = ["winnow/parser"]
 full = ["derive", "meta", "pat", "item", "diagnostics", "attr-values"]
 
 [dependencies]
-winnow = { version = "=1.0.5", default-features = false, features = ["std"] }
+winnow = { version = "=1.0.5", default-features = false, features = ["std", "parser"] }
 proc-macro2 = "1.0.91"
 quote = "1.0.35"
 
