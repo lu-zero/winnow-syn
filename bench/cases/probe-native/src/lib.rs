@@ -11,19 +11,17 @@
 //! ```
 
 use proc_macro::TokenStream;
-use proc_macro2::{Delimiter, Ident, Span, TokenTree};
+use proc_macro2::{Delimiter, Ident, Punct, Spacing, Span, TokenTree};
 use quote::quote;
-use winnow::combinator::{eof, opt, preceded, repeat_till, separated, terminated};
+use winnow::combinator::{alt, eof, opt, repeat_till, separated, terminated};
 use winnow::error::ModalError;
 use winnow::prelude::*;
-use winnow::stream::Stream;
-use winnow::token::any;
-use winnow_syn::grammar::{
-    any_ident, braces, brackets, eq, ident, key, list, lit_bool, lit_int, lit_str, parens,
-    unquote_char,
-};
 use winnow_syn::error::render;
-use winnow_syn::{ident_is, token_vec, Result, SharedStr, SpanError, Tokens, P};
+use winnow_syn::grammar::{
+    any_ident, braces, brackets, eq, ident, key, keyword, lifetime, list, lit, lit_bool, lit_char,
+    lit_int, lit_str, parens, punct, Lifetime, Lit,
+};
+use winnow_syn::{token_vec, Result, SharedStr, SpanError, Tokens, P};
 
 struct CliOption {
     public: bool,
@@ -35,7 +33,7 @@ struct CliOption {
 enum Kind {
     Flag,
     Value(Ident),
-    Borrowed(Vec<TokenTree>),
+    Borrowed(Lifetime, Ident),
     OneOf(Vec<Ident>),
 }
 
@@ -69,10 +67,7 @@ fn option_list(input: &mut Tokens<'_>) -> Result<Vec<CliOption>> {
 }
 
 fn option(input: &mut Tokens<'_>) -> Result<CliOption> {
-    let public = matches!(input.first(), Some(TokenTree::Ident(word)) if ident_is(word, "pub"));
-    if public {
-        input.next_token();
-    }
+    let public = opt(keyword("pub")).parse_next(input)?.is_some();
     let name = any_ident(input)?;
     P(':').context("`:`").parse_next(input)?;
     let kind = kind(input)?;
@@ -85,34 +80,27 @@ fn option(input: &mut Tokens<'_>) -> Result<CliOption> {
     })
 }
 
-/// `&` followed by the `'` of a lifetime.
-fn is_reference(input: &Tokens<'_>) -> bool {
-    matches!(&**input, [TokenTree::Punct(and), TokenTree::Punct(quote), ..]
-        if and.as_char() == '&' && quote.as_char() == '\'')
-}
-
 fn kind(input: &mut Tokens<'_>) -> Result<Kind> {
-    match input.first() {
-        Some(TokenTree::Ident(word)) if ident_is(word, "_") => {
-            input.next_token();
-            Ok(Kind::Flag)
-        }
-        _ if is_reference(input) => (P('&'), P('\''), any_ident, ident)
-            .take()
-            .map(|tokens: &[TokenTree]| Kind::Borrowed(tokens.to_vec()))
-            .parse_next(input),
-        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => {
-            brackets(|input| separated(1.., ident, P('|')).parse_next(input))
-                .map(Kind::OneOf)
-                .parse_next(input)
-        }
-        _ => ident(input).map(Kind::Value).map_err(|_| {
-            error(
-                next_span(input),
-                "expected `_`, a type, a reference or `[a | b]`",
-            )
-        }),
+    if opt(keyword("_")).parse_next(input)?.is_some() {
+        return Ok(Kind::Flag);
     }
+    if let Some((lifetime, ty)) =
+        opt((P('&'), lifetime, ident).map(|(_, lifetime, ty)| (lifetime, ty))).parse_next(input)?
+    {
+        return Ok(Kind::Borrowed(lifetime, ty));
+    }
+    if matches!(input.first(), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket)
+    {
+        return brackets(|input| separated(1.., ident, P('|')).parse_next(input))
+            .map(Kind::OneOf)
+            .parse_next(input);
+    }
+    ident(input).map(Kind::Value).map_err(|_| {
+        error(
+            next_span(input),
+            "expected `_`, a type, a reference or `[a | b]`",
+        )
+    })
 }
 
 fn settings(input: &mut Tokens<'_>) -> Result<Vec<Setting>> {
@@ -123,29 +111,23 @@ fn settings(input: &mut Tokens<'_>) -> Result<Vec<Setting>> {
 
 fn setting(input: &mut Tokens<'_>) -> Result<Setting> {
     let name = key(input)?;
-    if name.is("range") {
-        let start = int(input)?;
-        let included = preceded((P('.'), P('.')), opt(P('=')))
-            .context("`..` or `..=`")
-            .parse_next(input)?
-            .is_some();
-        Ok(Setting::Range(start, included, int(input)?))
-    } else if name.is("aliases") {
-        parens(|input: &mut Tokens<'_>| list(lit_str).parse_next(input))
+    match name.to_string().as_str() {
+        "range" => {
+            let start = int(input)?;
+            let included = alt((punct("..=").map(|_| true), punct("..").map(|_| false)))
+                .context("`..` or `..=`")
+                .parse_next(input)?;
+            Ok(Setting::Range(start, included, int(input)?))
+        }
+        "aliases" => parens(|input: &mut Tokens<'_>| list(lit_str).parse_next(input))
             .map(Setting::Aliases)
-            .parse_next(input)
-    } else if name.is("nested") {
-        parens(option_list).map(Setting::Nested).parse_next(input)
-    } else if name.is("short") {
-        eq(character).map(Setting::Short).parse_next(input)
-    } else if name.is("long") {
-        eq(lit_str).map(Setting::Long).parse_next(input)
-    } else if name.is("default") {
-        eq(value).map(Setting::Default).parse_next(input)
-    } else if name.is("hidden") {
-        eq(lit_bool).map(Setting::Hidden).parse_next(input)
-    } else {
-        Err(error(name.span, format!("unknown setting `{name}`")))
+            .parse_next(input),
+        "nested" => parens(option_list).map(Setting::Nested).parse_next(input),
+        "short" => eq(lit_char).map(Setting::Short).parse_next(input),
+        "long" => eq(lit_str).map(Setting::Long).parse_next(input),
+        "default" => eq(value).map(Setting::Default).parse_next(input),
+        "hidden" => eq(lit_bool).map(Setting::Hidden).parse_next(input),
+        other => Err(error(name.span, format!("unknown setting `{other}`"))),
     }
 }
 
@@ -159,45 +141,30 @@ fn int(input: &mut Tokens<'_>) -> Result<usize> {
         .parse_next(input)
 }
 
-fn character(input: &mut Tokens<'_>) -> Result<char> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(literal) => unquote_char(&TokenTree::from(literal.clone()).into()),
-        _ => None,
-    })
-    .context("character literal")
-    .parse_next(input)
-}
-
 /// Any literal, `true`, `false` or a negative number.
 fn value(input: &mut Tokens<'_>) -> Result<Value> {
     let span = next_span(input);
     let negative = opt(P('-')).parse_next(input)?.is_some();
-    if !negative && opt(lit_bool).parse_next(input)?.is_some() {
-        return Ok(Value::Other(0));
-    }
-    let Some(TokenTree::Literal(literal)) = input.first() else {
-        return Err(error(span, "expected literal"));
-    };
-    let text = literal.to_string();
-    let number = text.starts_with(|c: char| c.is_ascii_digit());
-    if negative && !number {
-        return Err(error(span, "expected literal"));
-    }
-    if text.starts_with(['"', 'r']) {
-        return lit_str.map(Value::Str).parse_next(input);
-    }
-    let mut ahead = input.clone();
-    let parsed = int(&mut ahead).ok();
-    input.next_token();
-    match parsed {
-        Some(_) if negative => Err(error(span, "invalid digit found in string")),
-        Some(int) => Ok(Value::Int(int)),
-        // A float's suffix is `f32` or `f64`; a quoted literal's follows the quote.
-        None if number => Ok(Value::Other(text.find('f').map_or(0, |at| text.len() - at))),
-        None => {
-            let end = text.rfind(['\'', '"', '#']).map_or(0, |at| at + 1);
-            Ok(Value::Other(text.len() - end))
+    if negative {
+        let Some(TokenTree::Literal(literal)) = input.first() else {
+            return Err(error(span, "expected literal"));
+        };
+        if !literal
+            .to_string()
+            .starts_with(|c: char| c.is_ascii_digit())
+        {
+            return Err(error(span, "expected literal"));
         }
+    }
+    match (negative, lit(input)?) {
+        (true, Lit::Int(int)) if int.base10_parse::<usize>().is_ok() => {
+            Err(error(span, "invalid digit found in string"))
+        }
+        (true, lit) => Ok(Value::Other(lit.suffix().len())),
+        (false, Lit::Str { value, .. }) => Ok(Value::Str(value)),
+        (false, Lit::Int(int)) => Ok(int.base10_parse().map_or(Value::Other(0), Value::Int)),
+        (false, Lit::Bool { .. }) => Ok(Value::Other(0)),
+        (false, lit) => Ok(Value::Other(lit.suffix().len())),
     }
 }
 
@@ -223,7 +190,11 @@ fn checksum(options: &[CliOption]) -> usize {
         sum += match &option.kind {
             Kind::Flag => 1,
             Kind::Value(ty) => ty.to_string().len(),
-            Kind::Borrowed(tokens) => quote!(#(#tokens)*).into_iter().count(),
+            Kind::Borrowed(lifetime, ty) => {
+                let apostrophe = Punct::new('\'', Spacing::Joint);
+                let ident = &lifetime.ident;
+                quote!(& #apostrophe #ident #ty).into_iter().count()
+            }
             Kind::OneOf(names) => quote!(#(#names)|*).into_iter().count(),
         };
         for setting in &option.settings {

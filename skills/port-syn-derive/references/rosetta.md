@@ -82,8 +82,9 @@ the older `attr.meta` API needs the names.
 | `err.to_compile_error()` | `error::render(&err).to_compile_error()` |
 | `err.combine(other)` | a `Vec` of errors in the port, each rendered and concatenated; see [errors](#errors) |
 | `use syn::spanned::Spanned; node.span()` | `use winnow_syn::error::Spanned;` see [spans](#spans) for how they differ |
-| `LitStr`, `LitInt`, `Index`, `Member` | none yet: see [No counterpart yet](#no-counterpart-yet) |
-| `Token![,]`, `custom_keyword!` | `winnow_syn::P(',')`, `attrs::key(input)?.is("word")` |
+| `LitStr`, `LitInt`, `LitChar` | `grammar::lit_str`, `grammar::lit_int`, `grammar::lit_char`, or `grammar::lit` for any |
+| `Index`, `Member` | none yet: see [No counterpart yet](#no-counterpart-yet) |
+| `Token![,]`, `Token![..=]`, `custom_keyword!` | `winnow_syn::P(',')`, `grammar::punct("..=")`, `grammar::keyword("pub")` or `attrs::key(input)?.is("word")` |
 | `input.peek(Token![=])` | `input.first()` and a `match`, or `dispatch!` on a peeked token |
 
 ## Recipes
@@ -202,10 +203,9 @@ Where a message's underline matters, build the span from the tokens as written
 
 Each port has its own copy of these. Copy one, and note it for the library:
 
-- `LitStr` with its token kept (span and suffix), `LitInt`, tuple `Index` and
-  `Member` compared by name or position: miette-b's and thiserror-b's
-  `src/tokens.rs`.
-- `Ident` that is not a keyword: miette-b's `accept_as_ident`.
+- A string literal that keeps its token (`Lit::Str` has its span and suffix),
+  tuple `Index` and `Member` compared by name or position: miette-b's and
+  thiserror-b's `src/tokens.rs`.
 - `parse_args` for `#[name[...]]` and `#[name{...}]`: read `MetaKind::List(group)`.
 - An error at the end of the input in the derive's own words: check `input.is_empty()` first.
 - `Visit`, `Fold`, `parse_quote!` for whole items, `syn::File`.

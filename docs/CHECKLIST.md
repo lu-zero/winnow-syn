@@ -62,9 +62,12 @@ comparing nodes, combining errors), `derive_more` 2.1.1 (type lists, `!name`),
 Each port has its own copy of these. Add one when a second port needs it, and
 measure it with `just bench`.
 
-- [~] syn's token types: `attrs::ident` and `attrs::lit_int` are in the
-      library; a string literal that keeps its token, tuple `Index` and
-      `Member` are not. miette-b and thiserror-b have about 220 lines each.
+- [~] syn's token types: `grammar` has `AttrPath`, `key`, `eq`,
+      `parens`/`braces`/`brackets`, `list`, `lit_str`, `lit_char`, `lit_bool`,
+      `lit_int`/`LitInt`, `lit`/`Lit`, `ident`/`any_ident`, `keyword`, `punct`,
+      `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them. A
+      string literal that keeps its token, tuple `Index` and `Member` are not
+      there. miette-b and thiserror-b have about 220 lines each.
 - [ ] A span over a whole field, as syn's `Spanned` gives: miette-b's `field_span`.
 - [ ] `Attribute::parse_args` only reads `(...)`; syn reads any delimiter.
 - [ ] An error at the end of the input in the derive's own words.

@@ -1,10 +1,10 @@
-//! Grammar helpers over [`Tokens`](crate::Tokens), without the attribute API.
+//! Grammar helpers over [`Tokens`], without the attribute API.
 //!
 //! A derive's attribute grammar is written with these: keys and values,
 //! groups, and parsers for identifiers and literals.  The attribute and meta
-//! types are in [`attrs`](crate::attrs).
+//! types are in the `attrs` module.
 
-use proc_macro2::{Ident, Literal, Span, TokenStream, TokenTree};
+use proc_macro2::{Ident, Literal, Spacing, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use winnow::combinator::{cut_err, preceded};
 use winnow::prelude::*;
@@ -128,7 +128,10 @@ pub fn parens<'t, T>(
 /// A string literal, raw or not, unescaped.
 pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
     any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(literal) => crate::lit::unquote_text(&literal.to_string()),
+        TokenTree::Literal(literal) => {
+            let text = literal.to_string();
+            crate::lit::unquote_text(&text[..text.len() - quoted_suffix(&text).len()])
+        }
         _ => None,
     })
     .context("a string")
@@ -334,4 +337,392 @@ pub fn unquote_char(tokens: &TokenStream) -> Option<char> {
     let mut chars = decoded.chars();
     let ch = chars.next()?;
     chars.next().is_none().then_some(ch)
+}
+
+/// The span of the first token, or the call site when there is none.
+fn first_span(input: Tokens<'_>) -> Span {
+    input.first().map_or_else(Span::call_site, TokenTree::span)
+}
+
+/// The identifier `text`, keywords and `_` included.
+pub fn keyword<'t>(text: &'static str) -> impl Parser<Tokens<'t>, Ident, SpanError> {
+    any_ident.verify(move |word: &Ident| crate::ident_is(word, text))
+}
+
+/// The punctuation `text`, returning the span of all of it. Every character
+/// but the last must be `Joint`, so `. .` is not `..`; a mismatch consumes
+/// nothing.
+pub fn punct<'t>(text: &'static str) -> impl Parser<Tokens<'t>, Span, SpanError> + Clone {
+    move |input: &mut Tokens<'t>| {
+        let mut rest = input.clone();
+        let count = text.chars().count();
+        let mut first: Option<Span> = None;
+        let mut last = Span::call_site();
+        for (i, ch) in text.chars().enumerate() {
+            let punct = match P(ch).parse_next(&mut rest) {
+                Ok(punct) => punct,
+                Err(_) => {
+                    let span = first.unwrap_or_else(|| first_span(input.clone()));
+                    return Err(SpanError::new_owned(span, format!("expected `{text}`")));
+                }
+            };
+            if i + 1 < count && punct.spacing() != Spacing::Joint {
+                let span = first.unwrap_or_else(|| punct.span());
+                return Err(SpanError::new_owned(span, format!("expected `{text}`")));
+            }
+            first.get_or_insert(punct.span());
+            last = punct.span();
+        }
+        *input = rest;
+        Ok(first.map_or_else(Span::call_site, |first| first.join(last).unwrap_or(first)))
+    }
+}
+
+/// A lifetime: `'a`.
+#[derive(Debug, Clone)]
+pub struct Lifetime {
+    /// The `'`.
+    pub apostrophe: Span,
+    /// The name, without the `'`.
+    pub ident: Ident,
+}
+
+/// A lifetime. The name can be `'static` or `'_`; other keywords are errors.
+pub fn lifetime(input: &mut Tokens<'_>) -> Result<Lifetime> {
+    let mut rest = input.clone();
+    let apostrophe = match P('\'').parse_next(&mut rest) {
+        Ok(punct) if punct.spacing() == Spacing::Joint => punct.span(),
+        _ => return Err(SpanError::new(first_span(input.clone()), "a lifetime")),
+    };
+    let ident = any_ident
+        .parse_next(&mut rest)
+        .map_err(|error| error.or_at(first_span(input.clone())).cut())?;
+    let name = ident.to_string();
+    if is_keyword(&name) && name != "static" && name != "_" {
+        return Err(SpanError::new_owned(
+            ident.span(),
+            format!("unexpected keyword lifetime `'{name}`"),
+        )
+        .cut());
+    }
+    *input = rest;
+    Ok(Lifetime { apostrophe, ident })
+}
+
+/// A character literal, decoded.
+pub fn lit_char(input: &mut Tokens<'_>) -> Result<char> {
+    any.verify_map(|token: &TokenTree| match token {
+        TokenTree::Literal(literal) => unquote_char(&TokenTree::from(literal.clone()).into()),
+        _ => None,
+    })
+    .context("a character")
+    .parse_next(input)
+}
+
+/// A literal, or `true`/`false`, by kind.
+#[derive(Debug, Clone)]
+pub enum Lit {
+    /// A string literal, decoded.
+    Str {
+        /// The decoded text.
+        value: SharedStr,
+        /// The suffix, empty without one.
+        suffix: SharedStr,
+        /// The span of the literal.
+        span: Span,
+    },
+    /// A character literal, decoded.
+    Char {
+        /// The decoded character.
+        value: char,
+        /// The suffix, empty without one.
+        suffix: SharedStr,
+        /// The span of the literal.
+        span: Span,
+    },
+    /// An integer literal.
+    Int(LitInt),
+    /// `true` or `false`.
+    Bool {
+        /// The value.
+        value: bool,
+        /// The span of the word.
+        span: Span,
+    },
+    /// Any other literal: a float, a byte string, ...
+    Other {
+        /// The token as written.
+        token: Literal,
+        /// The suffix, empty without one.
+        suffix: SharedStr,
+    },
+}
+
+impl Lit {
+    /// The span of the literal.
+    pub fn span(&self) -> Span {
+        match self {
+            Lit::Str { span, .. } | Lit::Char { span, .. } | Lit::Bool { span, .. } => *span,
+            Lit::Int(int) => int.span(),
+            Lit::Other { token, .. } => token.span(),
+        }
+    }
+
+    /// The suffix after the literal, empty without one.
+    pub fn suffix(&self) -> &str {
+        match self {
+            Lit::Str { suffix, .. } | Lit::Char { suffix, .. } | Lit::Other { suffix, .. } => {
+                suffix
+            }
+            Lit::Int(int) => int.suffix(),
+            Lit::Bool { .. } => "",
+        }
+    }
+}
+
+/// Any literal, or `true`/`false`. A leading `-` is not part of a literal and
+/// is rejected, where syn's `Lit` accepts it.
+pub fn lit(input: &mut Tokens<'_>) -> Result<Lit> {
+    any.verify_map(|token: &TokenTree| match token {
+        TokenTree::Ident(word) if crate::ident_is(word, "true") => Some(Lit::Bool {
+            value: true,
+            span: word.span(),
+        }),
+        TokenTree::Ident(word) if crate::ident_is(word, "false") => Some(Lit::Bool {
+            value: false,
+            span: word.span(),
+        }),
+        TokenTree::Literal(literal) => literal_lit(literal),
+        _ => None,
+    })
+    .context("a literal")
+    .parse_next(input)
+}
+
+fn literal_lit(literal: &Literal) -> Option<Lit> {
+    let text = literal.to_string();
+    if let Some((digits, suffix)) = crate::lit::split_int(&text) {
+        return Some(Lit::Int(LitInt {
+            token: literal.clone(),
+            digits: digits.into(),
+            suffix: SharedStr::Owned(suffix.to_owned()),
+        }));
+    }
+    if let Some(value) = unquote_char(&TokenTree::from(literal.clone()).into()) {
+        return Some(Lit::Char {
+            value,
+            suffix: SharedStr::Owned(quoted_suffix(&text).to_owned()),
+            span: literal.span(),
+        });
+    }
+    if let Some(value) = crate::lit::unquote_text(&text) {
+        return Some(Lit::Str {
+            value,
+            suffix: SharedStr::Owned(quoted_suffix(&text).to_owned()),
+            span: literal.span(),
+        });
+    }
+    Some(Lit::Other {
+        token: literal.clone(),
+        suffix: SharedStr::Owned(lit_suffix(&text).to_owned()),
+    })
+}
+
+/// The text after the closing quote and any raw hashes.
+fn quoted_suffix(text: &str) -> &str {
+    let close = text.rfind(['"', '\'']).map_or(text.len(), |at| at + 1);
+    let hashes = text[close..].bytes().take_while(|&b| b == b'#').count();
+    &text[close + hashes..]
+}
+
+/// The suffix of a numeric literal, after its digits, fraction and exponent.
+fn numeric_suffix(text: &str) -> &str {
+    let (radix, rest, offset) = match text.get(..2) {
+        Some("0x") => (16, &text[2..], 2),
+        Some("0o") => (8, &text[2..], 2),
+        Some("0b") => (2, &text[2..], 2),
+        _ => (10, text, 0),
+    };
+    let mut end = rest
+        .find(|c: char| c != '_' && !c.is_digit(radix))
+        .unwrap_or(rest.len());
+    if radix == 10 {
+        if rest[end..].starts_with('.') {
+            let after = &rest[end + 1..];
+            end += 1 + after
+                .find(|c: char| c != '_' && !c.is_ascii_digit())
+                .unwrap_or(after.len());
+        }
+        if rest[end..].starts_with(['e', 'E']) {
+            let after = &rest[end + 1..];
+            let sign = usize::from(after.starts_with(['+', '-']));
+            let exponent = &after[sign..];
+            let digits = exponent
+                .find(|c: char| c != '_' && !c.is_ascii_digit())
+                .unwrap_or(exponent.len());
+            if digits > 0 {
+                end += 1 + sign + digits;
+            }
+        }
+    }
+    &text[offset + end..]
+}
+
+fn lit_suffix(text: &str) -> &str {
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        numeric_suffix(text)
+    } else {
+        quoted_suffix(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::token_vec;
+    use winnow::combinator::{alt, opt};
+
+    fn tokens(text: &str) -> Vec<TokenTree> {
+        token_vec(text.parse().unwrap())
+    }
+
+    #[test]
+    fn keyword_matches_whole_words() {
+        let toks = tokens("pub type");
+        let mut input = Tokens::new(&toks);
+        assert!(keyword("pub").parse_next(&mut input).is_ok());
+        assert!(keyword("pub").parse_next(&mut input).is_err());
+        assert!(keyword("type").parse_next(&mut input).is_ok());
+        let toks = tokens("_");
+        assert!(keyword("_").parse_next(&mut Tokens::new(&toks)).is_ok());
+    }
+
+    #[test]
+    fn punct_checks_spacing_like_syn() {
+        for (text, wanted) in [
+            ("..=", "..="),
+            ("..", ".."),
+            (". .", ".."),
+            (".=.", ".."),
+            ("::", "::"),
+        ] {
+            let toks = tokens(text);
+            let ours = punct(wanted).parse_next(&mut Tokens::new(&toks)).is_ok();
+            let theirs = match wanted {
+                "..=" => syn::parse_str::<syn::Token![..=]>(text).is_ok(),
+                ".." => syn::parse_str::<syn::Token![..]>(text).is_ok(),
+                "::" => syn::parse_str::<syn::Token![::]>(text).is_ok(),
+                _ => unreachable!(),
+            };
+            assert_eq!(ours, theirs, "{text} as {wanted}");
+        }
+    }
+
+    #[test]
+    fn punct_backtracks() {
+        let toks = tokens(".. 1");
+        let mut input = Tokens::new(&toks);
+        assert!(opt(punct("::")).parse_next(&mut input).unwrap().is_none());
+        assert_eq!(input.len(), toks.len());
+        let included = alt((punct("..=").map(|_| true), punct("..").map(|_| false)))
+            .parse_next(&mut input)
+            .unwrap();
+        assert!(!included);
+    }
+
+    #[test]
+    fn lifetime_matches_syn() {
+        for text in ["'a", "'static", "'_", "'fn", "a"] {
+            let toks = tokens(text);
+            let ours = lifetime(&mut Tokens::new(&toks))
+                .ok()
+                .map(|lifetime| lifetime.ident.to_string());
+            let theirs = syn::parse_str::<syn::Lifetime>(text)
+                .ok()
+                .map(|lifetime| lifetime.ident.to_string());
+            assert_eq!(ours, theirs, "{text}");
+        }
+    }
+
+    #[test]
+    fn lit_str_keeps_its_suffix() {
+        for text in ["\"a\"", "r#\"a\"#", "\"a\"sfx", "r\"a\"suffix", "1u8"] {
+            let toks = tokens(text);
+            let ours = lit_str(&mut Tokens::new(&toks)).ok();
+            let theirs = syn::parse_str::<syn::LitStr>(text)
+                .ok()
+                .map(|lit| lit.value());
+            assert_eq!(ours.as_deref(), theirs.as_deref(), "{text}");
+        }
+    }
+
+    #[test]
+    fn lit_char_matches_syn() {
+        for text in ["'a'", "'\\n'", "'\\u{1F600}'", "b'a'", "\"a\""] {
+            let toks = tokens(text);
+            let ours = lit_char(&mut Tokens::new(&toks)).ok();
+            let theirs = syn::parse_str::<syn::LitChar>(text)
+                .ok()
+                .map(|lit| lit.value());
+            assert_eq!(ours, theirs, "{text}");
+        }
+    }
+
+    #[test]
+    fn lit_matches_syn() {
+        for text in [
+            "\"a\"",
+            "r#\"a\"#",
+            "'a'",
+            "'\\n'",
+            "1",
+            "0xff",
+            "1u8",
+            "1.5",
+            "1e5",
+            "b\"x\"",
+            "true",
+            "false",
+            "1_000",
+            "18446744073709551616",
+        ] {
+            let toks = tokens(text);
+            let ours = lit(&mut Tokens::new(&toks));
+            let theirs = syn::parse_str::<syn::Lit>(text);
+            assert_eq!(ours.is_ok(), theirs.is_ok(), "{text}");
+            let (Ok(ours), Ok(theirs)) = (ours, theirs) else {
+                continue;
+            };
+            let ours_kind = match &ours {
+                Lit::Str { .. } => "str",
+                Lit::Char { .. } => "char",
+                Lit::Int(_) => "int",
+                Lit::Bool { .. } => "bool",
+                Lit::Other { .. } => "other",
+            };
+            let theirs_kind = match &theirs {
+                syn::Lit::Str(_) => "str",
+                syn::Lit::Char(_) => "char",
+                syn::Lit::Int(_) => "int",
+                syn::Lit::Bool(_) => "bool",
+                _ => "other",
+            };
+            assert_eq!(ours_kind, theirs_kind, "{text}");
+            match (&ours, &theirs) {
+                (Lit::Int(int), syn::Lit::Int(syn)) => {
+                    assert_eq!(int.base10_digits(), syn.base10_digits(), "{text}");
+                }
+                (Lit::Str { suffix, .. }, syn::Lit::Str(syn)) => {
+                    assert_eq!(suffix.as_ref(), syn.suffix(), "{text}");
+                }
+                _ => {}
+            }
+        }
+        // syn reads `1f32` as an integer with an `f32` suffix; Rust reads it as a float.
+        let toks = tokens("1f32");
+        assert!(matches!(
+            lit(&mut Tokens::new(&toks)),
+            Ok(Lit::Other { .. })
+        ));
+    }
 }
