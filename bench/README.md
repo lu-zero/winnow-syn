@@ -28,7 +28,25 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 | deser 0.10.2 derive | `deser-syn`: the released derive | `deser-b` |
 | thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-b` |
 | miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-b` |
-| probe | `probe-syn`: syn without its grammar | `probe-compat`, in `bench/cases/`: the facade in `compat/`, which has no grammar |
+| probe | `probe-syn`: syn without its grammar | `probe-compat` and `probe-native`, in `bench/cases/` |
+
+### The probe
+
+The other families compare whole derives. The probe measures what `compat/`, our
+reimplementation of syn's parsing API, costs. It is one small function-like
+macro, which parses a made-up list of options and expands to a checksum of it:
+
+| case | the macro | what its difference from `probe-syn` shows |
+|---|---|---|
+| `probe-syn` | `cases/probe.rs` on syn | |
+| `probe-compat` | the same file on `compat/` | the cost of the compatibility layer |
+| `probe-native` | rewritten with winnow-syn's own API | what porting away from the layer gives |
+
+All three accept the same input and expand to the same code. Error messages
+differ. The macro is chosen to touch much of syn's parsing API, so its numbers
+do not predict those of a real macro.
+
+### The derives
 
 `args-syn` needs `full` because some attributes accept any expression.
 

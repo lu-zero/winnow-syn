@@ -6,6 +6,7 @@
 resolver = "2"
 members = [
     "cases/probe-compat",
+    "cases/probe-native",
     "cases/probe-syn",
     "runtime",
 ]

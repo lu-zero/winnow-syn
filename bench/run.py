@@ -399,7 +399,7 @@ def expand(build, runtime, source, output):
 
 def check_expansions(expansions):
     """Cases in a family must generate the same number of items.  The probe's
-    output must be the same, because both cases build the same source."""
+    output must be the same, because every case is the same macro."""
     first = {}
     for build, text in expansions:
         items = sum("impl" in line and " for " in line for line in text.splitlines())
@@ -560,7 +560,7 @@ def self_test(directory, third_party, toolchain, cpus):
             {"probe-syn": optimized_config}, "different flags",
         ),
         "every case has the same wrong flags": (
-            {"probe-syn": optimized_config, "probe-compat": optimized_config},
+            {name: optimized_config for name in ("probe-syn", "probe-compat", "probe-native")},
             "flags are not the ones",
         ),
         "a vendored crate was edited": ({"probe-syn": edit_vendored}, "checksum"),

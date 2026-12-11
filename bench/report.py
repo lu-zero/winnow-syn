@@ -9,7 +9,7 @@ TITLES = {
     "deser": "deser derive, with open enums",
     "thiserror": "thiserror 2.0.21 derive",
     "miette": "miette 7.6.0 derive",
-    "probe": "facade probe (a small macro with no Rust grammar)",
+    "probe": "compatibility layer overhead (one small macro, three ways)",
 }
 
 # Sizes are the same in every round, so they are only measured once.

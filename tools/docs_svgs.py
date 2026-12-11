@@ -26,7 +26,8 @@ FAMILIES = [
     ("deser", "deser-syn", "deser-b"),
     ("thiserror", "thiserror-syn", "thiserror-b"),
     ("miette", "miette-syn", "miette-b"),
-    ("facade probe", "probe-syn", "probe-compat"),
+    ("probe: compat", "probe-syn", "probe-compat"),
+    ("probe: native", "probe-syn", "probe-native"),
 ]
 PROFILES = ["dev", "release", "optimized"]
 METRICS = [
@@ -152,8 +153,8 @@ def performance():
         body.append(rect(lx, y + 2, 14, 14, fill, 3))
         body.append(text(lx + 20, y + 14, label, 11, MUTED))
     body.append(text(left, y + 42,
-                     "The facade probe measures compat/, not a derive: it is the one "
-                     "family where the port is behind.", 13, MUTED))
+                     "The probe is one small macro, not a derive: on compat/, our copy of "
+                     "syn's API, and on winnow-syn's own.", 13, MUTED))
     body.append(text(left, y + 62,
                      "Source: bench/results.json, from `just bench`. Lower is better.",
                      12, MUTED))

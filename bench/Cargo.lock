@@ -321,6 +321,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-native"
+version = "1.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "winnow",
+ "winnow-syn",
+]
+
+[[package]]
 name = "probe-syn"
 version = "1.0.0"
 dependencies = [
@@ -674,6 +684,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "winnow-syn"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "winnow",
 ]
 
 [[package]]

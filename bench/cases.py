@@ -63,6 +63,10 @@ CASES = [
         "probe-compat", "probe", parser=("winnow", "winnow_syn_compat"),
         vendored=tuple(WINNOW), local="winnow-syn-compat",
     ),
+    Case(
+        "probe-native", "probe", parser=("winnow", "winnow_syn"),
+        vendored=tuple(WINNOW), local="winnow-syn",
+    ),
 ]
 
 LOCAL_CRATES = {"winnow-syn": REPO, "winnow-syn-compat": REPO / "compat"}

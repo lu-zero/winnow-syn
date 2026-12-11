@@ -1,5 +1,8 @@
-//! Parses a list of options.  `probe-syn` and `probe-compat` both build this
-//! file; only what `syn` names is different.
+//! Measures what `compat/` costs: `probe-syn` and `probe-compat` both build this file, and only
+//! what `syn` names is different.  `probe-native` is the same macro written with winnow-syn.
+//!
+//! The macro does nothing useful.  It parses a list of options, using much of syn's parsing API,
+//! and expands to a checksum of what it read.
 
 use proc_macro::TokenStream;
 use quote::{quote, ToTokens};
@@ -15,7 +18,7 @@ struct Options {
     options: Punctuated<CliOption, Token![,]>,
 }
 
-/// `pub name: short = 'n', long = "name"` with more settings in braces.
+/// `pub name: kind { short = 'n'; long = "name"; }`, where `pub` and the braces are optional.
 struct CliOption {
     public: Option<Token![pub]>,
     name: Ident,
