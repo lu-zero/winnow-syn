@@ -32,14 +32,14 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 
 ### The probe
 
-The other families compare whole derives. The probe measures what `compat/`, our
+The other families compare whole derives. The probe measures what `winnow-syn-compat/`, our
 reimplementation of syn's parsing API, costs. It is one small function-like
 macro, which parses a made-up list of options and expands to a checksum of it:
 
 | case | the macro | what its difference from `probe-syn` shows |
 |---|---|---|
 | `probe-syn` | `cases/probe.rs` on syn | |
-| `probe-compat` | the same file on `compat/` | the cost of the compatibility layer |
+| `probe-compat` | the same file on `winnow-syn-compat/` | the cost of the compatibility layer |
 | `probe-native` | rewritten with winnow-syn's own API | what porting away from the layer gives |
 
 All three accept the same input and expand to the same code. Error messages

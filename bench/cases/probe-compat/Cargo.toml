@@ -11,4 +11,4 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "1"
 quote = "1"
-syn = { package = "winnow-syn-compat", version = "0.1.0", path = "../../../compat" }
+syn = { package = "winnow-syn-compat", version = "0.1.0", path = "../../../winnow-syn-compat" }

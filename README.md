@@ -47,7 +47,7 @@ winnow-syn = { version = "0.1", default-features = false, features = ["derive", 
 ```
 
 Against syn 3.0.6, the native API has no `parse_quote!`, `Punctuated`,
-lookahead, visitors or `syn::File`; the facade in `compat/` has the first two.
+lookahead, visitors or `syn::File`; the facade in `winnow-syn-compat/` has the first two.
 [docs/CHECKLIST.md](docs/CHECKLIST.md) has the rest of the comparison.
 
 The crate-level docs (`cargo doc --open`) walk through a complete example
@@ -69,13 +69,13 @@ and a script that compares a port with the original.
 
 | path | what it is |
 |---|---|
-| `src/` | the library |
-| `tests/` | the library's tests, many against syn 3 |
-| `examples/` | `show` parses and prints a struct; `bench` times `derive_input` against syn |
+| `winnow-syn/` | the library |
+| `winnow-syn/tests/` | the library's tests, many against syn 3 |
+| `winnow-syn/examples/` | `show` parses and prints a struct; `bench` times `derive_input` against syn |
 | `ports/` | the ported derives, in their own workspace |
 | `bench/` | the benchmark, in its own workspace |
 | `docs/` | the status and release notes; `tools/docs_svgs.py` draws the figures, and `just release-card` renders `release-template.svg` |
-| `compat/` | a syn 3 facade, to help migrate; `compat/compiler-check` compares it with syn inside rustc |
+| `winnow-syn-compat/` | a syn 3 facade, to help migrate; `compiler-check/` compares it with syn inside rustc |
 | `tools/syn-compare/` | compares the library with syn on the crates of a registry |
 | `tools/*-suite/` | runs miette's and thiserror's tests with their ports |
 | `skills/port-syn-derive/` | how to port a derive |

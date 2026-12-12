@@ -1,0 +1,53 @@
+[package]
+name = "winnow-syn"
+version = "0.1.0"
+edition = "2021"
+description = "Rust syntax parsers for derive macros, built on winnow"
+repository = "https://github.com/lu-zero/winnow-syn"
+readme = "../README.md"
+rust-version = "1.71"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["full"]
+# A la carte.  Each layer only depends on the layers below it.
+grammar = ["winnow/parser"]
+attrs = ["grammar"]
+# Where an expression in an attribute ends, without parsing it.
+attr-values = ["attrs"]
+meta = ["attrs"]
+expr = ["winnow/parser", "types", "attrs"]
+types = ["winnow/parser", "attrs"]
+generics = ["types", "attrs"]
+derive = ["generics", "attrs"]
+pat = ["expr"]
+item = ["pat", "meta", "derive"]
+diagnostics = ["winnow/parser"]
+full = ["derive", "meta", "pat", "item", "diagnostics", "attr-values"]
+
+[dependencies]
+winnow = { version = "=1.0.5", default-features = false, features = ["std", "parser"] }
+proc-macro2 = "1.0.91"
+quote = "1.0.35"
+
+[[example]]
+name = "bench"
+required-features = ["derive"]
+
+[[example]]
+name = "show"
+required-features = ["derive"]
+
+[[test]]
+name = "compile_fail"
+required-features = ["derive", "expr", "diagnostics"]
+
+[[test]]
+name = "syn_roundtrip"
+required-features = ["derive", "expr"]
+
+[dev-dependencies]
+# Tests check lines and columns, which proc-macro2 only knows outside the compiler with this.
+proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
+syn = { version = "=3.0.6", features = ["full"] }
+

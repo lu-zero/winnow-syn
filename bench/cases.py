@@ -69,7 +69,7 @@ CASES = [
     ),
 ]
 
-LOCAL_CRATES = {"winnow-syn": REPO, "winnow-syn-compat": REPO / "compat"}
+LOCAL_CRATES = {"winnow-syn": REPO / "winnow-syn", "winnow-syn-compat": REPO / "winnow-syn-compat"}
 
 
 def vendor_third_party(cargo, env, destination):

@@ -12,4 +12,4 @@ proc-macro = true
 proc-macro2 = "1"
 quote = "1"
 winnow = { version = "=1.0.5", default-features = false, features = ["std", "parser"] }
-winnow-syn = { version = "0.1.0", default-features = false, features = ["grammar", "diagnostics"], path = "../../.." }
+winnow-syn = { version = "0.1.0", default-features = false, features = ["grammar", "diagnostics"], path = "../../../winnow-syn" }

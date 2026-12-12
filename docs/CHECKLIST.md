@@ -98,7 +98,7 @@ measure it with `just bench`.
 - **`'b: 'a` on a parameter becomes `where 'b: 'a`** in `Generics`.
 - **`derive_input` is strict, `derive_input_with_helpers` is not.** Lenient by
   default would ignore a malformed helper attribute.
-- **The syn facade in `compat/` is a migration aid for syn 3 only.** The native
+- **The syn facade in `winnow-syn-compat/` is a migration aid for syn 3 only.** The native
   API may change as often as needed.
 - **Code generation stays with `quote!`.**
 - **A derive's features never change to make a port or a benchmark easier.**
@@ -117,4 +117,4 @@ Variant counts. Equal counts do not mean equal coverage.
 
 syn also has `parse_quote!`, `Punctuated`, lookahead, visitors and
 `syn::File`, and keeps every token and span. The native crate has none of
-those; the facade in `compat/` has `parse_quote!` and `Punctuated`.
+those; the facade in `winnow-syn-compat/` has `parse_quote!` and `Punctuated`.
