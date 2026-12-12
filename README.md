@@ -53,12 +53,22 @@ derive.
 
 ## Ported derives
 
-[`ports/`](ports/Cargo.toml) has four derives ported from syn:
-winnow-args-derive 0.6.5 (`args-native`), deser-derive 0.10.2 (`deser-native`),
-thiserror-impl 2.0.21 (`thiserror-native`) and miette-derive 7.6.0 (`miette-native`).
-They pass their crates' tests — deser-native's conformance walk needs a deser
-checkout at `DESER_SRC` and skips without it — and `just bench` compares each
-with the released derive.
+[`ports/`](ports/Cargo.toml) has four derives ported from syn, each compared
+with the released derive by `just bench`:
+
+- **`args-native`** - winnow-args-derive 0.6.5. All 437 of the derive's copied
+  tests pass. It stays on 0.6.5: later versions added features the port lacks.
+- **`deser-native`** - deser-derive 0.10.2. Its 397 derive tests pass, and so
+  do the port's own in [`ports/deser-native/tests/`](ports/deser-native/tests).
+  The conformance walk needs a deser checkout at `DESER_SRC` and skips without
+  it.
+- **`thiserror-native`** - thiserror-impl 2.0.21. Its tests pass, and
+  [`tools/thiserror-suite`](tools/thiserror-suite) checks that the expansions
+  and messages match the released derive's.
+- **`miette-native`** - miette-derive 7.6.0. Its tests pass and the expansions
+  match, apart from one message: syn's "unexpected end of input, " prefix
+  ([`tools/miette-suite`](tools/miette-suite)).
+
 [skills/port-syn-derive](skills/port-syn-derive/SKILL.md) says how to port
 another one, with a [syn → winnow-syn map](skills/port-syn-derive/references/rosetta.md)
 and a script that compares a port with the original.
