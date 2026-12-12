@@ -46,9 +46,7 @@ A derive usually needs `derive` and `diagnostics`:
 winnow-syn = { version = "0.1", default-features = false, features = ["derive", "diagnostics"] }
 ```
 
-Against syn 3.0.6, the native API has no `parse_quote!`, `Punctuated`,
-lookahead, visitors or `syn::File`; the facade in `winnow-syn-compat/` has the first two.
-[docs/CHECKLIST.md](docs/CHECKLIST.md) has the rest of the comparison.
+![Coverage against syn](docs/features.svg)
 
 The crate-level docs (`cargo doc --open`) walk through a complete example
 derive.

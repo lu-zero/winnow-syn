@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="635" height="303" viewBox="39 22 635 303" role="img">
+<rect x="39" y="22" width="635" height="303" fill="#ffffff"/>
+<text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="26" font-weight="600" fill="#1f2328" text-anchor="start">Coverage against syn 3.0.6</text>
+<text x="40" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14" font-weight="normal" fill="#59636e" text-anchor="start">A quick status; docs/CHECKLIST.md has every open item.</text>
+<text x="40" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="17" font-weight="600" fill="#1f2328" text-anchor="start">Parsing</text>
+<circle cx="46" cy="141" r="5" fill="#d29922"/>
+<text x="60" y="146" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">derive input</text>
+<text x="60" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">none differ on 151,647 items</text>
+<circle cx="46" cy="195" r="5" fill="#d29922"/>
+<text x="60" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">full grammar</text>
+<text x="60" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">round-trips on 86 crates, 1.12M lines</text>
+<text x="400" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="17" font-weight="600" fill="#1f2328" text-anchor="start">syn APIs</text>
+<text x="550" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="600" fill="#59636e" text-anchor="middle">native</text>
+<text x="650" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="600" fill="#59636e" text-anchor="middle">facade</text>
+<text x="400" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">parse_quote!</text>
+<rect x="539" y="132" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="545" y1="142" x2="555" y2="142" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="639" y="132" width="22" height="20" rx="4" fill="#1f883d"/>
+<path d="M 644 142 l 4 4 l 8 -9" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="400" y="176" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Punctuated</text>
+<rect x="539" y="162" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="545" y1="172" x2="555" y2="172" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="639" y="162" width="22" height="20" rx="4" fill="#1f883d"/>
+<path d="M 644 172 l 4 4 l 8 -9" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="400" y="206" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">lookahead</text>
+<rect x="539" y="192" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="545" y1="202" x2="555" y2="202" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="639" y="192" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="645" y1="202" x2="655" y2="202" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<text x="400" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">visitors</text>
+<rect x="539" y="222" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="545" y1="232" x2="555" y2="232" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="639" y="222" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="645" y1="232" x2="655" y2="232" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<text x="400" y="266" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">syn::File</text>
+<rect x="539" y="252" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="545" y1="262" x2="555" y2="262" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="639" y="252" width="22" height="20" rx="4" fill="#eaeef2"/>
+<line x1="645" y1="262" x2="655" y2="262" stroke="#59636e" stroke-width="2.5" stroke-linecap="round"/>
+<text x="40" y="320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="13" font-weight="normal" fill="#59636e" text-anchor="start">Ports: 4 derives ported and benchmarked.</text>
+</svg>

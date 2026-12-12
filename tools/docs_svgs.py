@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Draws docs/performance.svg.
+"""Draws docs/performance.svg and docs/features.svg.
 
 usage: tools/docs_svgs.py
 
-It reads bench/results.json, so run `just bench` first.
+The performance figure reads bench/results.json, so run `just bench` first.
 """
 
 import json
@@ -70,6 +70,19 @@ def svg(body):
     )
 
 
+# The quick status: parsing states from docs/CHECKLIST.md, and the syn APIs.
+PARSING = [
+    ("derive input", "none differ on 151,647 items"),
+    ("full grammar", "round-trips on 86 crates, 1.12M lines"),
+]
+APIS = [
+    ("parse_quote!", False, True),
+    ("Punctuated", False, True),
+    ("lookahead", False, False),
+    ("visitors", False, False),
+    ("syn::File", False, False),
+]
+
 def delta(profile, syn, port, key):
     a = SAMPLES[profile][syn][key]
     b = SAMPLES[profile][port][key]
@@ -132,11 +145,48 @@ def performance():
     return svg(body)
 
 
+def features():
+    BOUNDS.clear()
+    body = [
+        text(40, 44, "Coverage against syn 3.0.6", 26, INK, "600"),
+        text(40, 66, "A quick status; docs/CHECKLIST.md has every open item.", 14, MUTED),
+        text(40, 110, "Parsing", 17, INK, "600"),
+    ]
+    for i, (name, note) in enumerate(PARSING):
+        y = 146 + i * 54
+        body.append(f'<circle cx="46" cy="{y - 5}" r="5" fill="#d29922"/>')
+        body.append(text(60, y, name, 14, INK, "600"))
+        body.append(text(60, y + 20, note, 12, MUTED))
+    x = 400
+    body.append(text(x, 110, "syn APIs", 17, INK, "600"))
+    body.append(text(x + 150, 124, "native", 12, MUTED, "600", "middle"))
+    body.append(text(x + 250, 124, "facade", 12, MUTED, "600", "middle"))
+    for i, (name, native, facade) in enumerate(APIS):
+        y = 146 + i * 30
+        body.append(text(x, y, name, 13, INK, family=MONO))
+        for column, present in ((150, native), (250, facade)):
+            cx = x + column - 11
+            body.append(rect(cx, y - 14, 22, 20, "#1f883d" if present else "#eaeef2", 4))
+            if present:
+                body.append(
+                    f'<path d="M {cx + 5} {y - 4} l 4 4 l 8 -9" fill="none" '
+                    'stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" '
+                    'stroke-linejoin="round"/>'
+                )
+            else:
+                body.append(f'<line x1="{cx + 6}" y1="{y - 4}" x2="{cx + 16}" '
+                            f'y2="{y - 4}" stroke="{MUTED}" stroke-width="2.5" '
+                            'stroke-linecap="round"/>')
+    body.append(text(40, 320, "Ports: 4 derives ported and benchmarked.", 13, MUTED))
+    return svg(body)
+
+
 def main():
     global SAMPLES
     data = json.loads((ROOT / "bench" / "results.json").read_text())
     SAMPLES = data["samples"]
     (ROOT / "docs" / "performance.svg").write_text(performance())
+    (ROOT / "docs" / "features.svg").write_text(features())
 
 
 SAMPLES = {}
