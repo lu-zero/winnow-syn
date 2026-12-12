@@ -5,10 +5,6 @@ Parsers for the Rust syntax that derive macros read, built with
 with rustc 1.71 or newer (checked with 1.71.0 through 1.100.1); the benchmark
 pins rustc 1.100.0 for its numbers.
 
-> [!WARNING]
-> Not released yet. The API will change; there are no semver guarantees.
-> [docs/CHECKLIST.md](docs/CHECKLIST.md) says what is open.
-
 ## Why
 
 A derive built on winnow-syn should be smaller and faster to build than the
@@ -47,7 +43,7 @@ Each layer is a Cargo feature, so a derive only compiles what it uses:
 A derive usually needs `derive` and `diagnostics`:
 
 ```toml
-winnow-syn = { git = "https://github.com/lu-zero/winnow-syn", default-features = false, features = ["derive", "diagnostics"] }
+winnow-syn = { version = "0.1", default-features = false, features = ["derive", "diagnostics"] }
 ```
 
 ![What winnow-syn covers, against syn](docs/features.svg)
@@ -76,7 +72,7 @@ and a script that compares a port with the original.
 | `examples/` | `show` parses and prints a struct; `bench` times `derive_input` against syn |
 | `ports/` | the ported derives, in their own workspace |
 | `bench/` | the benchmark, in its own workspace |
-| `docs/` | `CHECKLIST.md` is the status; `tools/docs_svgs.py` draws the figures, and `just release-card` renders `release-template.svg` |
+| `docs/` | the status and release notes; `tools/docs_svgs.py` draws the figures, and `just release-card` renders `release-template.svg` |
 | `compat/` | a syn 3 facade, to help migrate; `compat/compiler-check` compares it with syn inside rustc |
 | `tools/syn-compare/` | compares the library with syn on the crates of a registry |
 | `tools/*-suite/` | runs miette's and thiserror's tests with their ports |
@@ -93,3 +89,7 @@ just bench-quick        # one round of the benchmark, not saved
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules.
+
+## License
+
+MIT OR Apache-2.0, at your option.

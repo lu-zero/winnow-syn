@@ -2,7 +2,20 @@
 name = "winnow-syn"
 version = "0.1.0"
 edition = "2021"
-publish = false
+description = "Rust syntax parsers for derive macros, built on winnow"
+repository = "https://github.com/lu-zero/winnow-syn"
+readme = "README.md"
+rust-version = "1.71"
+license = "MIT OR Apache-2.0"
+exclude = [
+    "bench",
+    "skills",
+    "tools",
+    "justfile",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "docs/blog",
+]
 
 [features]
 default = ["full"]
