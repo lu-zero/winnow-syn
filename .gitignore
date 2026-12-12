@@ -2,3 +2,4 @@
 **/*.rs.bk
 __pycache__/
 /release.png
+/Cargo.lock

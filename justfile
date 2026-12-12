@@ -11,16 +11,16 @@ default:
 # Check the formatting, test the library and the ports, and check the benchmark cases
 check:
     cargo fmt --all --check
-    cargo test --locked --workspace
+    cargo test --workspace
     cargo fmt --all --check --manifest-path ports/Cargo.toml
     cargo test --locked --manifest-path ports/Cargo.toml --workspace
     cargo check --locked --manifest-path bench/Cargo.toml --workspace
 
 # Compare with syn on the crates in a cargo registry directory, such as ~/.cargo/registry/src/index.crates.io-*
 compare registry:
-    cargo run --release --locked -p syn-compare -- \
+    cargo run --release -p syn-compare -- \
         --derives-only --helper deser --latest "{{ registry }}"
-    cargo run --release --locked -p syn-compare -- --helper deser \
+    cargo run --release -p syn-compare -- --helper deser \
         $(sed "s|^|{{ registry }}/|" tools/syn-compare/crates.txt)
 
 # Test the checks, run the full benchmark and write bench/RESULTS.md, for every family or the ones named. Needs committed sources
