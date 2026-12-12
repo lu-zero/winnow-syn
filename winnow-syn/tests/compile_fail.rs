@@ -12,7 +12,7 @@
 //! expected form and the span. Spans are compared with [`error::same_span`]:
 //! with proc-macro2's `span-locations` feature that pins the exact token;
 //! without it proc-macro2 collapses every span to `call_site()` and the check
-//! degrades to "the error carries a span".  deser-b has the corpus of its attributes.
+//! degrades to "the error carries a span".  deser-native has the corpus of its attributes.
 
 use std::fs;
 use std::path::{Path, PathBuf};

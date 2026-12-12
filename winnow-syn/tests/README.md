@@ -16,7 +16,7 @@ expected form and the error span. Span comparison uses `error::same_span`,
 which is token-exact with proc-macro2's `span-locations` feature, which the
 dev-dependencies enable.
 
-`ports/deser-b/tests/` has the same kind of corpus for `#[deser(...)]`, and
+`ports/deser-native/tests/` has the same kind of corpus for `#[deser(...)]`, and
 the conformance tests against a deser checkout.
 
 ## Against syn

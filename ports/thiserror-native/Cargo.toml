@@ -1,5 +1,5 @@
 [package]
-name = "thiserror-b"
+name = "thiserror-native"
 # The patch number names the runtime's private module, as in thiserror-impl.
 version = "2.0.21"
 edition = "2021"

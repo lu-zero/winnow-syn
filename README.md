@@ -56,9 +56,9 @@ derive.
 ## Ported derives
 
 [`ports/`](ports/Cargo.toml) has four derives ported from syn:
-winnow-args-derive 0.6.5 (`args-b`), deser-derive 0.10.2 (`deser-b`),
-thiserror-impl 2.0.21 (`thiserror-b`) and miette-derive 7.6.0 (`miette-b`).
-They pass their crates' tests — deser-b's conformance walk needs a deser
+winnow-args-derive 0.6.5 (`args-native`), deser-derive 0.10.2 (`deser-native`),
+thiserror-impl 2.0.21 (`thiserror-native`) and miette-derive 7.6.0 (`miette-native`).
+They pass their crates' tests — deser-native's conformance walk needs a deser
 checkout at `DESER_SRC` and skips without it — and `just bench` compares each
 with the released derive.
 [skills/port-syn-derive](skills/port-syn-derive/SKILL.md) says how to port

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs thiserror 2.0.21's tests with ports/thiserror-b, and compares expansions and diagnostics with
+# Runs thiserror 2.0.21's tests with ports/thiserror-native, and compares expansions and diagnostics with
 # the released derive, also on the edge cases here.  Then runs the nightly tests, the UI tests among them.
 #
 # usage: tools/thiserror-suite/run.sh WORK_DIR [REGISTRY_SRC]
@@ -16,7 +16,7 @@ source="$registry/thiserror-2.0.21"
 
 status=0
 "$here/../../skills/port-syn-derive/scripts/compare.py" "$work" --consumer "$source" \
-    --dep thiserror-impl --port "$here/../../ports/thiserror-b" --edge "$here/edge.rs" || status=1
+    --dep thiserror-impl --port "$here/../../ports/thiserror-native" --edge "$here/edge.rs" || status=1
 
 echo "== nightly tests, with the released derive's UI output"
 # Only thiserror's own targets: compare.py added the edge cases, which need not compile.

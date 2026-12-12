@@ -24,10 +24,10 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 
 | family | syn | port, from `ports/` |
 |---|---|---|
-| winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-b` |
-| deser 0.10.2 derive | `deser-syn`: the released derive | `deser-b` |
-| thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-b` |
-| miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-b` |
+| winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-native` |
+| deser 0.10.2 derive | `deser-syn`: the released derive | `deser-native` |
+| thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-native` |
+| miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-native` |
 | probe | `probe-syn`: syn without its grammar | `probe-compat` and `probe-native`, in `bench/cases/` |
 
 ### The probe
@@ -51,11 +51,11 @@ do not predict those of a real macro.
 `args-syn` needs `full` because some attributes accept any expression.
 
 `thiserror-syn` builds as the released derive does: without `full`, it scans
-format arguments with its own state machine, and so does `thiserror-b`. Both
+format arguments with its own state machine, and so does `thiserror-native`. Both
 are version 2.0.21, because the patch number names the runtime's private module.
-`tools/thiserror-suite/run.sh` runs thiserror's own tests with `thiserror-b`.
+`tools/thiserror-suite/run.sh` runs thiserror's own tests with `thiserror-native`.
 
-`tools/miette-suite/run.sh` runs miette 7.6.0's tests with `miette-b`, from a
+`tools/miette-suite/run.sh` runs miette 7.6.0's tests with `miette-native`, from a
 git clone, since the published crate has none. It also compares expansions and
 error messages with the released derive on the cases in `tools/miette-suite/`.
 The bench input has no `url(docsrs)`: it reads `CARGO_PKG_NAME`, which only
@@ -65,20 +65,20 @@ The ports always have open enums, so `deser-syn` turns them on too, which needs
 syn's `full` feature. They are off by default in the released derive. The
 results do not compare with that smaller build, because it does less.
 
-The winnow-args cases stay on 0.6.5 until `args-b` has the
+The winnow-args cases stay on 0.6.5 until `args-native` has the
 features added since 0.6.5. Comparing different features would not be fair.
 
 ### Where the ports come from
 
-`args-b` and `deser-b` started as copies of the ports in the `deserde-test`
-repository at `3740ee9`, with a new `src/lib.rs` for deser-b that joins the
-library and its macros in one crate. thiserror-b and miette-b were ported here.
+`args-native` and `deser-native` started as copies of the ports in the `deserde-test`
+repository at `3740ee9`, with a new `src/lib.rs` for deser-native that joins the
+library and its macros in one crate. thiserror-native and miette-native were ported here.
 The bench copies each port's `src/` and manifest from `ports/`, so its tests in
 `tests/` are not part of what is measured. A change to a port also has to pass
 the derive's full test suite.
 
 To work on a port, use its workspace, for example
-`cargo check --manifest-path ports/Cargo.toml -p args-b` from the repository's root.
+`cargo check --manifest-path ports/Cargo.toml -p args-native` from the repository's root.
 
 ## How it builds
 

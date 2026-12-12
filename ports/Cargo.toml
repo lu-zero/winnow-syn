@@ -2,4 +2,4 @@
 # builds winnow-syn with only the features it names.  The benchmark copies them from here.
 [workspace]
 resolver = "2"
-members = ["args-b", "deser-b", "miette-b", "thiserror-b"]
+members = ["args-native", "deser-native", "miette-native", "thiserror-native"]

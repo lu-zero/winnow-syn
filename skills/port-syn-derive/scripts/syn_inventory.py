@@ -5,7 +5,7 @@ usage: syn_inventory.py DERIVE_CRATE_DIR [--lines]
 
 Reads the crate's Cargo.toml for syn's features and every .rs file under src/.
 Each item names the rosetta.md row or section to read. "no counterpart" items
-need a copy in the port, as miette-b's and thiserror-b's tokens.rs have.
+need a copy in the port, as miette-native's and thiserror-native's tokens.rs have.
 """
 
 import re
@@ -39,8 +39,8 @@ MAP = {
     "Ident": "proc_macro2::Ident (re-exported)", "unraw": "emit::unraw(&ident.to_string())",
     "IdentExt": "emit::unraw", "LitStr": "attrs::lit_str for the value; no counterpart for the token",
     "LitInt": "grammar::lit_int",
-    "Lit": "grammar::lit", "Index": "no counterpart: copy miette-b's tokens.rs Index",
-    "Member": "no counterpart: copy miette-b's tokens.rs Member", "Expr": "attrs::expr / attrs::opaque keep the tokens",
+    "Lit": "grammar::lit", "Index": "no counterpart: copy miette-native's tokens.rs Index",
+    "Member": "no counterpart: copy miette-native's tokens.rs Member", "Expr": "attrs::expr / attrs::opaque keep the tokens",
     "Error": "SpanError, or a port error type (Recipes: Errors)", "Result": "winnow_syn::Result",
     "new_spanned": "SpanError::ranged / error::compile_error_ranged", "combine": "a port error type (Recipes: Errors)",
     "to_compile_error": "error::render(&e).to_compile_error()", "into_compile_error": "error::render(&e).to_compile_error()",

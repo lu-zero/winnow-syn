@@ -51,13 +51,13 @@ LIBRARY = dict(
 
 CASES = [
     Case("args-syn", "args", released="winnow-args-derive-0.6.5", **SYN),
-    Case("args-b", "args", **LIBRARY),
+    Case("args-native", "args", **LIBRARY),
     Case("deser-syn", "deser", released="deser-derive-0.10.2", **SYN),
-    Case("deser-b", "deser", **LIBRARY),
+    Case("deser-native", "deser", **LIBRARY),
     Case("thiserror-syn", "thiserror", released="thiserror-impl-2.0.21", **SYN),
-    Case("thiserror-b", "thiserror", **LIBRARY),
+    Case("thiserror-native", "thiserror", **LIBRARY),
     Case("miette-syn", "miette", released="miette-derive-7.6.0", **SYN),
-    Case("miette-b", "miette", **LIBRARY),
+    Case("miette-native", "miette", **LIBRARY),
     Case("probe-syn", "probe", **SYN),
     Case(
         "probe-compat", "probe", parser=("winnow", "winnow_syn_compat"),

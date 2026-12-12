@@ -2,7 +2,7 @@
 //! attribute and every `#[derive(...)]`-shaped struct/enum/union, parses them
 //! with this crate, and prints how many pass and which ones fail.
 //!
-//! `DESER_SRC=path cargo test -p deser-b conformance -- --nocapture` prints the report.
+//! `DESER_SRC=path cargo test -p deser-native conformance -- --nocapture` prints the report.
 //! Without `DESER_SRC` the tests say so and pass: `conformance_smoke.rs` still pins the surface.
 //!
 //! Excluded from the *count* (reported separately):

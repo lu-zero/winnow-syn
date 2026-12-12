@@ -20,10 +20,10 @@ INK = "#1f2328"
 MUTED = "#59636e"
 
 FAMILIES = [
-    ("winnow-args", "args-syn", "args-b"),
-    ("deser", "deser-syn", "deser-b"),
-    ("thiserror", "thiserror-syn", "thiserror-b"),
-    ("miette", "miette-syn", "miette-b"),
+    ("winnow-args", "args-syn", "args-native"),
+    ("deser", "deser-syn", "deser-native"),
+    ("thiserror", "thiserror-syn", "thiserror-native"),
+    ("miette", "miette-syn", "miette-native"),
 ]
 PROFILES = ["dev", "release", "optimized"]
 METRICS = [

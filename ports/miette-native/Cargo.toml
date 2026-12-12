@@ -1,5 +1,5 @@
 [package]
-name = "miette-b"
+name = "miette-native"
 version = "7.6.0"
 edition = "2021"
 publish = false

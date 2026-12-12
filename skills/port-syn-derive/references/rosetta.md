@@ -1,8 +1,8 @@
 # Rosetta: syn 3 → winnow-syn
 
 How each piece of a syn derive is written with winnow-syn. Every row is taken
-from a port that passes its crate's tests: `ports/args-b`, `deser-b`,
-`thiserror-b` and `miette-b` in the winnow-syn repository. Read one of them
+from a port that passes its crate's tests: `ports/args-native`, `deser-native`,
+`thiserror-native` and `miette-native` in the winnow-syn repository. Read one of them
 next to its syn original when a row is not enough.
 
 ## Conventions
@@ -45,8 +45,8 @@ pub fn derive(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 }
 ```
 
-Pass `&[]` when the derive reads its attributes with grammars, as thiserror-b
-and miette-b do. A name given there is first read as a list of `MetaItem`s,
+Pass `&[]` when the derive reads its attributes with grammars, as thiserror-native
+and miette-native do. A name given there is first read as a list of `MetaItem`s,
 and that parser's errors ("expected `,`") come before the grammar's own. Only
 the older `attr.meta` API needs the names.
 
@@ -144,7 +144,7 @@ Check that nothing is left after it, as `parse_args` does.
 
 `SpanError` holds one message. A derive that reports several errors at once, as
 syn's `combine` allows, keeps its own error type, a few lines long. This is
-miette-b's:
+miette-native's:
 
 ```rust
 pub struct Error(Vec<(Span, Span, String)>);
@@ -196,7 +196,7 @@ let where_clause = match (where_clause.is_empty(), extra.is_empty()) {
 | `Attribute` | `#` to `]` | the `#`; join it with `attr.tokens`' last token for the whole |
 
 Where a message's underline matters, build the span from the tokens as written
-(`field.ty_tokens`, `attr.tokens`) and join the first and the last. miette-b's
+(`field.ty_tokens`, `attr.tokens`) and join the first and the last. miette-native's
 `field_span` in `src/tokens.rs` does it for a field.
 
 ## No counterpart yet
@@ -204,8 +204,8 @@ Where a message's underline matters, build the span from the tokens as written
 Each port has its own copy of these. Copy one, and note it for the library:
 
 - A string literal that keeps its token (`Lit::Str` has its span and suffix),
-  tuple `Index` and `Member` compared by name or position: miette-b's and
-  thiserror-b's `src/tokens.rs`.
+  tuple `Index` and `Member` compared by name or position: miette-native's and
+  thiserror-native's `src/tokens.rs`.
 - `parse_args` for `#[name[...]]` and `#[name{...}]`: read `MetaKind::List(group)`.
 - An error at the end of the input in the derive's own words: check `input.is_empty()` first.
 - `Visit`, `Fold`, `parse_quote!` for whole items, `syn::File`.

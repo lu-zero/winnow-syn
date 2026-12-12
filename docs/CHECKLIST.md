@@ -38,18 +38,18 @@ partial, `[ ]` not done. Size and speed against syn are in
 Each is in `ports/`, has every feature of the released derive, and is compared
 with it by `just bench`.
 
-- [x] `args-b`, winnow-args-derive 0.6.5: 437/437 of the derive's copied tests.
-- [x] `deser-b`, deser-derive 0.10.2: 397/397 of deser's derive tests, and its
-      own tests in `ports/deser-b/tests/`.
-- [x] `thiserror-b`, thiserror-impl 2.0.21: thiserror's tests, and the same
+- [x] `args-native`, winnow-args-derive 0.6.5: 437/437 of the derive's copied tests.
+- [x] `deser-native`, deser-derive 0.10.2: 397/397 of deser's derive tests, and its
+      own tests in `ports/deser-native/tests/`.
+- [x] `thiserror-native`, thiserror-impl 2.0.21: thiserror's tests, and the same
       expansions and messages (`tools/thiserror-suite`).
-- [x] `miette-b`, miette-derive 7.6.0: miette's tests and the same expansions.
+- [x] `miette-native`, miette-derive 7.6.0: miette's tests and the same expansions.
       One message differs: syn's "unexpected end of input, " prefix
       (`tools/miette-suite`).
-- [ ] `args-b` and `args-syn` to winnow-args 0.6.8, whose new features and a
-      changed internal trait keep `args-b` from building with it.
-- [ ] deser-b's conformance test runs without `DESER_SRC`; it skips today.
-- [ ] deser-b has about 30 unused items and an `#[allow(dead_code)]`, and its
+- [ ] `args-native` and `args-syn` to winnow-args 0.6.8, whose new features and a
+      changed internal trait keep `args-native` from building with it.
+- [ ] deser-native's conformance test runs without `DESER_SRC`; it skips today.
+- [ ] deser-native has about 30 unused items and an `#[allow(dead_code)]`, and its
       modules do not follow deser-derive's, so the two cannot be read side by side.
 
 Next ports, each for what it needs from the library: `facet` 0.46.5 (unsynn,
@@ -67,8 +67,8 @@ measure it with `just bench`.
       `lit_int`/`LitInt`, `lit`/`Lit`, `ident`/`any_ident`, `keyword`, `punct`,
       `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them. A
       string literal that keeps its token, tuple `Index` and `Member` are not
-      there. miette-b and thiserror-b have about 220 lines each.
-- [ ] A span over a whole field, as syn's `Spanned` gives: miette-b's `field_span`.
+      there. miette-native and thiserror-native have about 220 lines each.
+- [ ] A span over a whole field, as syn's `Spanned` gives: miette-native's `field_span`.
 - [ ] `Attribute::parse_args` only reads `(...)`; syn reads any delimiter.
 - [ ] An error at the end of the input in the derive's own words.
 - [ ] syn's wording for leftovers in `parens`: "unexpected token, expected `)`".
@@ -86,8 +86,8 @@ measure it with `just bench`.
 - [ ] One emission trait for every node; some only have `*_tokens` functions.
 - [ ] A `Parse` trait or plain parsers: try both on the same code first.
 - [ ] Which of `value_or`, `item_or`, `parens_list` and the `attr-values`
-      recogniser a second port uses; the rest belongs in args-b.
-- [ ] Fewer generic copies of the grammar helpers: args-b's add about 20 KB.
+      recogniser a second port uses; the rest belongs in args-native.
+- [ ] Fewer generic copies of the grammar helpers: args-native's add about 20 KB.
 - [ ] `Type::span` is the call site for `Self`, `!`, `_` and `()`.
 - [ ] 19 clippy warnings.
 
