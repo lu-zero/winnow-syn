@@ -108,6 +108,24 @@ impl Path {
         }
     }
 
+    /// The name, when the path is a single segment with no arguments, no
+    /// leading `::` and no qself: `T`, but not `Vec<T>`, `a::T` or `<T>::A`.
+    pub fn get_ident(&self) -> Option<&Ident> {
+        match self.segments.as_slice() {
+            [segment] if !self.leading_colon && self.qself.is_none() && segment.args.is_empty() => {
+                Some(&segment.ident)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the path is exactly the unqualified `name`, as `T` is `T` but
+    /// `a::T` is not.  A raw identifier keeps its `r#`.
+    pub fn is_ident(&self, name: &str) -> bool {
+        self.get_ident()
+            .is_some_and(|ident| crate::ident_is(ident, name))
+    }
+
     /// The `<` of a qself, otherwise the first segment's name.
     pub fn span(&self) -> Span {
         if let Some(q) = &self.qself {
@@ -442,6 +460,20 @@ pub fn expr_path(input: &mut Input<'_>) -> Result<Path> {
     path_with(input, true)
 }
 
+/// Parse one generic argument, as in `Vec<T>`'s `T`, `Vec<'a>`'s `'a` or
+/// `Vec<3>`'s `3`.
+pub fn parse_generic_arg(tokens: TokenStream) -> Result<GenericArg> {
+    let all = token_vec(crate::flatten_invisible_groups(tokens));
+    let span = all
+        .first()
+        .map(TokenTree::span)
+        .unwrap_or_else(Span::call_site);
+    if all.is_empty() {
+        return Err(SpanError::new(span, "generic argument"));
+    }
+    generic_arg(&all)
+}
+
 /// Parse a whole token stream as one path in type position.
 pub fn parse_path(tokens: TokenStream) -> Result<Path> {
     parse_stream(tokens, path)
@@ -550,6 +582,18 @@ mod tests {
     }
 
     #[test]
+    fn a_single_segment_without_arguments_is_an_ident() {
+        let path = p("T");
+        assert!(path.is_ident("T"));
+        assert!(!path.is_ident("U"));
+        assert_eq!(path.get_ident().unwrap().to_string(), "T");
+
+        for not_an_ident in ["Vec<T>", "a::T", "::T", "<T>::A", "T::U"] {
+            assert!(p(not_an_ident).get_ident().is_none(), "{not_an_ident}");
+        }
+    }
+
+    #[test]
     fn malformed_arguments_are_errors() {
         for bad in [
             "Vec<u8 u8>",
@@ -560,5 +604,12 @@ mod tests {
         ] {
             assert!(parse_path(bad.parse().unwrap()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_entry_point_splices_invisible_groups() {
+        // A `$t:ty` fragment arrives as one invisible group.
+        let arg = parse_generic_arg(crate::test_support::invisible("Vec<u8>")).unwrap();
+        assert!(matches!(arg, GenericArg::Type(_)));
     }
 }

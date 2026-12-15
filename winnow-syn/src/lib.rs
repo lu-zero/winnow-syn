@@ -398,6 +398,41 @@ impl<I: Stream> AddContext<I> for SpanError {
     }
 }
 
+/// Builds an [`Ident`] from a format string, like `quote::format_ident!`.
+///
+/// `format_ident!("field_{}", n)` uses the call site's span;
+/// `format_ident!(span = span, "field_{}", n)` uses `span`.  A leading `r#`
+/// makes a raw identifier.
+///
+/// ```
+/// use winnow_syn::format_ident;
+///
+/// assert_eq!(format_ident!("field_{}", 1).to_string(), "field_1");
+/// assert_eq!(format_ident!("r#type").to_string(), "r#type");
+/// ```
+#[macro_export]
+macro_rules! format_ident {
+    (span = $span:expr, $fmt:expr $(, $arg:expr)* $(,)?) => {
+        $crate::__format_ident($span, ::std::format!($fmt $(, $arg)*))
+    };
+    ($fmt:expr $(, $arg:expr)* $(,)?) => {
+        $crate::__format_ident(
+            $crate::Span::call_site(),
+            ::std::format!($fmt $(, $arg)*),
+        )
+    };
+}
+
+/// What [`format_ident!`](crate::format_ident!) expands to.
+#[doc(hidden)]
+pub fn __format_ident(span: Span, text: impl AsRef<str>) -> Ident {
+    let text = text.as_ref();
+    match text.strip_prefix("r#") {
+        Some(raw) => Ident::new_raw(raw, span),
+        None => Ident::new(text, span),
+    }
+}
+
 /// Parse a single identifier.
 pub fn ident(input: &mut Input<'_>) -> Result<Ident> {
     any.verify_map(|tt: TokenTree| match tt {
@@ -713,6 +748,7 @@ pub mod meta;
 pub mod pat;
 #[cfg(feature = "types")]
 pub mod path;
+pub mod punctuated;
 #[cfg(feature = "grammar")]
 pub mod tokens;
 #[cfg(feature = "grammar")]
