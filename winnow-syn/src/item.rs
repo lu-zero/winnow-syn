@@ -17,6 +17,7 @@ use crate::path::Path;
 use crate::ty::{bounds, ty, Type};
 use crate::*;
 use proc_macro2::Spacing;
+use quote::ToTokens;
 
 // ---------------------------------------------------------------------------
 // AST
@@ -202,6 +203,43 @@ impl Signature {
     }
 }
 
+impl Signature {
+    /// The `fn` keyword.
+    pub fn fn_keyword(&self) -> Keyword {
+        Keyword::new("fn", self.fn_token)
+    }
+
+    /// The `const` keyword, if written.
+    pub fn const_keyword(&self) -> Option<Keyword> {
+        self.constness.map(|span| Keyword::new("const", span))
+    }
+
+    /// The `async` keyword, if written.
+    pub fn async_keyword(&self) -> Option<Keyword> {
+        self.asyncness.map(|span| Keyword::new("async", span))
+    }
+
+    /// The `unsafe` or `safe` keyword, if written.
+    pub fn safety_keyword(&self) -> Option<Keyword> {
+        self.safety.map(|safety| {
+            Keyword::new(
+                if safety.is_unsafe() { "unsafe" } else { "safe" },
+                safety.span(),
+            )
+        })
+    }
+
+    /// The `unsafe` keyword, if written.
+    pub fn unsafe_keyword(&self) -> Option<Keyword> {
+        self.unsafe_token().map(|span| Keyword::new("unsafe", span))
+    }
+
+    /// The `safe` keyword, if written.
+    pub fn safe_keyword(&self) -> Option<Keyword> {
+        self.safe_token().map(|span| Keyword::new("safe", span))
+    }
+}
+
 impl Safety {
     /// The keyword's span.
     pub fn span(self) -> Span {
@@ -227,6 +265,33 @@ impl Safety {
             Safety::Safe(span) => Some(span),
             Safety::Unsafe(_) => None,
         }
+    }
+}
+
+/// A keyword token with the span it was written at, so it can be re-emitted.
+#[derive(Debug, Clone, Copy)]
+pub struct Keyword {
+    /// The keyword, such as `fn` or `unsafe`.
+    pub text: &'static str,
+    /// Where it was written.
+    pub span: Span,
+}
+
+impl Keyword {
+    /// A keyword at `span`.
+    pub const fn new(text: &'static str, span: Span) -> Self {
+        Self { text, span }
+    }
+
+    /// The keyword's span.
+    pub const fn span(&self) -> Span {
+        self.span
+    }
+}
+
+impl ToTokens for Keyword {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        Ident::new(self.text, self.span).to_tokens(tokens);
     }
 }
 
@@ -1929,6 +1994,29 @@ mod tests {
         let ItemKind::Fn(f) = c.kind else { panic!() };
         assert!(f.sig.constness.is_some());
         assert!(f.sig.abi.is_none());
+    }
+
+    #[test]
+    fn modifier_keywords_keep_their_spans() {
+        use quote::ToTokens;
+        let item = parse_item_stream("pub async unsafe fn f() {}".parse().unwrap()).unwrap();
+        let ItemKind::Fn(f) = item.kind else { panic!() };
+        let sig = f.sig;
+        assert_eq!(sig.fn_keyword().text, "fn");
+        assert_eq!(sig.async_keyword().unwrap().text, "async");
+        assert_eq!(sig.safety_keyword().unwrap().text, "unsafe");
+        assert_eq!(sig.unsafe_keyword().unwrap().text, "unsafe");
+        assert!(sig.safe_keyword().is_none());
+        assert!(sig.const_keyword().is_none());
+        assert_eq!(sig.fn_keyword().span().source_text().as_deref(), Some("fn"));
+        assert_eq!(
+            sig.async_keyword().unwrap().span().source_text().as_deref(),
+            Some("async")
+        );
+        assert_eq!(
+            sig.async_keyword().unwrap().to_token_stream().to_string(),
+            "async"
+        );
     }
 
     #[test]
