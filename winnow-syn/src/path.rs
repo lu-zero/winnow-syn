@@ -4,7 +4,7 @@
 //! [`parse_path`] reads a whole stream and [`path()`] one path in type position, where
 //! `Vec<u8>` has arguments.  In an expression or a pattern only `Vec::<u8>` does.
 
-use crate::ty::{bounds_after_colon, ty, Type};
+use crate::ty::{bounds_after_colon_tokens, ty_tokens, Type};
 use crate::*;
 
 pub use crate::const_arg::ConstArg;
@@ -261,28 +261,33 @@ fn at_angle(input: &[TokenTree]) -> bool {
 
 /// The tokens inside the `<…>` at the head of `input`, and the `<`; the `>` of `->` closes nothing.
 pub fn angle_inner(input: &mut Input<'_>) -> Result<(Vec<TokenTree>, Span)> {
+    crate::tokens::borrowed(input, angle_inner_tokens).map(|(tokens, span)| (tokens.to_vec(), span))
+}
+
+pub(crate) fn angle_inner_tokens<'t>(input: &mut Tokens<'t>) -> Result<(&'t [TokenTree], Span)> {
     let open_span = match input.first() {
         Some(tt) if is_punct(tt, '<') => tt.span(),
-        _ => return Err(SpanError::at(&*input, "`<`")),
+        _ => return Err(SpanError::at(input, "`<`")),
     };
-    let tokens = angle_args(input)?;
+    let tokens = crate::tokens::angle_args(input)?;
     Ok((tokens, open_span))
 }
 
 /// The `<…>` at the head of `input`, `turbofish` if a `::` came before it.
-fn generic_args(input: &mut Input<'_>, turbofish: bool) -> Result<GenericArgs> {
-    let (inner, open_span) = angle_inner(input)?;
+fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> {
+    let (inner, open_span) = angle_inner_tokens(input)?;
     let mut args = Vec::new();
-    let parts = split_commas(&inner);
+    let parts = comma_ranges(inner);
     let last = parts.len().saturating_sub(1);
-    for (n, part) in parts.iter().enumerate() {
+    for (n, range) in parts.iter().enumerate() {
+        let part = &inner[range.clone()];
         if part.is_empty() {
             if n == last {
                 break;
             }
-            return Err(SpanError::at(&part.as_slice(), "generic argument"));
+            return Err(SpanError::at(part, "generic argument"));
         }
-        args.push(generic_arg(part)?);
+        args.push(generic_arg(&Tokens::new(part))?);
     }
     Ok(GenericArgs {
         args,
@@ -293,22 +298,30 @@ fn generic_args(input: &mut Input<'_>, turbofish: bool) -> Result<GenericArgs> {
 }
 
 /// The arguments in the `<…>` at the head of `input`, as in `use<'a, T>`.
-pub(crate) fn angle_generic_args(input: &mut Input<'_>) -> Result<Vec<GenericArg>> {
+pub(crate) fn angle_generic_args_tokens(input: &mut Tokens<'_>) -> Result<Vec<GenericArg>> {
     Ok(generic_args(input, false)?.args)
 }
 
 /// The arguments of a method call's `::<…>`, empty without one.
 #[cfg(feature = "expr")]
 pub(crate) fn turbofish(input: &mut Input<'_>) -> Result<GenericArgs> {
-    if at_double_colon(input) && input.get(2).is_some_and(|tt| is_punct(tt, '<')) {
-        *input = &input[2..];
+    crate::tokens::borrowed(input, turbofish_tokens)
+}
+
+#[cfg(feature = "expr")]
+pub(crate) fn turbofish_tokens(input: &mut Tokens<'_>) -> Result<GenericArgs> {
+    if at_double_colon(input)
+        && matches!(input.get(2), Some(TokenTree::Punct(p)) if p.as_char() == '<')
+    {
+        input.next_slice(2);
         return generic_args(input, true);
     }
     Ok(GenericArgs::default())
 }
 
-fn generic_arg(part: &[TokenTree]) -> Result<GenericArg> {
-    match part {
+fn generic_arg(part: &Tokens<'_>) -> Result<GenericArg> {
+    let tokens = &**part;
+    match tokens {
         [TokenTree::Punct(q), TokenTree::Ident(name)] if q.as_char() == '\'' => {
             return Ok(GenericArg::Lifetime(name.clone()));
         }
@@ -319,39 +332,39 @@ fn generic_arg(part: &[TokenTree]) -> Result<GenericArg> {
     if let Some(arg) = assoc_arg(part)? {
         return Ok(arg);
     }
-    if let Some(c) = crate::const_arg::const_arg(part) {
+    if let Some(c) = crate::const_arg::const_arg(tokens) {
         return Ok(GenericArg::Const(c));
     }
-    parse_all(part, ty).map(GenericArg::Type)
+    parse_all(tokens, ty_tokens).map(GenericArg::Type)
 }
 
 /// `Item = u8` or `Item: Clone`, each with optional arguments of its own: `Assoc<T> = U`.
-fn assoc_arg(part: &[TokenTree]) -> Result<Option<GenericArg>> {
-    let [TokenTree::Ident(ident), after @ ..] = part else {
+fn assoc_arg(part: &Tokens<'_>) -> Result<Option<GenericArg>> {
+    let [TokenTree::Ident(ident), after @ ..] = &**part else {
         return Ok(None);
     };
     // Look past the `<…>` before parsing it: parsing it here and again as a type doubles the work at each level of nesting.
-    let mut past = after;
-    if at_angle(past) && angle_args(&mut past).is_err() {
+    let mut past = Tokens::new(after);
+    if at_angle(&past) && crate::tokens::angle_args(&mut past).is_err() {
         return Ok(None);
     }
     if !matches!(past.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=' || p.as_char() == ':')
     {
         return Ok(None);
     }
-    let mut rest: Input<'_> = after;
-    let args = if at_angle(rest) {
+    let mut rest = Tokens::new(after);
+    let args = if at_angle(&rest) {
         generic_args(&mut rest, false)?
     } else {
         GenericArgs::default()
     };
-    match rest {
+    match &*rest {
         [TokenTree::Punct(eq), value @ ..] if eq.as_char() == '=' && !value.is_empty() => {
             Ok(Some(GenericArg::Binding(Binding {
                 ident: ident.clone(),
                 args,
                 eq_span: eq.span(),
-                value: parse_all(value, ty)?,
+                value: parse_all(value, ty_tokens)?,
             })))
         }
         // `Item::A` is a path.
@@ -361,7 +374,7 @@ fn assoc_arg(part: &[TokenTree]) -> Result<Option<GenericArg>> {
             Ok(Some(GenericArg::Bound(AssocBound {
                 ident: ident.clone(),
                 args,
-                bounds: parse_all(list, bounds_after_colon)?,
+                bounds: parse_all(list, bounds_after_colon_tokens)?,
             })))
         }
         _ => Ok(None),
@@ -370,9 +383,9 @@ fn assoc_arg(part: &[TokenTree]) -> Result<Option<GenericArg>> {
 
 fn parse_all<T>(
     tokens: &[TokenTree],
-    parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
+    parser: impl FnOnce(&mut Tokens<'_>) -> Result<T>,
 ) -> Result<T> {
-    let mut input: Input<'_> = tokens;
+    let mut input = Tokens::new(tokens);
     let out = parser(&mut input)?;
     if !input.is_empty() {
         return Err(SpanError::at(&input, "`,` or `>`"));
@@ -381,11 +394,12 @@ fn parse_all<T>(
 }
 
 /// A segment; in an expression or a pattern only `::<` opens its arguments.
-fn segment(input: &mut Input<'_>, expr: bool) -> Result<PathSegment> {
-    let ident = ident(input)?;
-    let turbofish = at_double_colon(input) && input.get(2).is_some_and(|tt| is_punct(tt, '<'));
+fn segment(input: &mut Tokens<'_>, expr: bool) -> Result<PathSegment> {
+    let ident = crate::tokens::ident(input)?.clone();
+    let turbofish = at_double_colon(input)
+        && matches!(input.get(2), Some(TokenTree::Punct(p)) if p.as_char() == '<');
     let args = if turbofish {
-        *input = &input[2..];
+        input.next_slice(2);
         generic_args(input, true)?
     } else if !expr && at_angle(input) {
         generic_args(input, false)?
@@ -395,24 +409,24 @@ fn segment(input: &mut Input<'_>, expr: bool) -> Result<PathSegment> {
     Ok(PathSegment { ident, args })
 }
 
-fn segments(input: &mut Input<'_>, expr: bool) -> Result<Vec<PathSegment>> {
+fn segments(input: &mut Tokens<'_>, expr: bool) -> Result<Vec<PathSegment>> {
     let mut out = vec![segment(input, expr)?];
     while at_double_colon(input) && matches!(input.get(2), Some(TokenTree::Ident(_))) {
-        *input = &input[2..];
+        input.next_slice(2);
         out.push(segment(input, expr)?);
     }
     Ok(out)
 }
 
 /// `<T as Trait>::`, already at the `<`.
-fn qself(input: &mut Input<'_>) -> Result<QSelf> {
-    let (inner, span) = angle_inner(input)?;
-    let mut sub: Input<'_> = &inner;
-    let qself_ty = ty(&mut sub)?;
+fn qself(input: &mut Tokens<'_>) -> Result<QSelf> {
+    let (inner, span) = angle_inner_tokens(input)?;
+    let mut sub = Tokens::new(inner);
+    let qself_ty = ty_tokens(&mut sub)?;
     let trait_ = match sub.first() {
         Some(TokenTree::Ident(i)) if i == "as" => {
-            sub = &sub[1..];
-            Some(path(&mut sub)?)
+            sub.next_token();
+            Some(path_tokens(&mut sub)?)
         }
         _ => None,
     };
@@ -420,9 +434,9 @@ fn qself(input: &mut Input<'_>) -> Result<QSelf> {
         return Err(SpanError::at(&sub, "`as` or `>`"));
     }
     if !at_double_colon(input) {
-        return Err(SpanError::at(&*input, "`::` after a qualified path"));
+        return Err(SpanError::at(input, "`::` after a qualified path"));
     }
-    *input = &input[2..];
+    input.next_slice(2);
     Ok(QSelf {
         ty: Box::new(qself_ty),
         trait_,
@@ -430,8 +444,8 @@ fn qself(input: &mut Input<'_>) -> Result<QSelf> {
     })
 }
 
-fn path_with(input: &mut Input<'_>, expr: bool) -> Result<Path> {
-    if input.first().is_some_and(|tt| is_punct(tt, '<')) {
+fn path_with(input: &mut Tokens<'_>, expr: bool) -> Result<Path> {
+    if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
         let qself = qself(input)?;
         return Ok(Path {
             leading_colon: false,
@@ -441,7 +455,7 @@ fn path_with(input: &mut Input<'_>, expr: bool) -> Result<Path> {
     }
     let leading_colon = at_double_colon(input);
     if leading_colon {
-        *input = &input[2..];
+        input.next_slice(2);
     }
     Ok(Path {
         leading_colon,
@@ -452,11 +466,19 @@ fn path_with(input: &mut Input<'_>, expr: bool) -> Result<Path> {
 
 /// A path in type position, where `Vec<u8>` has arguments.
 pub fn path(input: &mut Input<'_>) -> Result<Path> {
+    crate::tokens::borrowed(input, path_tokens)
+}
+
+pub(crate) fn path_tokens(input: &mut Tokens<'_>) -> Result<Path> {
     path_with(input, false)
 }
 
 /// A path in an expression or a pattern: `x < y` is a comparison, and only `f::<T>` has arguments.
 pub fn expr_path(input: &mut Input<'_>) -> Result<Path> {
+    crate::tokens::borrowed(input, expr_path_tokens)
+}
+
+pub(crate) fn expr_path_tokens(input: &mut Tokens<'_>) -> Result<Path> {
     path_with(input, true)
 }
 
@@ -471,7 +493,7 @@ pub fn parse_generic_arg(tokens: TokenStream) -> Result<GenericArg> {
     if all.is_empty() {
         return Err(SpanError::new(span, "generic argument"));
     }
-    generic_arg(&all)
+    generic_arg(&Tokens::new(&all))
 }
 
 /// Parse a whole token stream as one path in type position.

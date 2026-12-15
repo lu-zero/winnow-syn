@@ -82,6 +82,18 @@ pub(crate) fn ident<'t>(input: &mut Tokens<'t>) -> Result<&'t Ident> {
     .parse_next(input)
 }
 
+/// A keyword identifier, as [`crate::keyword`] but borrowing the token.
+#[cfg(feature = "types")]
+pub(crate) fn keyword<'t>(kw: &'static str) -> impl Parser<Tokens<'t>, &'t Ident, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        any.verify_map(move |token: &'t TokenTree| match token {
+            TokenTree::Ident(ident) if ident == kw => Some(ident),
+            _ => None,
+        })
+        .parse_next(input)
+    }
+}
+
 pub(crate) fn group<'t>(delimiter: Delimiter) -> impl Parser<Tokens<'t>, &'t Group, SpanError> {
     move |input: &mut Tokens<'t>| {
         any.verify_map(|token: &'t TokenTree| match token {
@@ -90,6 +102,45 @@ pub(crate) fn group<'t>(delimiter: Delimiter) -> impl Parser<Tokens<'t>, &'t Gro
         })
         .parse_next(input)
     }
+}
+
+/// [`crate::angle_args`] for borrowed tokens: the tokens inside the `<…>` at
+/// the head of `input`, consuming through its `>`.
+#[cfg(feature = "types")]
+pub(crate) fn angle_args<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
+    if !matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
+        return Err(SpanError::at(input, "token"));
+    }
+    let tokens = input.peek_finish();
+    let mut angles = crate::Angles::default();
+    angles.step(&tokens[0]);
+    let mut seen = 1;
+    while let Some(tt) = tokens.get(seen) {
+        angles.step(tt);
+        seen += 1;
+        if angles.depth == 0 {
+            input.next_slice(seen);
+            return Ok(&tokens[1..seen - 1]);
+        }
+    }
+    input.next_slice(tokens.len());
+    Err(SpanError::at(input, "`>`"))
+}
+
+/// [`crate::raw_until_comma`] for borrowed tokens.
+#[cfg(feature = "types")]
+pub(crate) fn raw_until_comma(input: &mut Tokens<'_>) -> Result<TokenStream> {
+    let mut out = TokenStream::new();
+    let mut angles = crate::Angles::default();
+    while let Some(tt) = input.peek_token() {
+        if angles.depth == 0 && crate::is_comma(tt) {
+            break;
+        }
+        angles.step(tt);
+        out.extend(std::iter::once(tt.clone()));
+        input.next_token();
+    }
+    Ok(out)
 }
 
 /// Parses all of `tokens`, which are followed by `end`.  Its errors are

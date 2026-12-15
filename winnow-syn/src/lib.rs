@@ -348,14 +348,17 @@ impl SpanError {
     }
 
     /// "expected `expected`" at the next token, or at the call site when there is none.
-    pub fn at(input: &Input<'_>, expected: &'static str) -> Self {
-        let span = input
+    ///
+    /// Takes the remaining tokens of either input type: an [`Input`], or a
+    /// [`Tokens`] cursor, which derefs to its remaining slice.
+    pub fn at(tokens: &[TokenTree], expected: &'static str) -> Self {
+        let span = tokens
             .first()
             .map(TokenTree::span)
             .unwrap_or_else(Span::call_site);
         Self {
             #[cfg(feature = "grammar")]
-            at_end: input.is_empty(),
+            at_end: tokens.is_empty(),
             ..Self::new(span, expected)
         }
     }
@@ -365,7 +368,7 @@ impl<I: Stream + Deref<Target = [TokenTree]>> ParserError<I> for SpanError {
     type Inner = Self;
 
     fn from_input(input: &I) -> Self {
-        Self::at(&&**input, "token")
+        Self::at(&**input, "token")
     }
 
     fn is_backtrack(&self) -> bool {
@@ -509,6 +512,31 @@ pub fn group_with<O>(
     }
 }
 
+/// [`group_with`] for borrowed tokens.
+#[cfg(feature = "types")]
+pub(crate) fn group_with_tokens<'t, O>(
+    delim: Delimiter,
+    mut inner: impl FnMut(&mut Tokens<'_>) -> Result<O>,
+) -> impl FnMut(&mut Tokens<'t>) -> Result<O> {
+    move |input: &mut Tokens<'t>| {
+        let group = match input.peek_token() {
+            Some(TokenTree::Group(group)) if group.delimiter() == delim => {
+                input.next_token();
+                group
+            }
+            _ => return Err(SpanError::at(input, "token")),
+        };
+        let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
+        let tokens = flatten_invisible_owned(tokens);
+        let mut sub = Tokens::new(&tokens);
+        let out = inner(&mut sub)?;
+        if !sub.is_empty() {
+            return Err(SpanError::at(&sub, "end of group"));
+        }
+        Ok(out)
+    }
+}
+
 /// Angle-bracket depth for scans over type-like tokens.  The `>` of `->` closes
 /// nothing, and a `<` after a literal is an operator (`1 << 2`).
 #[derive(Default)]
@@ -553,7 +581,7 @@ impl Angles {
     }
 }
 
-fn is_comma(tt: &TokenTree) -> bool {
+pub(crate) fn is_comma(tt: &TokenTree) -> bool {
     matches!(tt, TokenTree::Punct(p) if p.as_char() == ',')
 }
 
@@ -575,19 +603,28 @@ pub fn raw_until_comma(input: &mut Input<'_>) -> Result<TokenStream> {
 
 /// Split tokens on top-level commas (respecting groups and angle brackets).
 pub fn split_commas(tokens: &[TokenTree]) -> Vec<Vec<TokenTree>> {
+    comma_ranges(tokens)
+        .into_iter()
+        .map(|range| tokens[range].to_vec())
+        .collect()
+}
+
+/// The ranges [`split_commas`] would copy, so a parser can read each part in
+/// place instead.
+pub(crate) fn comma_ranges(tokens: &[TokenTree]) -> Vec<std::ops::Range<usize>> {
     let mut parts = Vec::new();
-    let mut current = Vec::new();
+    let mut start = 0;
     let mut angles = Angles::default();
-    for tt in tokens {
+    for (index, tt) in tokens.iter().enumerate() {
         if angles.depth == 0 && is_comma(tt) {
-            parts.push(std::mem::take(&mut current));
+            parts.push(start..index);
+            start = index + 1;
             continue;
         }
         angles.step(tt);
-        current.push(tt.clone());
     }
-    if !current.is_empty() || !parts.is_empty() {
-        parts.push(current);
+    if start < tokens.len() || !parts.is_empty() {
+        parts.push(start..tokens.len());
     }
     parts
 }
