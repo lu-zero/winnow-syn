@@ -1,6 +1,6 @@
 //! Parsers that borrow their tokens.  `Input` clones every token it looks at.
 
-#[cfg(feature = "pat")]
+#[cfg(feature = "expr")]
 use proc_macro2::Literal;
 use proc_macro2::{Punct, TokenStream};
 use winnow::combinator::{eof, terminated};
@@ -85,7 +85,7 @@ pub(crate) fn ident<'t>(input: &mut Tokens<'t>) -> Result<&'t Ident> {
 }
 
 /// A literal, as [`crate::literal`] but borrowing the token.
-#[cfg(feature = "pat")]
+#[cfg(feature = "expr")]
 pub(crate) fn literal<'t>(input: &mut Tokens<'t>) -> Result<&'t Literal> {
     any.verify_map(|token: &'t TokenTree| match token {
         TokenTree::Literal(literal) => Some(literal),
@@ -183,7 +183,6 @@ pub(crate) fn inside<'t, T>(
 
 /// Runs a `Tokens` parser for a caller that still has an [`Input`], advancing
 /// the `Input` by what the parser read.
-#[cfg(feature = "expr")]
 pub(crate) fn with_tokens<'t, T>(
     input: &mut Input<'t>,
     parser: impl FnOnce(&mut Tokens<'t>) -> T,
@@ -199,10 +198,7 @@ pub fn borrowed<'t, T>(
     input: &mut Input<'t>,
     mut parser: impl Parser<Tokens<'t>, T, SpanError>,
 ) -> Result<T> {
-    let mut tokens = Tokens::new(input);
-    let result = parser.parse_next(&mut tokens);
-    *input = tokens.peek_finish();
-    result
+    with_tokens(input, |tokens| parser.parse_next(tokens))
 }
 
 /// Rewrites every match of `rule`, copying the tokens it does not match.

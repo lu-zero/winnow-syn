@@ -622,8 +622,8 @@ fn is_float_text(text: &str) -> bool {
     rest.starts_with('.')
 }
 
-pub(crate) fn literal_expr(input: &mut Input<'_>) -> Result<Expr> {
-    let lit = crate::literal(input)?;
+pub(crate) fn literal_expr_tokens(input: &mut Tokens<'_>) -> Result<Expr> {
+    let lit = crate::tokens::literal(input)?.clone();
     let span = lit.span();
     let text = lit.to_string();
     let kind = if text.starts_with("b'") {
@@ -672,20 +672,19 @@ pub(crate) fn is_ident(tt: &TokenTree, name: &str) -> bool {
 }
 
 /// Consume one punctuation token, returning its span.
-pub(crate) fn eat_punct(input: &mut Input<'_>, c: char) -> Option<Span> {
-    if input.first().is_some_and(|tt| is_punct(tt, c)) {
-        let span = input[0].span();
-        *input = &input[1..];
-        Some(span)
-    } else {
-        None
-    }
+pub(crate) fn eat_punct_tokens(input: &mut Tokens<'_>, c: char) -> Option<Span> {
+    let span = match input.first() {
+        Some(tt) if is_punct(tt, c) => tt.span(),
+        _ => return None,
+    };
+    input.next_token();
+    Some(span)
 }
 
 /// Consume a compound punctuation sequence such as `::`, `..=` or `&&`.
 /// Every token but the last must have `Joint` spacing, which distinguishes
 /// `&&` (binary) from `& &x` (two borrows).
-pub(crate) fn eat_puncts(input: &mut Input<'_>, chars: &[char]) -> Option<Span> {
+pub(crate) fn eat_puncts_tokens(input: &mut Tokens<'_>, chars: &[char]) -> Option<Span> {
     if chars.is_empty() || input.len() < chars.len() {
         return None;
     }
@@ -701,76 +700,81 @@ pub(crate) fn eat_puncts(input: &mut Input<'_>, chars: &[char]) -> Option<Span> 
         }
     }
     let span = input[0].span();
-    *input = &input[chars.len()..];
+    input.next_slice(chars.len());
     Some(span)
 }
 
 /// Consume a keyword identifier, returning its span.
-pub(crate) fn eat_keyword(input: &mut Input<'_>, kw: &str) -> Option<Span> {
-    if input.first().is_some_and(|tt| is_ident(tt, kw)) {
-        let span = input[0].span();
-        *input = &input[1..];
-        Some(span)
-    } else {
-        None
-    }
+pub(crate) fn eat_keyword_tokens(input: &mut Tokens<'_>, kw: &str) -> Option<Span> {
+    let span = match input.first() {
+        Some(tt) if is_ident(tt, kw) => tt.span(),
+        _ => return None,
+    };
+    input.next_token();
+    Some(span)
 }
 
 /// Consume a delimited group, returning the opening span and its contents.
-pub(crate) fn eat_group(input: &mut Input<'_>, delim: Delimiter) -> Result<(Span, Vec<TokenTree>)> {
+pub(crate) fn eat_group_tokens(
+    input: &mut Tokens<'_>,
+    delim: Delimiter,
+) -> Result<(Span, Vec<TokenTree>)> {
     let group: Group = match input.first() {
         Some(TokenTree::Group(group)) if group.delimiter() == delim => {
             let group = group.clone();
-            *input = &input[1..];
+            input.next_token();
             group
         }
-        _ => return Err(SpanError::at(&*input, "token")),
+        _ => return Err(SpanError::at(input, "token")),
     };
     let span = group.span();
     Ok((span, group.stream().into_iter().collect()))
 }
 
 /// Parse an entire token slice as one expression (with full consumption).
-pub(crate) fn parse_part(tokens: &[TokenTree]) -> Result<Expr> {
-    let mut input: Input<'_> = tokens;
-    let out = expr(&mut input)?;
+pub(crate) fn parse_part_tokens(tokens: &Tokens<'_>) -> Result<Expr> {
+    let mut input = tokens.clone();
+    let out = expr_tokens(&mut input)?;
     if !input.is_empty() {
         return Err(SpanError::at(&input, "end of expression"));
     }
     Ok(out)
 }
 
-pub(crate) fn parse_args(input: &mut Input<'_>, delim: Delimiter) -> Result<(Span, Vec<Expr>)> {
-    let (span, inner) = eat_group(input, delim)?;
-    let (args, _) = comma_exprs(&inner)?;
+pub(crate) fn parse_args_tokens(
+    input: &mut Tokens<'_>,
+    delim: Delimiter,
+) -> Result<(Span, Vec<Expr>)> {
+    let (span, inner) = eat_group_tokens(input, delim)?;
+    let (args, _) = comma_exprs_tokens(&Tokens::new(&inner))?;
     Ok((span, args))
 }
 
 /// Parse a whole comma-separated list, and whether it has a trailing comma.
 /// Each expression finds its own end: a comma can also belong to `f::<A, B>()`
 /// or to closure parameters.
-pub(crate) fn comma_exprs(tokens: &[TokenTree]) -> Result<(Vec<Expr>, bool)> {
-    let mut input: Input<'_> = tokens;
+pub(crate) fn comma_exprs_tokens(tokens: &Tokens<'_>) -> Result<(Vec<Expr>, bool)> {
+    let mut input = tokens.clone();
     let mut exprs = Vec::new();
     let mut trailing_comma = false;
     while !input.is_empty() {
-        exprs.push(comma_expr(&mut input)?);
-        trailing_comma = eat_comma(&mut input)?;
+        exprs.push(comma_expr_tokens(&mut input)?);
+        trailing_comma = eat_comma_tokens(&mut input)?;
     }
     Ok((exprs, trailing_comma))
 }
 
 /// One non-empty expression of a comma-separated list.
-pub(crate) fn comma_expr(input: &mut Input<'_>) -> Result<Expr> {
+pub(crate) fn comma_expr_tokens(input: &mut Tokens<'_>) -> Result<Expr> {
     if input.is_empty() || is_punct(&input[0], ',') {
         return Err(SpanError::at(input, "expression"));
     }
-    expr(input)
+    expr_tokens(input)
 }
 
 /// The `,` after a list element; only the end of the list may replace it.
-pub(crate) fn eat_comma(input: &mut Input<'_>) -> Result<bool> {
-    if eat_punct(input, ',').is_some() {
+pub(crate) fn eat_comma_tokens(input: &mut Tokens<'_>) -> Result<bool> {
+    if eat_punct_tokens(input, ',').is_some() {
         Ok(true)
     } else if input.is_empty() {
         Ok(false)
@@ -781,7 +785,11 @@ pub(crate) fn eat_comma(input: &mut Input<'_>) -> Result<bool> {
 
 /// Parse one expression from the token slice, with Rust precedence.
 pub fn expr(input: &mut Input<'_>) -> Result<Expr> {
-    expr_ops::expr_prec(input, 0, true)
+    crate::tokens::borrowed(input, expr_tokens)
+}
+
+pub(crate) fn expr_tokens(input: &mut Tokens<'_>) -> Result<Expr> {
+    expr_ops::expr_prec_tokens(input, 0, true)
 }
 
 /// Parse a standalone expression token stream.

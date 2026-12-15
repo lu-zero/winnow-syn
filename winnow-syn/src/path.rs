@@ -304,10 +304,6 @@ pub(crate) fn angle_generic_args_tokens(input: &mut Tokens<'_>) -> Result<Vec<Ge
 
 /// The arguments of a method call's `::<…>`, empty without one.
 #[cfg(feature = "expr")]
-pub(crate) fn turbofish(input: &mut Input<'_>) -> Result<GenericArgs> {
-    crate::tokens::borrowed(input, turbofish_tokens)
-}
-
 #[cfg(feature = "expr")]
 pub(crate) fn turbofish_tokens(input: &mut Tokens<'_>) -> Result<GenericArgs> {
     if at_double_colon(input)

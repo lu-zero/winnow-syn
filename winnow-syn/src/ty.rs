@@ -495,12 +495,6 @@ pub(crate) fn return_type_tokens(input: &mut Tokens<'_>) -> Result<Option<Box<Ty
     }
 }
 
-/// [`return_type_tokens`] for a caller that still has an [`Input`].
-#[cfg(feature = "expr")]
-pub(crate) fn return_type(input: &mut Input<'_>) -> Result<Option<Box<Type>>> {
-    crate::tokens::borrowed(input, return_type_tokens)
-}
-
 /// Parse an array-length expression into a small AST.
 pub fn parse_array_len(tokens: TokenStream) -> Result<ArrayLen> {
     let parts = crate::flatten_invisible_vec(tokens);
@@ -646,11 +640,6 @@ pub struct ForLifetime {
 }
 
 /// The `<…>` after `for`, which can be empty.
-#[cfg(feature = "expr")]
-pub(crate) fn for_lifetimes(input: &mut Input<'_>) -> Result<Vec<ForLifetime>> {
-    crate::tokens::borrowed(input, for_lifetimes_tokens)
-}
-
 pub(crate) fn for_lifetimes_tokens(input: &mut Tokens<'_>) -> Result<Vec<ForLifetime>> {
     if !matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
         return Err(SpanError::at(input, "`<` after `for`"));
@@ -771,11 +760,6 @@ pub(crate) fn ty_tokens(input: &mut Tokens<'_>) -> Result<Type> {
 }
 
 /// A type where a `+` after it is not part of it: a cast target, a return type or a bound.
-#[cfg(feature = "expr")]
-pub(crate) fn ty_no_plus(input: &mut Input<'_>) -> Result<Type> {
-    crate::tokens::borrowed(input, ty_no_plus_tokens)
-}
-
 pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
     match input.first() {
         Some(TokenTree::Punct(p)) if p.as_char() == '&' => {

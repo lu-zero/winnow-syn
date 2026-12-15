@@ -696,11 +696,6 @@ pub fn doc_attribute(text: &str) -> Attribute {
 
 /// Leading attributes as Rust allows them: one whose arguments are not meta entries, such as
 /// `#[case(1, "x")]`, keeps an empty [`Attribute::meta`].
-#[cfg(any(feature = "expr", feature = "item"))]
-pub(crate) fn any_attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
-    borrowed(input, any_attributes_tokens)
-}
-
 #[cfg(feature = "types")]
 pub(crate) fn any_attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attribute>> {
     let mut attrs = Vec::new();
