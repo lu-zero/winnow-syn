@@ -260,6 +260,27 @@ pub struct Block {
     pub stmts: Vec<Stmt>,
 }
 
+/// A statement that a recovering parse kept as tokens.
+#[derive(Debug, Clone)]
+pub struct OpaqueStmt {
+    /// The statement's tokens, ending at its `;` when it had one.
+    pub tokens: TokenStream,
+    /// The span of its first token.
+    pub span: Span,
+    /// Why it did not parse.
+    pub error: SpanError,
+}
+
+/// A block parsed with recovery: the statements that parsed, and the ones
+/// kept as tokens in [`RecoveredBlock::opaque`].
+#[derive(Debug, Clone)]
+pub struct RecoveredBlock {
+    /// The block, with the statements that parsed.
+    pub block: Block,
+    /// The statements that did not.
+    pub opaque: Vec<OpaqueStmt>,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructField {
     pub attrs: Vec<crate::attrs::Attribute>,
@@ -282,6 +303,8 @@ pub struct MatchArm {
     pub span: Span,
 }
 
+/// An expression.  Equality and hashing compare the emitted token text, so
+/// spans and source whitespace do not matter.
 #[derive(Debug, Clone)]
 pub enum Expr {
     // ---- the original subset (do not change: WP1/WP7 match these) ----
@@ -769,6 +792,12 @@ pub fn parse_block(tokens: TokenStream) -> Result<Block> {
     parse_stream(tokens, expr_control::parse_block)
 }
 
+/// Parse a `{ ... }` group, keeping a statement that does not parse as opaque
+/// tokens instead of failing the block.
+pub fn parse_block_recovering(tokens: TokenStream) -> Result<RecoveredBlock> {
+    parse_stream(tokens, expr_control::parse_block_recovering)
+}
+
 /// Whether an expression is a plain string literal (deser's `Name::Lit`).
 impl Expr {
     pub fn as_str(&self) -> Option<&str> {
@@ -1008,6 +1037,23 @@ mod tests {
         let expr = parse_expr("c\"hi\"".parse().unwrap()).unwrap();
         let again = parse_expr(crate::emit::expr_tokens(&expr)).unwrap();
         assert_eq!(again.as_c_str(), Some(&b"hi"[..]));
+
+        // An interior NUL cannot be a valid C-string literal, but a hand-built
+        // one must not vanish from the generated code.
+        let span = "x"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+            .span();
+        let expr = Expr::Lit(Lit::CStr {
+            bytes: vec![b'a', 0, b'b'],
+            span,
+        });
+        let emitted = crate::emit::expr_tokens(&expr).to_string();
+        assert!(emitted.contains("compile_error"), "{emitted}");
+        assert!(emitted.contains("interior NUL"), "{emitted}");
     }
 
     #[test]
@@ -1021,5 +1067,43 @@ mod tests {
         assert!(matches!(e, Expr::Binary { op: BinOp::Add, .. }));
         // A node's span is the operator's span for binary expressions.
         assert_eq!(format!("{:?}", e.span()), format!("{:?}", tokens[1].span()));
+    }
+
+    #[test]
+    fn invisible_groups_are_transparent() {
+        // `$e:expr` arrives as one invisible group.
+        let e = parse_expr(crate::test_support::invisible("a + b")).unwrap();
+        let Expr::Binary {
+            op, left, right, ..
+        } = e
+        else {
+            panic!("expected a binary expression, got {e:?}")
+        };
+        assert_eq!(op, BinOp::Add);
+        assert!(matches!(*left, Expr::Path(_)));
+        assert!(matches!(*right, Expr::Path(_)));
+
+        // A visible parenthesis group is still a parenthesized expression.
+        assert!(matches!(
+            parse_expr("(a)".parse().unwrap()).unwrap(),
+            Expr::Paren { .. }
+        ));
+    }
+
+    #[test]
+    fn underscore_is_the_infer_placeholder() {
+        let source: TokenStream = "_".parse().unwrap();
+        let span = source.clone().into_iter().next().unwrap().span();
+        let expr = parse_expr(source).unwrap();
+        let Expr::Infer { span: parsed } = expr else {
+            panic!("expected Infer, got {expr:?}")
+        };
+        assert_eq!(format!("{parsed:?}"), format!("{span:?}"));
+
+        // It is still the left side of an assignment, not a path.
+        let Expr::Assign { left, .. } = parse_expr("_ = x".parse().unwrap()).unwrap() else {
+            panic!("expected an assignment")
+        };
+        assert!(matches!(*left, Expr::Infer { .. }), "{left:?}");
     }
 }

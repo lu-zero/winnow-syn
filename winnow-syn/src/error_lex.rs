@@ -343,8 +343,8 @@ impl TokenSpans for crate::expr::Lit {
             Lit::ByteStr { span, .. } | Lit::Byte { span, .. } | Lit::CStr { span, .. } => {
                 out.push(*span);
             }
-            // The other literals only keep their decoded value, not tokens.
-            _ => {}
+            // These literals only keep their decoded value, not tokens.
+            Lit::Str(_) | Lit::Int(_) | Lit::Float(_) | Lit::Char(_) | Lit::Bool(_) => {}
         }
     }
 }

@@ -294,6 +294,9 @@ fn parse_match(input: &mut Input<'_>) -> Result<Expr> {
     let span = eat_keyword(input, "match").unwrap();
     let scrutinee = parse_condition(input)?;
     let (_, inner) = eat_group(input, Delimiter::Brace)?;
+    // The brace group is opaque to the outer flattening, but its arms are
+    // parsed here, so fragments in them are spliced now.
+    let inner = crate::flatten_invisible_slice(&inner);
     let mut rest: Input<'_> = &inner;
     let mut arms = Vec::new();
     while !rest.is_empty() {
@@ -529,6 +532,9 @@ fn parse_closure(
 /// Parse a `{ ... }` group as a block of statements.
 pub(crate) fn parse_block(input: &mut Input<'_>) -> Result<Block> {
     let (span, inner) = eat_group(input, Delimiter::Brace)?;
+    // The brace group is opaque to the outer flattening, but its statements
+    // are parsed here, so fragments in them are spliced now.
+    let inner = crate::flatten_invisible_slice(&inner);
     let mut rest: Input<'_> = &inner;
     let mut stmts = Vec::new();
     while !rest.is_empty() {
@@ -543,6 +549,57 @@ pub(crate) fn parse_block(input: &mut Input<'_>) -> Result<Block> {
         }
     }
     Ok(Block { span, stmts })
+}
+
+/// Parse a `{ ... }` group, keeping a statement that does not parse as opaque
+/// tokens.  The strict [`parse_block`] still fails on the first error.
+pub(crate) fn parse_block_recovering(input: &mut Input<'_>) -> Result<RecoveredBlock> {
+    let (span, inner) = eat_group(input, Delimiter::Brace)?;
+    let inner = crate::flatten_invisible_slice(&inner);
+    let mut rest: Input<'_> = &inner;
+    let mut stmts = Vec::new();
+    let mut opaque = Vec::new();
+    while let Some(first) = rest.first() {
+        if let Some(semi) = eat_punct(&mut rest, ';') {
+            stmts.push(Stmt {
+                attrs: Vec::new(),
+                kind: StmtKind::Empty,
+                semi: true,
+                span: semi,
+            });
+            continue;
+        }
+        let before = rest;
+        match stmt(&mut rest) {
+            Ok(statement) => stmts.push(statement),
+            Err(error) => {
+                rest = before;
+                let len = stmt_len(rest);
+                opaque.push(OpaqueStmt {
+                    tokens: rest[..len].iter().cloned().collect(),
+                    span: first.span(),
+                    error,
+                });
+                rest = &rest[len..];
+            }
+        }
+    }
+    Ok(RecoveredBlock {
+        block: Block { span, stmts },
+        opaque,
+    })
+}
+
+/// The tokens of one statement, up to and including its `;`, or to the end.
+fn stmt_len(input: Input<'_>) -> usize {
+    let mut angles = crate::Angles::default();
+    for (index, tt) in input.iter().enumerate() {
+        if angles.depth == 0 && is_punct(tt, ';') {
+            return index + 1;
+        }
+        angles.step(tt);
+    }
+    input.len()
 }
 
 fn stmt(input: &mut Input<'_>) -> Result<Stmt> {
@@ -826,6 +883,110 @@ mod tests {
     }
 
     #[test]
+    fn recovery_reports_why_each_statement_failed() {
+        let invalid = "{ let x = ; }";
+        assert!(parse_expr(invalid.parse().unwrap()).is_err());
+        let recovered = crate::expr::parse_block_recovering(invalid.parse().unwrap()).unwrap();
+        assert!(recovered.block.stmts.is_empty());
+        assert_eq!(recovered.opaque.len(), 1);
+        assert!(!recovered.opaque[0].error.is_unsupported());
+
+        let unsupported = "{ a; box b; c }";
+        let error = parse_expr(unsupported.parse().unwrap()).unwrap_err();
+        assert!(error.is_unsupported());
+        let recovered = crate::expr::parse_block_recovering(unsupported.parse().unwrap()).unwrap();
+        assert_eq!(recovered.block.stmts.len(), 2);
+        assert_eq!(recovered.opaque.len(), 1);
+        assert!(recovered.opaque[0].error.is_unsupported());
+        assert_eq!(recovered.opaque[0].tokens.to_string(), "box b ;");
+
+        // Strict parsing still rejects genuinely invalid code.
+        for invalid in ["{ f() g() }", "{ let x = 1 }", "{ 1 + }", "{ if x }"] {
+            assert!(parse_expr(invalid.parse().unwrap()).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn recovering_keeps_bad_statements() {
+        let src = "{ let x = ; let y = 1; #[attr] bad bad; (a, b) }";
+        assert!(parse_expr(src.parse().unwrap()).is_err());
+        let all = crate::token_vec(src.parse().unwrap());
+        let mut input: Input<'_> = &all;
+        let recovered = parse_block_recovering(&mut input).unwrap();
+        assert!(input.is_empty());
+        assert_eq!(recovered.block.stmts.len(), 2);
+        assert_eq!(recovered.opaque.len(), 2);
+        let first = recovered.opaque[0].tokens.to_string();
+        assert!(first.starts_with("let x"), "{first}");
+        assert!(first.ends_with(';'), "{first}");
+        let second = recovered.opaque[1].tokens.to_string();
+        assert!(second.contains("# [attr]"), "{second}");
+        assert!(second.contains("bad bad"), "{second}");
+
+        let all = crate::token_vec("{ a; b }".parse().unwrap());
+        let recovered = parse_block_recovering(&mut all.as_slice()).unwrap();
+        assert!(recovered.opaque.is_empty());
+        assert_eq!(recovered.block.stmts.len(), 2);
+    }
+
+    #[test]
+    fn ordinary_function_bodies() {
+        let one = |src: &str| {
+            let mut stmts = stmts(src).into_iter();
+            let stmt = stmts
+                .next()
+                .unwrap_or_else(|| panic!("no statement in {src}"));
+            assert!(stmts.next().is_none(), "more than one statement in {src}");
+            stmt.kind
+        };
+
+        assert!(matches!(
+            one("{ (a, b) }"),
+            StmtKind::Expr(Expr::Tuple { ref elems, .. }) if elems.len() == 2
+        ));
+        assert!(matches!(
+            one("{ 1.get_val() }"),
+            StmtKind::Expr(Expr::MethodCall { .. })
+        ));
+        assert!(matches!(
+            one("{ I2 {}.get_val() }"),
+            StmtKind::Expr(Expr::MethodCall { ref recv, .. })
+                if matches!(**recv, Expr::Struct { .. })
+        ));
+        assert!(matches!(
+            one("{ Self { a: 1, b: 2, } }"),
+            StmtKind::Expr(Expr::Struct { ref fields, .. }) if fields.len() == 2
+        ));
+        assert!(matches!(
+            one("{ T::Assoc::default() }"),
+            StmtKind::Expr(Expr::Call { ref func, .. }) if matches!(**func, Expr::Path(_))
+        ));
+
+        let kinds = stmts("{ a += 1; b += 2; (a, b) }");
+        assert_eq!(kinds.len(), 3);
+        assert!(matches!(kinds[0].kind, StmtKind::Expr(Expr::Assign { .. })));
+        assert!(matches!(kinds[1].kind, StmtKind::Expr(Expr::Assign { .. })));
+        assert!(matches!(kinds[2].kind, StmtKind::Expr(Expr::Tuple { .. })));
+
+        let kinds = stmts("{ async {}.await; (x, y) }");
+        assert_eq!(kinds.len(), 2);
+        assert!(matches!(kinds[0].kind, StmtKind::Expr(Expr::Await { .. })));
+        assert!(matches!(kinds[1].kind, StmtKind::Expr(Expr::Tuple { .. })));
+
+        let kinds = stmts("{ #[allow(dead_code)] let x = 1; x }");
+        assert_eq!(kinds.len(), 2);
+        assert_eq!(kinds[0].attrs.len(), 1);
+        assert!(matches!(kinds[0].kind, StmtKind::Let { .. }));
+        assert!(matches!(kinds[1].kind, StmtKind::Expr(Expr::Path(_))));
+
+        let kinds = stmts("{ drop(a); drop(b); }");
+        assert_eq!(kinds.len(), 2);
+        assert!(kinds
+            .iter()
+            .all(|stmt| matches!(stmt.kind, StmtKind::Expr(Expr::Call { .. }))));
+    }
+
+    #[test]
     fn statement_attributes_and_items() {
         let stmts =
             stmts("{ #[cfg(a)] let x = 1; #[derive(Clone)] struct S { a: u8 } S { a: 1 } }");
@@ -1079,5 +1240,19 @@ mod tests {
         ));
         assert!(matches!(p("try { 1? }"), Expr::TryBlock { .. }));
         assert!(matches!(p("unsafe { f() }"), Expr::Unsafe { .. }));
+    }
+
+    #[test]
+    fn invisible_groups_in_match_arms_are_transparent() {
+        // `$p:pat` and `$e:expr` arrive as invisible groups inside the arm.
+        let pattern = crate::test_support::invisible("Some(x) | None");
+        let body = crate::test_support::invisible("1 + 2");
+        let Expr::Match { arms, .. } =
+            parse_expr(quote::quote! { match v { #pattern => #body, _ => 0 } }).unwrap()
+        else {
+            panic!("expected a match")
+        };
+        assert_eq!(arms.len(), 2);
+        assert!(matches!(arms[0].body, Expr::Binary { .. }));
     }
 }

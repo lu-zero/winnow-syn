@@ -58,10 +58,6 @@ fn err(input: &Input<'_>, expected: &'static str) -> SpanError {
     SpanError::at(input, expected)
 }
 
-fn tokens_to_stream(tokens: Vec<TokenTree>) -> TokenStream {
-    tokens.into_iter().collect()
-}
-
 /// Consume raw tokens up to a top-level `,`, `|` or `=>` boundary.  Used for
 /// the opaque fallback so a pattern never swallows the arms around it.
 fn raw_until_pat_boundary(input: &mut Input<'_>) -> TokenStream {
@@ -118,6 +114,9 @@ fn take_any_group(input: &mut Input<'_>) -> Result<(Delimiter, TokenStream)> {
 // ---------------------------------------------------------------------------
 
 /// A pattern node.  `span` covers the first token of the pattern.
+///
+/// Equality and hashing compare the emitted token text, so spans and source
+/// whitespace do not matter.
 #[derive(Debug, Clone)]
 pub struct Pat {
     pub kind: PatKind,
@@ -802,7 +801,7 @@ fn path_like_pat(input: &mut Input<'_>) -> Result<Pat> {
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let toks = match take_group(input, Delimiter::Brace) {
-                Ok(t) => t,
+                Ok(t) => crate::flatten_invisible_slice(&t),
                 Err(e) => {
                     *input = save;
                     return Err(e);
@@ -851,6 +850,20 @@ fn slice_pat(input: &mut Input<'_>, span: Span) -> Result<Pat> {
     })
 }
 
+/// One comma-separated part, already spliced, parsed to its end.
+fn parse_part<T>(
+    part: &[TokenTree],
+    parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
+) -> Result<T> {
+    let mut input: Input<'_> = part;
+    let out = parser(&mut input)?;
+    if input.is_empty() {
+        Ok(out)
+    } else {
+        Err(SpanError::at(&input, "end of input"))
+    }
+}
+
 fn parse_comma_pats(tokens: Vec<TokenTree>, what: &'static str) -> Result<Vec<Pat>> {
     let parts = split_commas(&tokens);
     let mut out = Vec::new();
@@ -861,8 +874,7 @@ fn parse_comma_pats(tokens: Vec<TokenTree>, what: &'static str) -> Result<Vec<Pa
             }
             return Err(err(&&part[..], what));
         }
-        let owned = part.clone();
-        out.push(parse_stream(tokens_to_stream(owned), pat)?);
+        out.push(parse_part(part, pat)?);
     }
     Ok(out)
 }
@@ -886,8 +898,7 @@ fn parse_struct_body(tokens: Vec<TokenTree>, path: PatPath, span: Span) -> Resul
             rest = Some(part[0].span());
             continue;
         }
-        let owned = part.clone();
-        fields.push(parse_stream(tokens_to_stream(owned), struct_field)?);
+        fields.push(parse_part(part, struct_field)?);
     }
     Ok(Pat {
         kind: PatKind::Struct(StructPat {
@@ -1448,5 +1459,39 @@ mod tests {
             PatKind::Opaque(ts) => assert_eq!(ts.to_string(), "{ weird }"),
             other => panic!("expected opaque, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn invisible_groups_are_transparent() {
+        // `$p:pat` arrives as one invisible group.
+        let pat = parse_pattern(crate::test_support::invisible("Some(x) | Option::None")).unwrap();
+        match pat.kind {
+            PatKind::Or { cases, .. } => {
+                assert_eq!(cases.len(), 2);
+                assert!(matches!(&cases[0].kind, PatKind::TupleStruct(_)));
+                assert!(matches!(&cases[1].kind, PatKind::Path(_)));
+            }
+            other => panic!("expected alternatives, got {other:?}"),
+        }
+
+        // A visible parenthesis group is still a grouped pattern.
+        assert!(matches!(p("(x)").kind, PatKind::Grouped(_)));
+        assert!(matches!(p("(x,)").kind, PatKind::Tuple(_)));
+    }
+
+    #[test]
+    fn invisible_groups_in_a_struct_pattern_are_transparent() {
+        let fragment = crate::test_support::invisible("x: a, y: b");
+        let pat = parse_pattern(quote::quote! { Point { #fragment } }).unwrap();
+        let PatKind::Struct(s) = pat.kind else {
+            panic!("expected a struct pattern")
+        };
+        assert_eq!(s.fields.len(), 2);
+    }
+
+    #[test]
+    fn a_struct_pattern_field_rejects_at() {
+        // A struct-pattern field binds with `name: pattern`, not `name @ pattern`.
+        assert!(parse_pattern("S { x @ Some(_) }".parse().unwrap()).is_err());
     }
 }
