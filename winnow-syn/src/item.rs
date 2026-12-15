@@ -853,7 +853,7 @@ fn parse_use_tree(input: &mut Input<'_>) -> Result<UseTree> {
             }
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
                 let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-                let inner = crate::flatten_invisible_slice(&inner);
+                let inner = crate::flatten_invisible_owned(inner);
                 *input = &input[1..];
                 let mut trees = Vec::new();
                 for part in split_commas(&inner) {

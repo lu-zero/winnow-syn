@@ -540,26 +540,23 @@ fn parse_meta_atom(input: &[TokenTree]) -> Result<(MetaAtom, usize)> {
         return Err(value_error(input, "value"));
     }
     let (value, used) = take_value_tokens(input);
-    let flat: Vec<TokenTree> = value.clone().into_iter().collect();
-    let atom = if let [TokenTree::Literal(lit)] = flat.as_slice() {
+    let flat = &input[..used];
+    let atom = if let [TokenTree::Literal(lit)] = flat {
         let text = lit.to_string();
-        let mut stream = TokenStream::new();
-        stream.extend(std::iter::once(TokenTree::Literal(lit.clone())));
         if is_string_text(&text) {
-            MetaAtom::Str(unquote(&stream).unwrap_or_else(|| SharedStr::Owned(text)))
+            MetaAtom::Str(unquote(&value).unwrap_or_else(|| SharedStr::Owned(text)))
         } else if text.starts_with('\'') {
-            let ch =
-                unquote_char(&stream).ok_or_else(|| value_error(input, "character literal"))?;
+            let ch = unquote_char(&value).ok_or_else(|| value_error(input, "character literal"))?;
             MetaAtom::Char(ch)
         } else if text.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             MetaAtom::Int(text)
         } else {
             MetaAtom::Expr(value)
         }
-    } else if let Some(path) = path_text(&flat) {
+    } else if let Some(path) = path_text(flat) {
         match path.as_str() {
-            "true" if flat.len() == 1 => MetaAtom::Bool(true),
-            "false" if flat.len() == 1 => MetaAtom::Bool(false),
+            "true" if used == 1 => MetaAtom::Bool(true),
+            "false" if used == 1 => MetaAtom::Bool(false),
             _ => MetaAtom::Path(path),
         }
     } else {
@@ -891,23 +888,24 @@ pub fn parse_nested_meta_recovering(tokens: TokenStream) -> RecoveredMeta {
 /// the original tokens.  An `expr` failure is never fatal: the raw tokens are
 /// kept as `Opaque` so codegen can still emit them.
 fn meta_value(input: &mut Input<'_>) -> Result<MetaValue> {
+    let start = *input;
     let tokens = raw_until_comma_closure(input);
-    let flat = token_vec(tokens.clone());
-    let kind = if let [TokenTree::Literal(lit)] = flat.as_slice() {
+    let flat = &start[..start.len() - input.len()];
+    let kind = if let [TokenTree::Literal(lit)] = flat {
         let text = lit.to_string();
         if is_string_text(&text) {
             MetaValueKind::Str(unquote(&tokens).unwrap_or_else(|| SharedStr::Owned(text)))
         } else {
             MetaValueKind::Lit(text)
         }
-    } else if let [TokenTree::Group(g)] = flat.as_slice() {
+    } else if let [TokenTree::Group(g)] = flat {
         MetaValueKind::Group(g.delimiter())
     } else if flat.is_empty() {
         MetaValueKind::Opaque
     } else {
         #[cfg(feature = "expr")]
         {
-            let mut sub: Input<'_> = &flat;
+            let mut sub: Input<'_> = flat;
             match crate::expr::expr(&mut sub) {
                 Ok(e) if sub.is_empty() => MetaValueKind::Expr(Box::new(e)),
                 _ => MetaValueKind::Opaque,
@@ -1217,12 +1215,14 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr
     } else {
         AttrStyle::Outer
     };
-    let group: Group = any
-        .verify_map(|tt: TokenTree| match tt {
-            TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket => Some(g),
-            _ => None,
-        })
-        .parse_next(input)?;
+    let group: Group = match input.first() {
+        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => {
+            let group = group.clone();
+            *input = &input[1..];
+            group
+        }
+        _ => return Err(SpanError::at(&*input, "token")),
+    };
     let inner = token_vec(group.stream());
     let mut sub: Input<'_> = &inner;
     let path = attr_path(&mut sub)?;

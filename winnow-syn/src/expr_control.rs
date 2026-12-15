@@ -296,7 +296,7 @@ fn parse_match(input: &mut Input<'_>) -> Result<Expr> {
     let (_, inner) = eat_group(input, Delimiter::Brace)?;
     // The brace group is opaque to the outer flattening, but its arms are
     // parsed here, so fragments in them are spliced now.
-    let inner = crate::flatten_invisible_slice(&inner);
+    let inner = crate::flatten_invisible_owned(inner);
     let mut rest: Input<'_> = &inner;
     let mut arms = Vec::new();
     while !rest.is_empty() {
@@ -534,7 +534,7 @@ pub(crate) fn parse_block(input: &mut Input<'_>) -> Result<Block> {
     let (span, inner) = eat_group(input, Delimiter::Brace)?;
     // The brace group is opaque to the outer flattening, but its statements
     // are parsed here, so fragments in them are spliced now.
-    let inner = crate::flatten_invisible_slice(&inner);
+    let inner = crate::flatten_invisible_owned(inner);
     let mut rest: Input<'_> = &inner;
     let mut stmts = Vec::new();
     while !rest.is_empty() {
@@ -555,7 +555,7 @@ pub(crate) fn parse_block(input: &mut Input<'_>) -> Result<Block> {
 /// tokens.  The strict [`parse_block`] still fails on the first error.
 pub(crate) fn parse_block_recovering(input: &mut Input<'_>) -> Result<RecoveredBlock> {
     let (span, inner) = eat_group(input, Delimiter::Brace)?;
-    let inner = crate::flatten_invisible_slice(&inner);
+    let inner = crate::flatten_invisible_owned(inner);
     let mut rest: Input<'_> = &inner;
     let mut stmts = Vec::new();
     let mut opaque = Vec::new();

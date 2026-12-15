@@ -801,7 +801,7 @@ fn path_like_pat(input: &mut Input<'_>) -> Result<Pat> {
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let toks = match take_group(input, Delimiter::Brace) {
-                Ok(t) => crate::flatten_invisible_slice(&t),
+                Ok(t) => crate::flatten_invisible_owned(t),
                 Err(e) => {
                     *input = save;
                     return Err(e);

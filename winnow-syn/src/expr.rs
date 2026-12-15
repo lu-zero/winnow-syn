@@ -718,12 +718,14 @@ pub(crate) fn eat_keyword(input: &mut Input<'_>, kw: &str) -> Option<Span> {
 
 /// Consume a delimited group, returning the opening span and its contents.
 pub(crate) fn eat_group(input: &mut Input<'_>, delim: Delimiter) -> Result<(Span, Vec<TokenTree>)> {
-    let group: Group = any
-        .verify_map(|tt: TokenTree| match tt {
-            TokenTree::Group(g) if g.delimiter() == delim => Some(g),
-            _ => None,
-        })
-        .parse_next(input)?;
+    let group: Group = match input.first() {
+        Some(TokenTree::Group(group)) if group.delimiter() == delim => {
+            let group = group.clone();
+            *input = &input[1..];
+            group
+        }
+        _ => return Err(SpanError::at(&*input, "token")),
+    };
     let span = group.span();
     Ok((span, group.stream().into_iter().collect()))
 }

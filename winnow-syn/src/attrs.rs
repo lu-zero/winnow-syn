@@ -414,11 +414,10 @@ impl Attribute {
     /// How the attribute was written: `#[path]`, `#[path = value]` or
     /// `#[path(...)]`.  Unlike an entry, its list can use any delimiter.
     pub fn kind(&self) -> Result<MetaKind> {
-        let tokens = token_vec(self.tokens.clone());
-        let Some(TokenTree::Group(brackets)) = tokens.last() else {
+        let Some(TokenTree::Group(brackets)) = self.tokens.clone().into_iter().last() else {
             return Err(SpanError::new(self.span, "`#[...]`"));
         };
-        let body = attribute_body(brackets);
+        let body = attribute_body(&brackets);
         parse_inside(
             &body,
             brackets.span_close(),
@@ -532,6 +531,16 @@ pub fn meta_list(input: &mut Input<'_>) -> Result<Vec<MetaItem>> {
 /// fragment's group carries its precedence.
 fn attribute_body(group: &Group) -> Vec<TokenTree> {
     let inner = token_vec(group.stream());
+    let mut rest: &[TokenTree] = &inner;
+    while let [TokenTree::Group(g), tail @ ..] = rest {
+        if g.delimiter() != Delimiter::None {
+            break;
+        }
+        rest = tail;
+    }
+    if rest.len() == inner.len() {
+        return inner;
+    }
     let mut out = Vec::new();
     let mut rest: &[TokenTree] = &inner;
     while let [TokenTree::Group(g), tail @ ..] = rest {

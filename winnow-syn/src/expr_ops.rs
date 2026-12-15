@@ -590,7 +590,7 @@ fn struct_literal(path: Path, input: &mut Input<'_>) -> Result<Expr> {
     let (brace, inner) = eat_group(input, Delimiter::Brace)?;
     // The brace group is opaque to the outer flattening; its fields are
     // parsed here.
-    let inner = crate::flatten_invisible_slice(&inner);
+    let inner = crate::flatten_invisible_owned(inner);
     let mut fields = Vec::new();
     let mut dot2 = None;
     let mut rest = None;

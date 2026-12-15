@@ -223,9 +223,11 @@ impl Bound {
     pub fn span(&self) -> Span {
         match self {
             Bound::Lifetime(i) => i.span(),
-            Bound::Trait(ts) => token_vec(ts.clone())
-                .first()
-                .map(TokenTree::span)
+            Bound::Trait(ts) => ts
+                .clone()
+                .into_iter()
+                .next()
+                .map(|tt| tt.span())
                 .unwrap_or_else(Span::call_site),
             Bound::Maybe { question, .. } => *question,
             Bound::For { for_span, .. } => *for_span,

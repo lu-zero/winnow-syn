@@ -149,7 +149,6 @@ pub type SharedStr = std::borrow::Cow<'static, str>;
 use std::ops::Deref;
 use winnow::error::{AddContext, ModalError, ParserError};
 use winnow::stream::Stream;
-use winnow::token::any;
 use winnow::Parser;
 
 /// The input of parsers that clone each token they read.  [`Tokens`] lends them instead.
@@ -437,39 +436,48 @@ pub fn __format_ident(span: Span, text: impl AsRef<str>) -> Ident {
 
 /// Parse a single identifier.
 pub fn ident(input: &mut Input<'_>) -> Result<Ident> {
-    any.verify_map(|tt: TokenTree| match tt {
-        TokenTree::Ident(i) => Some(i),
-        _ => None,
-    })
-    .parse_next(input)
+    match input.first() {
+        Some(TokenTree::Ident(ident)) => {
+            let ident = ident.clone();
+            *input = &input[1..];
+            Ok(ident)
+        }
+        _ => Err(SpanError::at(&*input, "token")),
+    }
 }
 
 /// Parse a single punctuation character (spacing ignored).
 pub fn punct<'a>(c: char) -> impl Parser<Input<'a>, (), SpanError> + Clone {
-    move |input: &mut Input<'_>| {
-        any.verify_map(move |tt: TokenTree| match tt {
-            TokenTree::Punct(p) if p.as_char() == c => Some(()),
-            _ => None,
-        })
-        .parse_next(input)
+    move |input: &mut Input<'_>| match input.first() {
+        Some(TokenTree::Punct(p)) if p.as_char() == c => {
+            *input = &input[1..];
+            Ok(())
+        }
+        _ => Err(SpanError::at(&*input, "token")),
     }
 }
 
 /// Parse a literal.
 pub fn literal(input: &mut Input<'_>) -> Result<Literal> {
-    any.verify_map(|tt: TokenTree| match tt {
-        TokenTree::Literal(l) => Some(l),
-        _ => None,
-    })
-    .parse_next(input)
+    match input.first() {
+        Some(TokenTree::Literal(literal)) => {
+            let literal = literal.clone();
+            *input = &input[1..];
+            Ok(literal)
+        }
+        _ => Err(SpanError::at(&*input, "token")),
+    }
 }
 
 /// Match a keyword identifier.
 pub fn keyword<'a>(kw: &'static str) -> impl Parser<Input<'a>, Ident, SpanError> + Clone {
-    move |input: &mut Input<'_>| {
-        ident
-            .verify_map(move |i: Ident| (i == kw).then_some(i))
-            .parse_next(input)
+    move |input: &mut Input<'_>| match input.first() {
+        Some(TokenTree::Ident(ident)) if ident == kw => {
+            let ident = ident.clone();
+            *input = &input[1..];
+            Ok(ident)
+        }
+        _ => Err(SpanError::at(&*input, "token")),
     }
 }
 
@@ -479,17 +487,19 @@ pub fn group_with<O>(
     mut inner: impl FnMut(&mut Input<'_>) -> Result<O>,
 ) -> impl FnMut(&mut Input<'_>) -> Result<O> {
     move |input: &mut Input<'_>| {
-        let group: Group = any
-            .verify_map(|tt: TokenTree| match tt {
-                TokenTree::Group(g) if g.delimiter() == delim => Some(g),
-                _ => None,
-            })
-            .parse_next(input)?;
+        let group: Group = match input.first() {
+            Some(TokenTree::Group(group)) if group.delimiter() == delim => {
+                let group = group.clone();
+                *input = &input[1..];
+                group
+            }
+            _ => return Err(SpanError::at(&*input, "token")),
+        };
         // The group was opened on purpose, so it is no longer opaque: the
         // fragments `macro_rules!` wrapped in invisible groups are spliced in,
         // while visible groups and attribute contents stay as they are.
         let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
-        let tokens = flatten_invisible_slice(&tokens);
+        let tokens = flatten_invisible_owned(tokens);
         let mut sub: Input<'_> = &tokens;
         let out = inner(&mut sub)?;
         if !sub.is_empty() {
@@ -637,10 +647,16 @@ pub fn flatten_invisible_groups(tokens: TokenStream) -> TokenStream {
 /// [`flatten_invisible_groups`] for the tokens of a group that a parser has
 /// deliberately opened.
 pub fn flatten_invisible_slice(tokens: &[TokenTree]) -> Vec<TokenTree> {
-    if !has_invisible_slice(tokens) {
-        return tokens.to_vec();
+    flatten_invisible_owned(tokens.to_vec())
+}
+
+/// [`flatten_invisible_slice`] for tokens the caller already owns: nothing is
+/// copied when there is nothing to splice.
+pub(crate) fn flatten_invisible_owned(tokens: Vec<TokenTree>) -> Vec<TokenTree> {
+    if !has_invisible_slice(&tokens) {
+        return tokens;
     }
-    let stream: TokenStream = tokens.iter().cloned().collect();
+    let stream: TokenStream = tokens.into_iter().collect();
     flatten_invisible_groups(stream).into_iter().collect()
 }
 

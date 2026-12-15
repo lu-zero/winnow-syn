@@ -626,7 +626,7 @@ fn parse_fields(
 fn opened_group_tokens(group: &Group) -> Vec<TokenTree> {
     let tokens = token_vec(group.stream());
     if group.delimiter() == Delimiter::Brace {
-        crate::flatten_invisible_slice(&tokens)
+        crate::flatten_invisible_owned(tokens)
     } else {
         tokens
     }
