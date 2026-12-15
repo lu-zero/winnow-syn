@@ -74,7 +74,6 @@ impl VisitMut for AssignTypeParams<'_, '_> {
                     None => continue,
                 },
                 FnArg::Typed(arg) => &mut arg.ty,
-                FnArg::Variadic(_) => continue,
             };
 
             self.visit_type_mut(ty);

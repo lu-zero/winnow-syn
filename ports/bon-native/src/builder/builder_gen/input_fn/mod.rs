@@ -288,7 +288,6 @@ impl<'a> FnInputCtx<'a> {
             let attrs = match arg {
                 FnArg::Typed(arg) => &mut arg.attrs,
                 FnArg::Receiver(arg) => &mut arg.attrs,
-                FnArg::Variadic(_) => continue,
             };
             attrs.retain(|attr| !attr.is_doc_expr() && attr.path != "builder");
         }

@@ -61,13 +61,17 @@ where
         sig.inputs.try_retain_mut(|arg| match arg {
             FnArg::Typed(arg) => self.visit(&mut arg.attrs),
             FnArg::Receiver(arg) => self.visit(&mut arg.attrs),
-            FnArg::Variadic(_) => Ok(true),
         })?;
 
         self.visit_generics(&mut sig.generics)?;
 
-        // winnow-syn represents a `...` variadic as a bool without attributes,
-        // so a cfg attribute on it cannot be evaluated or removed here.
+        let keep_variadic = match &mut sig.variadic {
+            Some(variadic) => self.visit(&mut variadic.attrs)?,
+            None => true,
+        };
+        if !keep_variadic {
+            sig.variadic = None;
+        }
 
         Ok(())
     }
