@@ -483,9 +483,7 @@ pub(crate) fn return_type(input: &mut Input<'_>) -> Result<Option<Box<Type>>> {
 
 /// Parse an array-length expression into a small AST.
 pub fn parse_array_len(tokens: TokenStream) -> Result<ArrayLen> {
-    let parts: Vec<TokenTree> = crate::flatten_invisible_groups(tokens)
-        .into_iter()
-        .collect();
+    let parts = crate::flatten_invisible_vec(tokens);
     array_len_from_slice(&parts)
 }
 

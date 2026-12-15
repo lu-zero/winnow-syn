@@ -644,23 +644,30 @@ pub fn flatten_invisible_slice(tokens: &[TokenTree]) -> Vec<TokenTree> {
     flatten_invisible_groups(stream).into_iter().collect()
 }
 
-/// Whether `token` is an invisible group, or holds one.
+/// Whether `token` is an invisible group, or holds one where
+/// [`flatten_invisible_stream`] would splice it.  Brace groups and attribute
+/// contents are opaque there, so their contents are not searched: a parser
+/// that opens a brace flattens its contents itself, and attribute values are
+/// emitted verbatim.
 fn has_invisible_token(token: &TokenTree) -> bool {
     match token {
         TokenTree::Group(group) => {
-            group.delimiter() == Delimiter::None || has_invisible_group(&group.stream())
+            group.delimiter() == Delimiter::None
+                || (group.delimiter() != Delimiter::Brace && has_invisible_stream(group.stream()))
         }
         _ => false,
     }
 }
 
-/// Whether any group in `tokens`, nested ones included, is invisible.  A
-/// stream without one is returned as it is, without a walk or a rebuild.
+/// Whether any group in `tokens`, nested ones included where
+/// [`flatten_invisible_stream`] would splice it, is invisible.
 fn has_invisible_group(tokens: &TokenStream) -> bool {
-    tokens
-        .clone()
-        .into_iter()
-        .any(|token| has_invisible_token(&token))
+    has_invisible_stream(tokens.clone())
+}
+
+/// [`has_invisible_group`] for a stream the caller owns, which is not cloned.
+fn has_invisible_stream(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|token| has_invisible_token(&token))
 }
 
 /// [`has_invisible_group`] for a slice.
@@ -727,13 +734,27 @@ pub fn parse_stream<T>(
     tokens: TokenStream,
     parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
 ) -> Result<T> {
-    let all: Vec<TokenTree> = flatten_invisible_groups(tokens).into_iter().collect();
+    let all = flatten_invisible_vec(tokens);
     let mut input: Input<'_> = &all;
     let out = parser(&mut input)?;
     if !input.is_empty() {
         return Err(SpanError::at(&input, "end of input"));
     }
     Ok(out)
+}
+
+/// [`flatten_invisible_groups`] for a caller that needs the tokens as a slice.
+///
+/// Collects the stream once, and checks the collected tokens for invisible
+/// groups instead of walking a clone of the stream first.  When there is none,
+/// the collected tokens are returned as they are.
+pub(crate) fn flatten_invisible_vec(tokens: TokenStream) -> Vec<TokenTree> {
+    let all: Vec<TokenTree> = tokens.into_iter().collect();
+    if !has_invisible_slice(&all) {
+        return all;
+    }
+    let stream: TokenStream = all.into_iter().collect();
+    flatten_invisible_stream(stream).0.into_iter().collect()
 }
 
 #[cfg(feature = "attrs")]
@@ -920,6 +941,15 @@ mod tests {
         let fragment = test_support::invisible("d");
         let nested: TokenStream = quote::quote! { a ( #fragment ) };
         assert!(has_invisible_group(&nested));
+
+        // A brace group is opaque to the flattening, so the pre-scan does not
+        // look inside it: its contents are flattened when a parser opens it.
+        let in_brace: TokenStream = quote::quote! { a { #fragment } };
+        assert!(!has_invisible_group(&in_brace));
+        assert_eq!(
+            flatten_invisible_groups(in_brace.clone()).to_string(),
+            in_brace.to_string()
+        );
     }
 
     #[cfg(feature = "diagnostics")]

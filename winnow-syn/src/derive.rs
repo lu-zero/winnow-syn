@@ -687,7 +687,7 @@ fn parse_variants(tokens: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Vec<Variant
 }
 
 fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInput> {
-    let all: Vec<TokenTree> = crate::flatten_invisible_groups(input).into_iter().collect();
+    let all = crate::flatten_invisible_vec(input);
     let mut input: Input<'_> = &all;
     let attrs = attributes_recover(&mut input, ctx)?;
 
