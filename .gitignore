@@ -1,4 +1,5 @@
-/target
+target/
+/target-ports/
 **/*.rs.bk
 __pycache__/
 /release.png
