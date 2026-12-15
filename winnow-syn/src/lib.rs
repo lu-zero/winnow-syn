@@ -724,8 +724,14 @@ pub mod derive;
 pub mod emit;
 #[cfg(feature = "diagnostics")]
 pub mod error;
+#[cfg(feature = "attrs")]
+pub mod fold;
 #[cfg(feature = "grammar")]
 pub mod grammar;
+#[cfg(feature = "attrs")]
+pub mod visit;
+#[cfg(feature = "attrs")]
+pub mod visit_mut;
 // The grammars of the syn facade (expr, pat, item): their nodes are named after syn's.
 #[cfg(feature = "expr")]
 #[allow(missing_docs)]
