@@ -12,6 +12,7 @@ use crate::attrs::{
 };
 use crate::*;
 use proc_macro2::{Punct, Spacing};
+use quote::ToTokens;
 
 #[cfg(feature = "meta-derive")]
 mod config;
@@ -581,6 +582,43 @@ pub struct NestedMeta {
     pub full_span: Span,
 }
 
+/// The nested form of a meta item.
+///
+/// The tokens are always kept; when the nested grammar cannot read them, the
+/// kind is [`NestedMetaKind::Opaque`] instead of the original one.
+impl From<crate::attrs::MetaItem> for NestedMeta {
+    fn from(item: crate::attrs::MetaItem) -> Self {
+        let raw = item.to_token_stream();
+        let all = token_vec(raw.clone());
+        let mut input: Input<'_> = &all;
+        if let Ok(meta) = nested_meta(&mut input) {
+            if input.is_empty() {
+                return meta;
+            }
+        }
+        NestedMeta {
+            path: item.path,
+            kind: NestedMetaKind::Opaque(raw.clone()),
+            raw,
+            span: item.span,
+            full_span: item.span,
+        }
+    }
+}
+
+/// The meta item form of a nested entry, when its tokens are one.
+///
+/// This is the lossy direction: a [`NestedMetaKind::WherePredicates`] becomes a
+/// plain list (its typed predicates are gone), and a [`NestedMetaKind::Opaque`]
+/// entry that is not a meta item is an error.
+impl TryFrom<NestedMeta> for crate::attrs::MetaItem {
+    type Error = SpanError;
+
+    fn try_from(meta: NestedMeta) -> std::result::Result<Self, SpanError> {
+        crate::attrs::parse_meta_item(meta.raw)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum NestedMetaKind {
     Flag,
@@ -668,6 +706,11 @@ impl NestedMeta {
     /// Reads the value as `T`, when it has that shape.
     pub fn from_meta<T: FromMeta>(&self) -> Option<T> {
         self.value().and_then(T::from_meta)
+    }
+
+    /// The meta item form of this entry, when it is one.
+    pub fn as_meta_item(&self) -> Result<crate::attrs::MetaItem> {
+        self.clone().try_into()
     }
 
     pub fn value_str(&self) -> Option<&str> {
@@ -1447,6 +1490,41 @@ mod tests {
             .collect();
         assert_eq!(names, ["a", "b", "d"]);
         assert_eq!(recovered.errors.len(), 2);
+    }
+
+    #[test]
+    fn meta_items_and_nested_meta_convert() {
+        use crate::attrs::{attributes, MetaItem, MetaKind};
+        let all = token_vec("#[a(b = 1, c)]".parse().unwrap());
+        let attrs = attributes(&mut all.as_slice()).unwrap();
+        let item = attrs[0].meta_item().unwrap();
+        let nested: NestedMeta = item.clone().into();
+        assert_eq!(nested.path.to_string(), "a");
+        let NestedMetaKind::List(entries) = &nested.kind else {
+            panic!("{:?}", nested.kind)
+        };
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].path.to_string(), "b");
+        assert!(matches!(entries[1].kind, NestedMetaKind::Flag));
+
+        let back: MetaItem = nested.as_meta_item().unwrap();
+        assert_eq!(
+            back.to_token_stream().to_string(),
+            item.to_token_stream().to_string()
+        );
+        assert!(matches!(back.kind, MetaKind::List(_)));
+
+        let bound = list("bound(T: Clone)").remove(0);
+        let item = bound.as_meta_item().unwrap();
+        assert!(matches!(item.kind, MetaKind::List(_)));
+
+        let opaque = list("T: Clone").remove(0);
+        assert!(matches!(opaque.kind, NestedMetaKind::Opaque(_)));
+        assert!(opaque.as_meta_item().is_err());
+
+        let value: NestedMeta = list("x = 3").remove(0);
+        let item: MetaItem = value.try_into().unwrap();
+        assert!(matches!(item.kind, MetaKind::Value(_)));
     }
 
     #[test]
