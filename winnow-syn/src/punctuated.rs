@@ -11,8 +11,6 @@ use proc_macro2::TokenStream;
 use quote::ToTokens;
 
 #[cfg(feature = "grammar")]
-use crate::tokens::Tokens;
-#[cfg(feature = "grammar")]
 use crate::SpanError;
 #[cfg(feature = "grammar")]
 use winnow::prelude::*;
@@ -579,7 +577,7 @@ mod tests {
     mod parsing {
         use super::*;
         use crate::grammar::ident;
-        use crate::tokens::P;
+        use crate::tokens::{Tokens, P};
 
         fn terminated(text: &str) -> (Vec<String>, bool) {
             let tokens = token_list(text);
