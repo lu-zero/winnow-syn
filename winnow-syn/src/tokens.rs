@@ -1,5 +1,7 @@
 //! Parsers that borrow their tokens.  `Input` clones every token it looks at.
 
+#[cfg(feature = "pat")]
+use proc_macro2::Literal;
 use proc_macro2::{Punct, TokenStream};
 use winnow::combinator::{eof, terminated};
 use winnow::error::ModalError;
@@ -77,6 +79,16 @@ pub(crate) fn eat_path_sep(input: &mut Tokens<'_>) -> bool {
 pub(crate) fn ident<'t>(input: &mut Tokens<'t>) -> Result<&'t Ident> {
     any.verify_map(|token: &'t TokenTree| match token {
         TokenTree::Ident(ident) => Some(ident),
+        _ => None,
+    })
+    .parse_next(input)
+}
+
+/// A literal, as [`crate::literal`] but borrowing the token.
+#[cfg(feature = "pat")]
+pub(crate) fn literal<'t>(input: &mut Tokens<'t>) -> Result<&'t Literal> {
+    any.verify_map(|token: &'t TokenTree| match token {
+        TokenTree::Literal(literal) => Some(literal),
         _ => None,
     })
     .parse_next(input)
@@ -167,6 +179,18 @@ pub(crate) fn inside<'t, T>(
         let tokens = token_vec(group.stream());
         parse_inside(&tokens, group.span_close(), leftover, &mut inner)
     }
+}
+
+/// Runs a `Tokens` parser for a caller that still has an [`Input`], advancing
+/// the `Input` by what the parser read.
+pub(crate) fn with_tokens<'t, T>(
+    input: &mut Input<'t>,
+    parser: impl FnOnce(&mut Tokens<'t>) -> T,
+) -> T {
+    let mut tokens = Tokens::new(input);
+    let out = parser(&mut tokens);
+    *input = tokens.peek_finish();
+    out
 }
 
 /// Runs a parser of borrowed tokens for a caller that still has an [`Input`].

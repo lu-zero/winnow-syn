@@ -17,7 +17,7 @@ mod expr_control;
 #[path = "expr_ops.rs"]
 mod expr_ops;
 #[cfg(feature = "pat")]
-pub(crate) use expr_ops::field_member;
+pub(crate) use expr_ops::field_member_tokens;
 pub(crate) use expr_ops::is_block_like;
 
 #[derive(Debug, Clone)]

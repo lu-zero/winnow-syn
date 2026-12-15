@@ -479,12 +479,16 @@ fn tuple_index(text: &str, span: Span) -> Result<Member> {
 
 /// A struct field's name: `x`, or the index in `S { 0: x }`.
 pub(crate) fn field_member(input: &mut Input<'_>) -> Result<Member> {
-    if let Some(TokenTree::Literal(lit)) = input.first() {
+    crate::tokens::with_tokens(input, field_member_tokens)
+}
+
+pub(crate) fn field_member_tokens(input: &mut Tokens<'_>) -> Result<Member> {
+    if let Some(TokenTree::Literal(lit)) = input.peek_token() {
         let member = tuple_index(&lit.to_string(), lit.span())?;
-        *input = &input[1..];
+        input.next_token();
         return Ok(member);
     }
-    crate::ident(input).map(Member::Named)
+    crate::tokens::ident(input).map(|ident| Member::Named(ident.clone()))
 }
 
 fn parse_atom(input: &mut Input<'_>, structs: bool) -> Result<Expr> {
