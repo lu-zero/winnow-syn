@@ -157,6 +157,8 @@ pub enum ForeignItemKind {
 #[derive(Debug, Clone)]
 pub struct Signature {
     pub span: Span,
+    /// The `fn` keyword.
+    pub fn_token: Span,
     pub constness: Option<Span>,
     pub asyncness: Option<Span>,
     pub safety: Option<Safety>,
@@ -166,6 +168,66 @@ pub struct Signature {
     pub inputs: Vec<FnArg>,
     pub variadic: bool,
     pub output: Option<Type>,
+}
+
+impl Signature {
+    /// The `fn` keyword.
+    pub fn fn_token(&self) -> Span {
+        self.fn_token
+    }
+
+    /// The `const` keyword, if written.
+    pub fn const_token(&self) -> Option<Span> {
+        self.constness
+    }
+
+    /// The `async` keyword, if written.
+    pub fn async_token(&self) -> Option<Span> {
+        self.asyncness
+    }
+
+    /// The `unsafe` or `safe` keyword, if written.
+    pub fn safety_token(&self) -> Option<Span> {
+        self.safety.map(Safety::span)
+    }
+
+    /// The `unsafe` keyword, if written.
+    pub fn unsafe_token(&self) -> Option<Span> {
+        self.safety.and_then(Safety::unsafe_span)
+    }
+
+    /// The `safe` keyword, if written.
+    pub fn safe_token(&self) -> Option<Span> {
+        self.safety.and_then(Safety::safe_span)
+    }
+}
+
+impl Safety {
+    /// The keyword's span.
+    pub fn span(self) -> Span {
+        match self {
+            Safety::Safe(span) | Safety::Unsafe(span) => span,
+        }
+    }
+
+    /// Whether it is `unsafe`.
+    pub fn is_unsafe(self) -> bool {
+        matches!(self, Safety::Unsafe(_))
+    }
+
+    fn unsafe_span(self) -> Option<Span> {
+        match self {
+            Safety::Unsafe(span) => Some(span),
+            Safety::Safe(_) => None,
+        }
+    }
+
+    fn safe_span(self) -> Option<Span> {
+        match self {
+            Safety::Safe(span) => Some(span),
+            Safety::Unsafe(_) => None,
+        }
+    }
 }
 
 /// Before a `fn` or a `static`; `safe` is for items of an `unsafe extern` block.
@@ -308,6 +370,27 @@ impl FnBody {
                 crate::expr::parse_block(TokenTree::Group(group.clone()).into()).map(Some)
             }
             FnBody::Semicolon => Ok(None),
+        }
+    }
+}
+
+impl FnItem {
+    /// Checks that the body parses, if it is a block.
+    ///
+    /// A [`FnBody::Semicolon`] declaration has nothing to parse. A body that is
+    /// valid Rust but outside this crate's grammar
+    /// ([`SpanError::is_unsupported`]) is kept opaque and accepted, since
+    /// judging it is not this function's job.
+    ///
+    /// The error is the parser's own. When [`SpanError::at_end`] is set, the
+    /// body stopped in the middle of an expression or statement and the span is
+    /// only a fallback location; a caller rendering diagnostics can say
+    /// "unexpected end of input, expected ..." instead of naming a token.
+    pub fn validate_body(&self) -> Result<()> {
+        match self.body.block() {
+            Ok(_) => Ok(()),
+            Err(error) if error.is_unsupported() => Ok(()),
+            Err(error) => Err(error),
         }
     }
 }
@@ -535,6 +618,22 @@ fn body_end(tokens: &[TokenTree]) -> usize {
     top_pos(tokens, |tt| is_punct(Some(tt), ';') || is_brace(Some(tt))).unwrap_or(tokens.len())
 }
 
+/// End of a verbatim item: its terminator, and a `;` after a brace body.
+fn item_end(tokens: &[TokenTree]) -> usize {
+    let end = body_end(tokens);
+    match tokens.get(end) {
+        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
+            if is_punct(tokens.get(end + 1), ';') {
+                end + 2
+            } else {
+                end + 1
+            }
+        }
+        Some(_) => end + 1,
+        None => end,
+    }
+}
+
 fn expect_kw(input: &mut Input<'_>, kw: &'static str) -> Result<Ident> {
     crate::keyword(kw)
         .parse_next(input)
@@ -676,6 +775,7 @@ fn parse_use_tree(input: &mut Input<'_>) -> Result<UseTree> {
             }
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
                 let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                let inner = crate::flatten_invisible_slice(&inner);
                 *input = &input[1..];
                 let mut trees = Vec::new();
                 for part in split_commas(&inner) {
@@ -825,7 +925,9 @@ fn parse_item_with(input: &mut Input<'_>, in_impl: bool) -> Result<Item> {
     } else if is_kw(input.first(), "macro") {
         ItemKind::Macro2(parse_macro2(input)?)
     } else {
-        let end = body_end(input);
+        // The terminator (`;` or the body group) belongs to the item: without
+        // it the item does not round-trip, and the next parse starts at it.
+        let end = item_end(input);
         let verbatim = tokens_to_stream(&input[..end]);
         *input = &input[end..];
         ItemKind::Verbatim(verbatim)
@@ -851,7 +953,7 @@ pub fn parse_items(tokens: TokenStream) -> Result<Vec<Item>> {
 }
 
 fn items(tokens: TokenStream, in_impl: bool) -> Result<Vec<Item>> {
-    let all = crate::token_vec(tokens);
+    let all = crate::token_vec(crate::flatten_invisible_groups(tokens));
     let mut input: Input<'_> = &all;
     let mut out = Vec::new();
     while !input.is_empty() {
@@ -928,7 +1030,7 @@ fn parse_extern(input: &mut Input<'_>) -> Result<ItemKind> {
         }
         _ => None,
     };
-    let inner = expect_brace(input)?.stream();
+    let inner = crate::flatten_invisible_groups(expect_brace(input)?.stream());
     Ok(ItemKind::ForeignMod(ForeignMod {
         span,
         unsafety,
@@ -958,10 +1060,10 @@ fn parse_foreign_items(tokens: TokenStream) -> Result<Vec<ForeignItem>> {
         } else if starts_macro(&input) {
             ForeignItemKind::Macro(parse_macro(&mut input)?)
         } else {
-            let end = body_end(&input);
+            // Keep the terminator, like the top-level verbatim items.
+            let end = item_end(input);
             let raw = tokens_to_stream(&input[..end]);
             input = &input[end..];
-            eat_punct(&mut input, ';');
             ForeignItemKind::Verbatim(raw)
         };
         out.push(ForeignItem {
@@ -1022,7 +1124,8 @@ fn parse_fn(input: &mut Input<'_>) -> Result<FnItem> {
             break;
         }
     }
-    expect_kw(input, "fn")?;
+    let fn_ident = expect_kw(input, "fn")?;
+    let fn_token = fn_ident.span();
     let ident = crate::ident(input)?;
     let mut generics = angle_generics(input)?;
     let mut variadic = false;
@@ -1050,6 +1153,7 @@ fn parse_fn(input: &mut Input<'_>) -> Result<FnItem> {
         span,
         sig: Signature {
             span,
+            fn_token,
             constness,
             asyncness,
             safety: safety_kw,
@@ -1426,6 +1530,51 @@ pub fn parse_item_stream(tokens: TokenStream) -> Result<Item> {
     crate::parse_stream(tokens, parse_item)
 }
 
+/// Checks that every function body in `item` parses as a block.
+///
+/// Walks the whole item, including methods of `impl` and `trait` blocks, and
+/// inline module contents, and applies [`FnItem::validate_body`] to each
+/// function. Bodies marked [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported)
+/// are valid Rust outside this crate's grammar, so they are kept opaque and
+/// skipped. The first other error is returned with [`SpanError::at_end`]
+/// intact: when it is set, the body was incomplete and its span is only a
+/// fallback, so the caller can report "unexpected end of input" instead of
+/// naming a token.
+pub fn validate_fn_bodies(item: &Item) -> Result<()> {
+    #[derive(Default)]
+    struct Validate {
+        error: Option<SpanError>,
+    }
+
+    impl Validate {
+        fn check(&mut self, item: &FnItem) {
+            if self.error.is_some() {
+                return;
+            }
+            if let Err(error) = item.validate_body() {
+                self.error = Some(error);
+            }
+        }
+    }
+
+    impl<'ast> crate::visit::Visit<'ast> for Validate {
+        fn visit_item_fn(&mut self, item: &'ast FnItem) {
+            self.check(item);
+        }
+
+        fn visit_impl_item_fn(&mut self, item: &'ast FnItem) {
+            self.check(item);
+        }
+    }
+
+    let mut validate = Validate::default();
+    crate::visit::Visit::visit_item(&mut validate, item);
+    match validate.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests — one per item form, plus helpers
 // ---------------------------------------------------------------------------
@@ -1433,6 +1582,32 @@ pub fn parse_item_stream(tokens: TokenStream) -> Result<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verbatim_items_keep_their_terminator() {
+        let round_trip = |src: &str| {
+            let first = crate::emit::item_tokens(
+                &parse_item_stream(src.parse().unwrap()).unwrap_or_else(|e| panic!("{src}: {e:?}")),
+            )
+            .to_string();
+            let again = parse_item_stream(first.parse().unwrap())
+                .unwrap_or_else(|e| panic!("emitted `{first}`: {e:?}"));
+            assert_eq!(crate::emit::item_tokens(&again).to_string(), first, "{src}");
+            first
+        };
+        for src in [
+            "unknown;",
+            "unknown { a: b }",
+            "unknown { a: b };",
+            "extern \"C\" { unknown; }",
+        ] {
+            let emitted = round_trip(src);
+            let expected = if src.contains('{') { "{" } else { ";" };
+            assert!(emitted.contains(expected), "{src} emitted as `{emitted}`");
+        }
+        // The semicolon is part of the verbatim item, not a stray token.
+        assert!(round_trip("unknown;").ends_with(';'));
+    }
 
     #[test]
     fn bound_lists_can_end_in_plus() {
@@ -1456,17 +1631,17 @@ mod tests {
     }
 
     #[test]
-    fn moved_lifetime_bounds_follow_the_type_in_an_impl() {
+    fn lifetime_bounds_stay_on_the_parameter() {
         let emitted = |src: &str| {
             crate::emit::item_tokens(&parse_item_stream(src.parse().unwrap()).unwrap()).to_string()
         };
         assert_eq!(
             emitted("impl T for S { type C<'a: 'b, 'b> = (); }"),
-            "impl T for S { type C < 'a , 'b > = () where 'a : 'b ; }"
+            "impl T for S { type C < 'a : 'b , 'b > = () ; }"
         );
         assert_eq!(
             emitted("type C<'a: 'b, 'b> = ();"),
-            "type C < 'a , 'b > where 'a : 'b = () ;"
+            "type C < 'a : 'b , 'b > = () ;"
         );
         // As written, before `=`: rustc only warns.
         assert_eq!(
@@ -1654,6 +1829,31 @@ mod tests {
     }
 
     #[test]
+    fn invisible_groups_in_an_extern_block_are_transparent() {
+        let fragment = crate::test_support::invisible("fn a(); fn b();");
+        let item = parse_item_stream(quote::quote! { extern "C" { #fragment } }).unwrap();
+        let ItemKind::ForeignMod(fm) = item.kind else {
+            panic!()
+        };
+        assert_eq!(fm.items.len(), 2);
+    }
+
+    #[test]
+    fn invisible_groups_in_use_braces_are_transparent() {
+        let fragment = crate::test_support::invisible("b, c::{d, e}");
+        let item = parse_item_stream(quote::quote! { use a::{ #fragment }; }).unwrap();
+        let ItemKind::Use(tree) = item.kind else {
+            panic!()
+        };
+        let UseKind::Group { trees, .. } = tree.kind else {
+            panic!()
+        };
+        assert_eq!(trees.len(), 2);
+        assert!(matches!(trees[0].kind, UseKind::Path(_)));
+        assert!(matches!(trees[1].kind, UseKind::Group { .. }));
+    }
+
+    #[test]
     fn fn_signatures() {
         let function = parse_item_stream(
             r#"
@@ -1678,6 +1878,17 @@ mod tests {
         let sig = f.sig;
         assert!(sig.asyncness.is_some() && matches!(sig.safety, Some(Safety::Unsafe(_))));
         assert!(sig.constness.is_none());
+        assert!(sig.async_token().is_some());
+        assert!(sig.const_token().is_none());
+        assert!(sig.unsafe_token().is_some());
+        assert!(sig.safe_token().is_none());
+        assert_eq!(sig.safety_token().is_some(), sig.unsafe_token().is_some());
+        let fn_start = sig.fn_token().start();
+        let item_start = sig.span.start();
+        assert!(
+            (fn_start.line, fn_start.column) > (item_start.line, item_start.column),
+            "fn starts at {fn_start:?}, the item at {item_start:?}"
+        );
         assert_eq!(sig.abi.unwrap().name.unwrap().to_string(), "\"C\"");
         assert_eq!(sig.ident.to_string(), "process");
         assert_eq!(sig.generics.params.len(), 2);
@@ -2078,5 +2289,117 @@ mod tests {
         assert_eq!(m.path.segments.len(), 2);
         assert!(m.semicolon);
         assert!(!m.is_macro_rules());
+    }
+
+    #[test]
+    fn invisible_groups_are_transparent() {
+        // An `$i:item` fragment arrives as one invisible group.
+        let item = parse_item_stream(crate::test_support::invisible(
+            "pub fn f<T: Copy>(x: T) -> T { x }",
+        ))
+        .unwrap();
+        assert_eq!(item.vis.to_string(), "pub");
+        let ItemKind::Fn(function) = &item.kind else {
+            panic!("expected a function, got {:?}", item.kind)
+        };
+        assert_eq!(function.sig.ident.to_string(), "f");
+
+        // The same in a run of items: only the wrapped one is spliced, and the
+        // interesting brace body is kept as one group.
+        let mut tokens = crate::test_support::invisible("fn a() {}");
+        tokens.extend(quote::quote! { fn b(x: (u8, u16)) {} });
+        let items = parse_items(tokens).unwrap();
+        assert_eq!(items.len(), 2);
+        let ItemKind::Fn(b) = &items[1].kind else {
+            panic!("expected a function")
+        };
+        let arg = &b.sig.inputs[0];
+        assert!(
+            matches!(arg, FnArg::Typed(TypedArg { ty: Type::Tuple(parts), .. }) if parts.len() == 2)
+        );
+    }
+
+    #[test]
+    fn function_bodies_are_validated() {
+        for good in [
+            "fn f() { let x = 1; x + 1 }",
+            "impl S { fn m() { 1 } }",
+            "fn f();",
+            "extern \"C\" { fn f(); }",
+        ] {
+            let item = parse_item_stream(good.parse().unwrap()).unwrap();
+            assert!(validate_fn_bodies(&item).is_ok(), "{good}");
+        }
+
+        // An incomplete body ends the input: the error says so, and keeps the
+        // token the block parser wanted.
+        let item = parse_item_stream("fn f() { if 1 }".parse().unwrap()).unwrap();
+        let error = validate_fn_bodies(&item).unwrap_err();
+        assert!(error.at_end());
+        assert_eq!(error.expected, "token");
+    }
+
+    #[test]
+    fn function_bodies_are_validated_in_impls_traits_and_modules() {
+        for src in [
+            "impl S { fn m() { if 1 } }",
+            "trait T { fn m() { if 1 } }",
+            "mod m { fn f() { if 1 } }",
+        ] {
+            let item = parse_item_stream(src.parse().unwrap()).unwrap();
+            assert!(validate_fn_bodies(&item).is_err(), "{src}");
+        }
+    }
+
+    #[test]
+    fn the_first_body_error_wins() {
+        // `if 1` wants a token, `let` wants a pattern: the first function decides.
+        let first =
+            parse_item_stream("mod m { fn a() { if 1 } fn b() { let } }".parse().unwrap()).unwrap();
+        assert_eq!(validate_fn_bodies(&first).unwrap_err().expected, "token");
+
+        let second =
+            parse_item_stream("mod m { fn a() { let } fn b() { if 1 } }".parse().unwrap()).unwrap();
+        assert_eq!(validate_fn_bodies(&second).unwrap_err().expected, "pattern");
+    }
+
+    #[test]
+    fn an_unsupported_body_is_opaque_not_an_error() {
+        let item = parse_item_stream("fn f() { box vec![1] }".parse().unwrap()).unwrap();
+        assert!(validate_fn_bodies(&item).is_ok());
+
+        // It does not stop the walk: the next body is still checked.
+        let item = parse_item_stream(
+            "mod m { fn a() { box vec![1] } fn b() { if 1 } }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(validate_fn_bodies(&item).unwrap_err().at_end());
+    }
+
+    #[test]
+    fn a_lone_box_is_not_an_unsupported_body() {
+        // With an operand, `box` is valid Rust outside the grammar and stays opaque.
+        let accepted = parse_item_stream("fn f() { box vec![1] }".parse().unwrap()).unwrap();
+        assert!(validate_fn_bodies(&accepted).is_ok());
+
+        // Alone, it is a keyword without an expression, so the body is invalid.
+        let rejected = parse_item_stream("fn f() { box }".parse().unwrap()).unwrap();
+        let ItemKind::Fn(f) = rejected.kind else {
+            panic!("expected a function")
+        };
+        let error = f.validate_body().unwrap_err();
+        assert_eq!(error.expected, "expression");
+        assert!(error.at_end());
+    }
+
+    #[test]
+    fn a_fn_item_validates_its_own_body() {
+        let item = parse_item_stream("fn f() { 1 + }".parse().unwrap()).unwrap();
+        let ItemKind::Fn(f) = item.kind else { panic!() };
+        let error = f.validate_body().unwrap_err();
+        assert!(error.at_end());
+        assert_eq!(error.expected, "expression");
     }
 }

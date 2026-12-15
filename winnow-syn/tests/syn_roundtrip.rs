@@ -4,7 +4,7 @@ use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use quote::ToTokens;
 use winnow_syn::derive::{derive_input, derive_input_with_helpers, Data, DeriveInput, Fields};
 use winnow_syn::expr::{parse_expr, Expr, Lit};
-use winnow_syn::ty::parse_type;
+use winnow_syn::ty::{parse_type, Type};
 use winnow_syn::{emit, Result};
 
 fn tokens(source: &str) -> TokenStream {
@@ -62,7 +62,24 @@ fn fn_pointers_keep_their_qualifiers() {
         "HashMap<fn() -> A, B>",
     ]);
     let named = parse_type(tokens("fn(x: u8, _: a::B, y: ::a::B, a::B)")).unwrap();
-    assert_same::<syn::Type>("fn(u8, a::B, ::a::B, a::B)", emit::type_tokens(&named));
+    assert_same::<syn::Type>(
+        "fn(x: u8, _: a::B, y: ::a::B, a::B)",
+        emit::type_tokens(&named),
+    );
+    let variadic = parse_type(tokens("extern \"C\" fn(args: ...)")).unwrap();
+    assert_same::<syn::Type>("extern \"C\" fn(args: ...)", emit::type_tokens(&variadic));
+}
+
+#[test]
+fn fn_pointer_parameter_attributes_are_kept_opaque() {
+    // `BareFnArg` has no attributes field, so an attributed parameter stays an
+    // opaque type: its tokens are kept, but it is not compared by variant.
+    let ty = parse_type(tokens("fn(#[allow(x)] u8)")).unwrap();
+    let Type::BareFn { inputs, .. } = &ty else {
+        panic!("expected a fn pointer");
+    };
+    assert!(matches!(inputs[0].ty, Type::Opaque(_)));
+    assert_same::<syn::Type>("fn(#[allow(x)] u8)", emit::type_tokens(&ty));
 }
 
 #[test]
@@ -97,6 +114,15 @@ fn expression_keywords_and_punctuation_survive() {
         "S { a: 1, ..s }",
         "t.0.1",
     ]);
+}
+
+#[test]
+fn underscore_is_an_infer_expression() {
+    assert_exprs(&["_"]);
+    assert!(matches!(
+        parse_expr(tokens("_")).unwrap(),
+        Expr::Infer { .. }
+    ));
 }
 
 #[test]
@@ -221,10 +247,19 @@ fn impl_generics_drop_defaults_and_keep_bounds() {
     assert_impl_header("struct S<T: Clone = u8>(T);", "");
     assert_impl_header("struct S<'d, R: Read<'d> = &'d [u8]>(&'d R);", "");
     assert_impl_header("struct S<F: Fn() -> u8, T>(F, T);", "");
-    assert_impl_header("struct S<'a, 'b: 'a>(&'a u8, &'b u8);", "where 'b: 'a");
+    // A lifetime bound stays on its parameter, as syn prints it.
+    let ours = derive_input(tokens("struct S<'a, 'b: 'a>(&'a u8, &'b u8);")).unwrap();
+    let (params, args, predicates) = emit::generics_for_impl(&ours.generics);
+    assert_eq!(
+        params.to_string(),
+        quote::quote! { <'a, 'b: 'a> }.to_string()
+    );
+    assert_eq!(args.to_string(), quote::quote! { <'a, 'b> }.to_string());
+    assert_eq!(predicates.to_string(), "");
+    assert_impl_header("struct S<'a, 'b: 'a>(&'a u8, &'b u8);", "");
     assert_impl_header(
         "struct S<'a, 'b: 'a, T>(&'a T, &'b T) where T: 'b;",
-        "where 'b: 'a, T: 'b",
+        "where T: 'b",
     );
 }
 

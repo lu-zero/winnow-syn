@@ -718,6 +718,8 @@ pub fn parse_stream<T>(
 pub mod attrs;
 #[cfg(feature = "types")]
 mod const_arg;
+#[cfg(feature = "types")]
+pub use const_arg::ConstArg;
 #[cfg(feature = "derive")]
 pub mod derive;
 #[cfg(feature = "types")]
@@ -783,5 +785,141 @@ pub(crate) mod test_support {
     /// substituted fragment such as `$t:ty`.
     pub(crate) fn invisible(source: &str) -> TokenStream {
         TokenTree::Group(Group::new(Delimiter::None, source.parse().unwrap())).into()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_ident_makes_plain_and_raw_names() {
+        assert_eq!(crate::format_ident!("field_{}", 1).to_string(), "field_1");
+        assert_eq!(crate::format_ident!("r#type").to_string(), "r#type");
+    }
+
+    #[cfg(feature = "types")]
+    #[test]
+    fn const_arg_is_exported_at_the_root() {
+        let arg: crate::ty::ConstArg = crate::ConstArg::Lit("1".parse().unwrap());
+        fn takes_root(_: &crate::ConstArg) {}
+        takes_root(&arg);
+    }
+
+    #[cfg(feature = "grammar")]
+    #[test]
+    fn at_end_reports_an_error_at_the_end_of_input() {
+        let empty: Input<'_> = &[];
+        assert!(SpanError::at(&empty, "token").at_end());
+        let owned = token_vec("a".parse().unwrap());
+        let tokens: Input<'_> = &owned;
+        assert!(!SpanError::at(&tokens, "token").at_end());
+    }
+
+    #[test]
+    fn flatten_invisible_groups_keeps_brace_and_attribute_contents() {
+        // A brace group is opaque: it is parsed on its own.
+        let fragment = test_support::invisible("N + 1");
+        let tokens = token_vec(flatten_invisible_groups(quote::quote! { { #fragment } }));
+        let [TokenTree::Group(brace)] = tokens.as_slice() else {
+            panic!("expected one brace group, got {tokens:?}")
+        };
+        assert_eq!(brace.delimiter(), Delimiter::Brace);
+        assert!(brace
+            .stream()
+            .into_iter()
+            .any(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::None)));
+
+        // A visible group stays, and its contents are flattened.
+        let fragment = test_support::invisible("& usize");
+        let tokens = token_vec(flatten_invisible_groups(quote::quote! { ( #fragment ) }));
+        let [TokenTree::Group(paren)] = tokens.as_slice() else {
+            panic!("expected one parenthesis group, got {tokens:?}")
+        };
+        assert_eq!(paren.delimiter(), Delimiter::Parenthesis);
+        assert!(!paren
+            .stream()
+            .into_iter()
+            .any(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::None)));
+
+        // Attribute contents are opaque, but the attribute itself is found
+        // through an invisible group.
+        let inner = test_support::invisible("value");
+        let mut tokens = TokenStream::new();
+        tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
+            '#',
+            proc_macro2::Spacing::Alone,
+        ))]);
+        tokens.extend(test_support::invisible("outer"));
+        tokens.extend(quote::quote! { [#inner] });
+        let flat = token_vec(flatten_invisible_groups(tokens));
+        assert_eq!(flat.len(), 3, "{flat:?}");
+        assert!(matches!(&flat[1], TokenTree::Ident(i) if i == "outer"));
+        let TokenTree::Group(attribute) = &flat[2] else {
+            panic!("expected the attribute group, got {:?}", flat[2])
+        };
+        assert!(attribute
+            .stream()
+            .into_iter()
+            .any(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::None)));
+    }
+
+    #[test]
+    fn the_pre_scan_finds_no_group_and_a_nested_one() {
+        let plain: TokenStream = "a ( b ) { c }".parse().unwrap();
+        assert!(!has_invisible_group(&plain));
+        assert_eq!(
+            flatten_invisible_groups(plain.clone()).to_string(),
+            plain.to_string()
+        );
+
+        let fragment = test_support::invisible("d");
+        let nested: TokenStream = quote::quote! { a ( #fragment ) };
+        assert!(has_invisible_group(&nested));
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn flatten_invisible_groups_keeps_token_spans_when_rebuilding() {
+        let source: Vec<TokenTree> = "( a )"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .collect();
+        let TokenTree::Group(original) = &source[0] else {
+            panic!("expected one parenthesis group")
+        };
+        let group_span = original.span();
+
+        let inner_stream: TokenStream = "x".parse().unwrap();
+        let inner_span = inner_stream.clone().into_iter().next().unwrap().span();
+        let mut inner = TokenStream::new();
+        inner.extend([TokenTree::Group(Group::new(Delimiter::None, inner_stream))]);
+        // An invisible group inside makes the flattening rewrite the group.
+        let mut group = Group::new(Delimiter::Parenthesis, inner);
+        group.set_span(group_span);
+
+        let flat = token_vec(flatten_invisible_groups(TokenTree::Group(group).into()));
+        let [TokenTree::Group(flat)] = flat.as_slice() else {
+            panic!("expected one parenthesis group, got {flat:?}")
+        };
+        // The contents keep their spans. The rebuilt delimiters get the
+        // original group span: proc-macro2 cannot set them separately.
+        let inner_token = flat.stream().into_iter().next().unwrap();
+        assert!(crate::error::same_span(inner_token.span(), inner_span));
+        assert!(crate::error::same_span(flat.span(), group_span));
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn format_ident_keeps_the_given_span() {
+        let span = "source"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+            .span();
+        let ident = crate::format_ident!(span = span, "other");
+        assert!(crate::error::same_span(ident.span(), span));
     }
 }
