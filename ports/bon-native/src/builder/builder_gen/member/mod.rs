@@ -100,11 +100,6 @@ pub(crate) struct RawMember {
 }
 
 impl Member {
-    // False-positive lint. We can't elide the lifetime in `RawMember` because
-    // anonymous lifetimes in impl traits are unstable, and we shouldn't omit
-    // the lifetime parameter because we want to be explicit about its existence
-    // (there is an other lint that checks for this).
-    #[allow(single_use_lifetimes)]
     pub(crate) fn from_raw(
         top_config: &TopLevelConfig,
         origin: MemberOrigin,

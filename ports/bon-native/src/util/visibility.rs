@@ -1,7 +1,6 @@
 use crate::util::prelude::*;
 use proc_macro2::Ident;
 use winnow_syn::derive::{Visibility, VisibilityKind, visibility_from_tokens};
-use winnow_syn::path::Path;
 
 pub(crate) trait VisibilityExt {
     /// Returns a [`Visibility`] that is equivalent to the current visibility
@@ -108,16 +107,6 @@ impl VisibilityExt for Visibility {
             }
         }
     }
-}
-
-/// The `pub` path of a restricted visibility, used by the error messages.
-#[allow(dead_code)]
-fn path_display(path: &Path) -> String {
-    path.segments
-        .iter()
-        .map(|segment| segment.ident.to_string())
-        .collect::<Vec<_>>()
-        .join("::")
 }
 
 #[cfg(test)]

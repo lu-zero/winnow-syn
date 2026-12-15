@@ -4,7 +4,6 @@ use crate::normalization::{GenericsNamespace, SyntaxVariant};
 use crate::parsing::BonCratePath;
 use crate::util::prelude::*;
 use std::rc::Rc;
-use winnow_syn::attrs::Attribute;
 use winnow_syn::impl_from_meta;
 use winnow_syn::item::{ImplItem, Item, ItemKind};
 
@@ -20,9 +19,7 @@ impl_from_meta! {
     }
 }
 
-// ImplInputParams will evolve in the future where we'll probably want to move from it
-#[allow(clippy::needless_pass_by_value)]
-pub(crate) fn generate(impl_params: ImplInputParams, mut orig_item: Item) -> Result<TokenStream> {
+pub(crate) fn generate(impl_params: &ImplInputParams, mut orig_item: Item) -> Result<TokenStream> {
     let orig_impl_block = match &orig_item.kind {
         ItemKind::Impl(impl_item) => impl_item,
         _ => {
@@ -212,11 +209,6 @@ fn no_builder_attrs_error(other_items: &[Item]) -> Error {
         "there are no #[builder] functions in the impl block, so there is no \
         need for a #[bon] attribute here"
     )
-}
-
-#[allow(dead_code)]
-fn attributes_of(item: &Item) -> &[Attribute] {
-    &item.attrs
 }
 
 /// The `impl` block of `item`, or an internal error if it changed kind.

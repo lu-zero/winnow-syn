@@ -29,7 +29,7 @@ pub(crate) fn try_generate(params: TokenStream, item: TokenStream) -> Result<Tok
     let params = FromMeta::from_list(&params)?;
 
     match input.item.kind {
-        winnow_syn::item::ItemKind::Impl(_) => builder::item_impl::generate(params, input.item),
+        winnow_syn::item::ItemKind::Impl(_) => builder::item_impl::generate(&params, input.item),
         _ => bail!(
             &input.item.span,
             "`#[bon]` attribute is expected to be placed on an `impl` block \

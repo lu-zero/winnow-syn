@@ -3,19 +3,6 @@ use crate::util::prelude::*;
 use winnow_syn::path::{AssocBound, Binding, GenericArg, GenericArgs, Path};
 use winnow_syn::ty::Type;
 
-#[allow(dead_code)]
-pub(crate) fn match_return_types(scrutinee: &Option<Type>, pattern: &Option<Type>) -> Result<bool> {
-    match (scrutinee, pattern) {
-        (None, None) => Ok(true),
-        (None, Some(pattern)) => {
-            let unit: Type = winnow_syn::parse_quote!(());
-            match_types(&unit, pattern)
-        }
-        (Some(scrutinee), None) => Ok(matches!(scrutinee, Type::Tuple(elems) if elems.is_empty())),
-        (Some(scrutinee), Some(pattern)) => match_types(scrutinee, pattern),
-    }
-}
-
 fn match_paths(scrutinee: &Path, pattern: &Path) -> Result<bool> {
     let verdict = scrutinee.leading_colon == pattern.leading_colon
         && scrutinee

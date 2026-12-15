@@ -4,6 +4,9 @@ use crate::util::prelude::*;
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone)]
 enum MacroKind {
+    // The `builder` variant is constructed by `test_codegen!` when a case is
+    // tagged `#[builder]`; no case currently is, but the macro still expands
+    // the match arm that reads it.
     #[allow(dead_code)]
     builder,
     bon,

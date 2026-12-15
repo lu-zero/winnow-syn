@@ -230,8 +230,12 @@ impl<'a> GettersCtx<'a> {
 
         let span = underlying_member_ty.span();
 
-        #[allow(clippy::type_complexity)]
-        let deref_target_inference_table: &[(_, &dyn Fn(&[GenericArg]) -> _)] = &[
+        type Inference<'a> = (
+            &'static str,
+            &'a dyn Fn(&[GenericArg]) -> Option<TokenStream>,
+        );
+
+        let deref_target_inference_table: &[Inference<'_>] = &[
             ("Vec", &|args| args.first().map(|arg| qs!(span=> [#arg]))),
             ("Box", &|args| args.first().map(ToTokens::to_token_stream)),
             ("Rc", &|args| args.first().map(ToTokens::to_token_stream)),

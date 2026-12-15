@@ -10,7 +10,6 @@
 )]
 
 use crate::util::prelude::*;
-use proc_macro2::TokenTree;
 use winnow_syn::Ident;
 use winnow_syn::attrs::{AttrPath, NestedMeta};
 use winnow_syn::meta::parse_nested_meta_recovering;
@@ -247,9 +246,4 @@ impl CompletionsSchema {
             #(#child_completion_triggers)*
         }
     }
-}
-
-#[allow(dead_code)]
-fn first_token(tokens: TokenStream) -> Option<TokenTree> {
-    tokens.into_iter().next()
 }

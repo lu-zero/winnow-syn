@@ -1,5 +1,5 @@
 use crate::util::prelude::*;
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use proc_macro2::Delimiter;
 
 pub(crate) trait MetaListExt {
     fn require_parens_delim(&self) -> Result<()>;
@@ -66,16 +66,4 @@ impl MacroDelimKind {
             Self::Bracket => "[...]",
         }
     }
-}
-
-/// The tokens of the group that follows a meta item's path.
-#[allow(dead_code)]
-pub(crate) fn group_tokens(meta: &winnow_syn::meta::NestedMeta) -> Option<TokenStream> {
-    winnow_syn::meta::meta_group_tokens(meta).map(|(_, tokens)| tokens)
-}
-
-/// The first top-level token tree of a stream.
-#[allow(dead_code)]
-pub(crate) fn first_token(tokens: TokenStream) -> Option<TokenTree> {
-    tokens.into_iter().next()
 }
