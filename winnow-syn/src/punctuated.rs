@@ -199,20 +199,21 @@ impl<T, P> Punctuated<T, P> {
     }
 
     /// Parses values until the input is empty.  A trailing `P` is allowed.
+    ///
+    /// Any token stream works: [`Tokens`](crate::Tokens) and
+    /// [`Input`](crate::Input).
     #[cfg(feature = "grammar")]
-    pub fn parse_terminated<'t, V, S>(
-        mut value: V,
-        mut punct: S,
-    ) -> impl Parser<Tokens<'t>, Self, SpanError>
+    pub fn parse_terminated<I, V, S>(mut value: V, mut punct: S) -> impl Parser<I, Self, SpanError>
     where
-        V: Parser<Tokens<'t>, T, SpanError>,
-        S: Parser<Tokens<'t>, P, SpanError>,
+        I: Stream + Clone,
+        V: Parser<I, T, SpanError>,
+        S: Parser<I, P, SpanError>,
     {
-        move |input: &mut Tokens<'t>| {
+        move |input: &mut I| {
             let mut list = Self::new();
-            while !input.is_empty() {
+            while input.eof_offset() > 0 {
                 list.push_value(value.parse_next(input)?);
-                if input.is_empty() {
+                if input.eof_offset() == 0 {
                     break;
                 }
                 list.push_punct(punct.parse_next(input)?);
@@ -223,19 +224,23 @@ impl<T, P> Punctuated<T, P> {
 
     /// Parses one or more values.  A trailing `P` is not allowed, and the list
     /// ends at the first token that is not a `P`.
+    ///
+    /// Any token stream works: [`Tokens`](crate::Tokens) and
+    /// [`Input`](crate::Input).
     #[cfg(feature = "grammar")]
-    pub fn parse_separated_nonempty<'t, V, S>(
+    pub fn parse_separated_nonempty<I, V, S>(
         mut value: V,
         mut punct: S,
-    ) -> impl Parser<Tokens<'t>, Self, SpanError>
+    ) -> impl Parser<I, Self, SpanError>
     where
-        V: Parser<Tokens<'t>, T, SpanError>,
-        S: Parser<Tokens<'t>, P, SpanError>,
+        I: Stream + Clone,
+        V: Parser<I, T, SpanError>,
+        S: Parser<I, P, SpanError>,
     {
-        move |input: &mut Tokens<'t>| {
+        move |input: &mut I| {
             let mut list = Self::new();
             list.push_value(value.parse_next(input)?);
-            while !input.is_empty() {
+            while input.eof_offset() > 0 {
                 let before = input.checkpoint();
                 match punct.parse_next(input) {
                     Ok(punctuation) => {
@@ -609,6 +614,25 @@ mod tests {
             let list = parser.parse_next(&mut input).unwrap();
             assert_eq!(list.len(), 2);
             assert!(!list.trailing_punct());
+            assert_eq!(input.len(), 2);
+        }
+
+        #[test]
+        fn parses_over_input_too() {
+            let tokens = token_list("a, b,");
+            let mut input: crate::Input<'_> = &tokens;
+            let mut parser = Punctuated::<_, _>::parse_terminated(crate::ident, crate::punct(','));
+            let list = parser.parse_next(&mut input).unwrap();
+            assert_eq!(list.len(), 2);
+            assert!(list.trailing_punct());
+            assert!(input.is_empty());
+
+            let tokens = token_list("a, b ; c");
+            let mut input: crate::Input<'_> = &tokens;
+            let mut parser =
+                Punctuated::<_, _>::parse_separated_nonempty(crate::ident, crate::punct(','));
+            let list = parser.parse_next(&mut input).unwrap();
+            assert_eq!(list.len(), 2);
             assert_eq!(input.len(), 2);
         }
 
