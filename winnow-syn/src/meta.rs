@@ -587,8 +587,8 @@ impl From<crate::attrs::MetaItem> for NestedMeta {
     fn from(item: crate::attrs::MetaItem) -> Self {
         let raw = item.to_token_stream();
         let all = token_vec(raw.clone());
-        let mut input: Input<'_> = &all;
-        if let Ok(meta) = nested_meta(&mut input) {
+        let mut input = Tokens::new(&all);
+        if let Ok(meta) = nested_meta_tokens(&mut input) {
             if input.is_empty() {
                 return meta;
             }
@@ -668,8 +668,8 @@ impl NestedMeta {
         }
         let group = paren?;
         let inner = token_vec(group.stream());
-        let mut input: Input<'_> = &inner;
-        let predicates = crate::generics::where_predicates(&mut input).ok()?;
+        let mut input = Tokens::new(&inner);
+        let predicates = crate::generics::where_predicates_tokens(&mut input).ok()?;
         input.is_empty().then_some(predicates)
     }
 
@@ -748,29 +748,33 @@ impl NestedMeta {
 
 /// Parse one nested meta entry.
 pub fn nested_meta(input: &mut Input<'_>) -> Result<NestedMeta> {
-    let start = *input;
+    crate::tokens::borrowed(input, nested_meta_tokens)
+}
+
+pub(crate) fn nested_meta_tokens(input: &mut Tokens<'_>) -> Result<NestedMeta> {
+    let start = input.peek_finish();
     let span = span_of(input);
-    let path = attr_path(input)?;
+    let path = crate::grammar::name(input)?;
     let kind = if first_is(input, '=') {
-        *input = &input[1..];
-        NestedMetaKind::Value(meta_value(input)?)
+        input.next_token();
+        NestedMetaKind::Value(meta_value_tokens(input)?)
     } else if matches!(
         input.first(),
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
     ) {
-        let TokenTree::Group(group) = &input[0] else {
+        let TokenTree::Group(group) = input.first().unwrap() else {
             unreachable!()
         };
         let group = group.clone();
-        *input = &input[1..];
+        input.next_token();
         let inner = token_vec(group.stream());
         #[cfg(feature = "generics")]
         let mut bound_predicates = None;
         #[cfg(feature = "generics")]
         {
             if path.is("bound") || path.is("serialize_bound") || path.is("deserialize_bound") {
-                let mut sub: Input<'_> = &inner;
-                if let Ok(predicates) = crate::generics::where_predicates(&mut sub) {
+                let mut sub = Tokens::new(&inner);
+                if let Ok(predicates) = crate::generics::where_predicates_tokens(&mut sub) {
                     if sub.is_empty() && !predicates.is_empty() {
                         bound_predicates = Some(predicates);
                     }
@@ -781,23 +785,23 @@ pub fn nested_meta(input: &mut Input<'_>) -> Result<NestedMeta> {
         let kind = if let Some(predicates) = bound_predicates {
             NestedMetaKind::WherePredicates(predicates)
         } else {
-            nested_meta_list_kind(&inner, &group)
+            nested_meta_list_kind(&Tokens::new(&inner), &group)
         };
         #[cfg(not(feature = "generics"))]
-        let kind = nested_meta_list_kind(&inner, &group);
+        let kind = nested_meta_list_kind(&Tokens::new(&inner), &group);
         kind
     } else {
         // A flag, or a where-predicate-like entry (`T: Clone`) that is not a
         // meta item at all.  Keep the leftover tokens rather than rejecting.
-        let rest = raw_until_comma(input)?;
+        let rest = crate::tokens::raw_until_comma(input)?;
         if rest.is_empty() {
             NestedMetaKind::Flag
         } else {
             NestedMetaKind::Opaque(rest)
         }
     };
-    let raw = consumed_tokens(start, input);
-    let full_span = consumed_span(start, input);
+    let raw = consumed_tokens(start, input.peek_finish());
+    let full_span = consumed_span(start, input.peek_finish());
     Ok(NestedMeta {
         path,
         kind,
@@ -810,9 +814,9 @@ pub fn nested_meta(input: &mut Input<'_>) -> Result<NestedMeta> {
 /// Classify the contents of a `key(...)` entry.  Meta-list syntax wins; when
 /// the contents are not meta items (e.g. `alias("a", "b")`) the group is kept
 /// verbatim as a `MetaValueKind::Group` value so typed accessors can read it.
-fn nested_meta_list_kind(inner: &[TokenTree], group: &Group) -> NestedMetaKind {
-    let mut sub: Input<'_> = inner;
-    match nested_meta_list(&mut sub) {
+fn nested_meta_list_kind(inner: &Tokens<'_>, group: &Group) -> NestedMetaKind {
+    let mut sub = inner.clone();
+    match nested_meta_list_tokens(&mut sub) {
         Ok(items) if sub.is_empty() => NestedMetaKind::List(items),
         _ => {
             let mut tokens = TokenStream::new();
@@ -827,13 +831,17 @@ fn nested_meta_list_kind(inner: &[TokenTree], group: &Group) -> NestedMetaKind {
 
 /// Parse a comma-separated nested meta list (trailing comma allowed).
 pub fn nested_meta_list(input: &mut Input<'_>) -> Result<Vec<NestedMeta>> {
+    crate::tokens::borrowed(input, nested_meta_list_tokens)
+}
+
+pub(crate) fn nested_meta_list_tokens(input: &mut Tokens<'_>) -> Result<Vec<NestedMeta>> {
     let mut out = Vec::new();
     while !input.is_empty() {
-        out.push(nested_meta(input)?);
+        out.push(nested_meta_tokens(input)?);
         if first_is(input, ',') {
-            *input = &input[1..];
+            input.next_token();
         } else if !input.is_empty() {
-            return Err(SpanError::at(&*input, "`,`"));
+            return Err(SpanError::at(input, "`,`"));
         }
     }
     Ok(out)
@@ -856,21 +864,28 @@ pub struct RecoveredMeta {
 /// Parse a nested meta list, skipping entries that do not parse instead of
 /// failing.  For IDE completion; [`parse_nested_meta`] stays strict.
 pub fn nested_meta_list_recovering(input: &mut Input<'_>) -> RecoveredMeta {
+    let mut tokens = Tokens::new(input);
+    let out = nested_meta_list_recovering_tokens(&mut tokens);
+    *input = tokens.peek_finish();
+    out
+}
+
+fn nested_meta_list_recovering_tokens(input: &mut Tokens<'_>) -> RecoveredMeta {
     let mut out = RecoveredMeta::default();
     while !input.is_empty() {
         if first_is(input, ',') {
-            *input = &input[1..];
+            input.next_token();
             continue;
         }
-        let start = *input;
-        match nested_meta(input) {
+        let start = input.clone();
+        match nested_meta_tokens(input) {
             Ok(entry) => out.entries.push(entry),
             Err(error) => {
                 out.errors.push(error);
                 *input = start;
-                let _ = raw_until_comma(input);
+                let _ = crate::tokens::raw_until_comma(input);
                 if first_is(input, ',') {
-                    *input = &input[1..];
+                    input.next_token();
                 }
             }
         }
@@ -881,15 +896,16 @@ pub fn nested_meta_list_recovering(input: &mut Input<'_>) -> RecoveredMeta {
 /// [`nested_meta_list_recovering`] on a whole token stream.
 pub fn parse_nested_meta_recovering(tokens: TokenStream) -> RecoveredMeta {
     let tokens = crate::flatten_invisible_groups(tokens);
-    nested_meta_list_recovering(&mut token_vec(tokens).as_slice())
+    let all = token_vec(tokens);
+    nested_meta_list_recovering_tokens(&mut Tokens::new(&all))
 }
 
 /// Parse a value up to the next top-level comma, deriving a typed view from
 /// the original tokens.  An `expr` failure is never fatal: the raw tokens are
 /// kept as `Opaque` so codegen can still emit them.
-fn meta_value(input: &mut Input<'_>) -> Result<MetaValue> {
-    let start = *input;
-    let tokens = raw_until_comma_closure(input);
+pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
+    let start = input.peek_finish();
+    let tokens = raw_until_comma_closure_tokens(input);
     let flat = &start[..start.len() - input.len()];
     let kind = if let [TokenTree::Literal(lit)] = flat {
         let text = lit.to_string();
@@ -917,6 +933,15 @@ fn meta_value(input: &mut Input<'_>) -> Result<MetaValue> {
         }
     };
     Ok(MetaValue { tokens, kind })
+}
+
+/// [`crate::attrs::raw_until_comma_closure`] for borrowed tokens.
+fn raw_until_comma_closure_tokens(input: &mut Tokens<'_>) -> TokenStream {
+    input
+        .next_slice(crate::attrs::value_len(input))
+        .iter()
+        .cloned()
+        .collect()
 }
 
 /// Tool attributes namespaced by an external tool, e.g. `#[rustfmt::skip]`.
@@ -1040,36 +1065,39 @@ impl CfgPredicate {
 /// with their tokens intact rather than rejected, matching the crate's
 /// subset philosophy.
 pub fn cfg_predicate(input: &mut Input<'_>) -> Result<CfgPredicate> {
-    let start = *input;
+    crate::tokens::borrowed(input, cfg_predicate_tokens)
+}
+
+pub(crate) fn cfg_predicate_tokens(input: &mut Tokens<'_>) -> Result<CfgPredicate> {
+    let start = input.peek_finish();
     let span = span_of(input);
     if let Some(TokenTree::Ident(i)) = input.first() {
         let keyword = i.to_string();
         if matches!(keyword.as_str(), "all" | "any" | "not") {
-            let probe = &input[1..];
+            let mut probe = input.clone();
+            probe.next_token();
             if let Some(TokenTree::Group(g)) = probe.first() {
                 if g.delimiter() == Delimiter::Parenthesis {
                     let group = g.clone();
                     let inner = token_vec(group.stream());
-                    let parts = split_commas(&inner);
                     let mut predicates = Vec::new();
-                    for part in parts {
+                    for range in comma_ranges(&inner) {
+                        let part = &inner[range];
                         if part.is_empty() {
                             continue;
                         }
-                        let mut sub: Input<'_> = &part;
-                        let pred = cfg_predicate(&mut sub)?;
+                        let mut sub = Tokens::new(part);
+                        let pred = cfg_predicate_tokens(&mut sub)?;
                         if !sub.is_empty() {
                             return Err(SpanError::at(&sub, "end of cfg predicate"));
                         }
                         predicates.push(pred);
                     }
                     if keyword == "not" && predicates.len() != 1 {
-                        return Err(SpanError::at(
-                            &inner.as_slice(),
-                            "one predicate in `not(...)`",
-                        ));
+                        return Err(SpanError::at(&inner, "one predicate in `not(...)`"));
                     }
-                    *input = &probe[1..];
+                    probe.next_token();
+                    *input = probe;
                     let kind = match keyword.as_str() {
                         "all" => CfgPredicateKind::All(predicates),
                         "any" => CfgPredicateKind::Any(predicates),
@@ -1077,35 +1105,36 @@ pub fn cfg_predicate(input: &mut Input<'_>) -> Result<CfgPredicate> {
                     };
                     return Ok(CfgPredicate {
                         kind,
-                        raw: consumed_tokens(start, input),
+                        raw: consumed_tokens(start, input.peek_finish()),
                         span,
                     });
                 }
             }
         }
         let key = i.clone();
-        let mut probe = &input[1..];
-        if first_is(probe, '=') {
+        let mut probe = input.clone();
+        probe.next_token();
+        if first_is(&probe, '=') {
             let eq = probe[0].span();
-            probe = &probe[1..];
-            let value = meta_value(&mut probe)?;
+            probe.next_token();
+            let value = meta_value_tokens(&mut probe)?;
             *input = probe;
             return Ok(CfgPredicate {
                 kind: CfgPredicateKind::Eq { key, eq, value },
-                raw: consumed_tokens(start, input),
+                raw: consumed_tokens(start, input.peek_finish()),
                 span,
             });
         }
-        *input = &input[1..];
+        input.next_token();
         return Ok(CfgPredicate {
             kind: CfgPredicateKind::Flag(key),
-            raw: consumed_tokens(start, input),
+            raw: consumed_tokens(start, input.peek_finish()),
             span,
         });
     }
     // Anything else is kept verbatim; consume up to a list separator so a
     // caller can keep parsing sibling predicates.
-    let raw = raw_until_comma(input)?;
+    let raw = crate::tokens::raw_until_comma(input)?;
     Ok(CfgPredicate {
         kind: CfgPredicateKind::Opaque,
         raw,
@@ -1117,8 +1146,8 @@ pub fn cfg_predicate(input: &mut Input<'_>) -> Result<CfgPredicate> {
 /// than returning an error for syntax outside the cfg grammar.
 pub fn parse_cfg_predicate(tokens: TokenStream) -> CfgPredicate {
     let all = token_vec(crate::flatten_invisible_groups(tokens.clone()));
-    let mut input: Input<'_> = &all;
-    match cfg_predicate(&mut input) {
+    let mut input = Tokens::new(&all);
+    match cfg_predicate_tokens(&mut input) {
         Ok(pred) if input.is_empty() => pred,
         _ => CfgPredicate {
             kind: CfgPredicateKind::Opaque,
@@ -1200,17 +1229,24 @@ impl Attr {
 /// Parse one attribute, marking first path segments in `helpers` as derive
 /// helper attributes.
 pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr> {
-    let start = *input;
+    let mut tokens = Tokens::new(input);
+    let out = attr_with_helpers_tokens(&mut tokens, helpers);
+    *input = tokens.peek_finish();
+    out
+}
+
+pub(crate) fn attr_with_helpers_tokens(input: &mut Tokens<'_>, helpers: &[&str]) -> Result<Attr> {
+    let start = input.peek_finish();
     let Some(TokenTree::Punct(hash)) = input.first() else {
-        return Err(SpanError::at(&*input, "`#[...]`"));
+        return Err(SpanError::at(input, "`#[...]`"));
     };
     if hash.as_char() != '#' {
-        return Err(SpanError::at(&*input, "`#[...]`"));
+        return Err(SpanError::at(input, "`#[...]`"));
     }
     let span = hash.span();
-    *input = &input[1..];
+    input.next_token();
     let style = if first_is(input, '!') {
-        *input = &input[1..];
+        input.next_token();
         AttrStyle::Inner
     } else {
         AttrStyle::Outer
@@ -1218,14 +1254,14 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr
     let group: Group = match input.first() {
         Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => {
             let group = group.clone();
-            *input = &input[1..];
+            input.next_token();
             group
         }
-        _ => return Err(SpanError::at(&*input, "token")),
+        _ => return Err(SpanError::at(input, "token")),
     };
     let inner = token_vec(group.stream());
-    let mut sub: Input<'_> = &inner;
-    let path = attr_path(&mut sub)?;
+    let mut sub = Tokens::new(&inner);
+    let path = crate::grammar::name(&mut sub)?;
 
     let mut meta = Vec::new();
     let mut form = AttrForm::Normal;
@@ -1240,14 +1276,15 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr
             return Err(SpanError::at(&sub, "`cfg_attr(...)`"));
         };
         let args = token_vec(args.stream());
-        let parts = split_commas(&args);
+        let parts = comma_ranges(&args);
         let Some((predicate, nested)) = parts.split_first() else {
-            return Err(SpanError::at(&args.as_slice(), "`cfg_attr` predicate"));
+            return Err(SpanError::at(&args, "`cfg_attr` predicate"));
         };
-        sub = &[];
-        let predicate: TokenStream = predicate.iter().cloned().collect();
+        sub.next_slice(sub.len());
+        let predicate: TokenStream = args[predicate.clone()].iter().cloned().collect();
         let mut attrs = Vec::new();
-        for part in nested {
+        for range in nested {
+            let part = &args[range.clone()];
             if part.is_empty() {
                 continue; // trailing comma
             }
@@ -1259,7 +1296,11 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr
                     part.iter().cloned().collect(),
                 )),
             ]);
-            attrs.push(parse_stream(wrapped, |i| attr_with_helpers(i, helpers))?);
+            let wrapped = token_vec(wrapped);
+            attrs.push(attr_with_helpers_tokens(
+                &mut Tokens::new(&wrapped),
+                helpers,
+            )?);
         }
         form = AttrForm::CfgAttr(CfgAttr {
             predicate,
@@ -1272,33 +1313,33 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr
             .segments
             .last()
             .cloned()
-            .ok_or_else(|| SpanError::at(&*input, "attribute name"))?;
-        sub = &sub[1..];
-        let value = meta_value(&mut sub)?;
+            .ok_or_else(|| SpanError::at(input, "attribute name"))?;
+        sub.next_token();
+        let value = meta_value_tokens(&mut sub)?;
         meta.push(NestedMeta {
             path: name.into(),
             kind: NestedMetaKind::Value(value),
-            raw: consumed_tokens(&inner, sub),
+            raw: consumed_tokens(&inner, sub.peek_finish()),
             span,
-            full_span: consumed_span(&inner, sub),
+            full_span: consumed_span(&inner, sub.peek_finish()),
         });
     } else if matches!(
         sub.first(),
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
     ) {
-        let TokenTree::Group(g) = &sub[0] else {
+        let TokenTree::Group(g) = sub.first().unwrap() else {
             unreachable!()
         };
         let g = g.clone();
-        sub = &sub[1..];
+        sub.next_token();
         let inner2 = token_vec(g.stream());
-        let mut sub2: Input<'_> = &inner2;
-        meta = nested_meta_list(&mut sub2)?;
+        let mut sub2 = Tokens::new(&inner2);
+        meta = nested_meta_list_tokens(&mut sub2)?;
         if !sub2.is_empty() {
             return Err(SpanError::at(&sub2, "end of attribute"));
         }
     } else if !sub.is_empty() {
-        meta = nested_meta_list(&mut sub)?;
+        meta = nested_meta_list_tokens(&mut sub)?;
     }
 
     if !sub.is_empty() {
@@ -1308,7 +1349,7 @@ pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr
     if matches!(form, AttrForm::Normal) {
         form = recognise(&path, &meta, style, helpers);
     }
-    let raw = consumed_tokens(start, input);
+    let raw = consumed_tokens(start, input.peek_finish());
     Ok(Attr {
         style,
         path,
@@ -1327,9 +1368,16 @@ pub fn attr(input: &mut Input<'_>) -> Result<Attr> {
 /// Parse all leading attributes, threading a declared helper-name list through
 /// nested `cfg_attr` attributes as well.
 pub fn attrs_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Vec<Attr>> {
+    let mut tokens = Tokens::new(input);
+    let out = attrs_with_helpers_tokens(&mut tokens, helpers);
+    *input = tokens.peek_finish();
+    out
+}
+
+fn attrs_with_helpers_tokens(input: &mut Tokens<'_>, helpers: &[&str]) -> Result<Vec<Attr>> {
     let mut out = Vec::new();
-    while input.first().is_some_and(|tt| is_punct(tt, '#')) {
-        out.push(attr_with_helpers(input, helpers)?);
+    while matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#') {
+        out.push(attr_with_helpers_tokens(input, helpers)?);
     }
     Ok(out)
 }

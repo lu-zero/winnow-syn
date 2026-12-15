@@ -128,7 +128,7 @@ pub(crate) fn angle_args<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> 
 }
 
 /// [`crate::raw_until_comma`] for borrowed tokens.
-#[cfg(feature = "types")]
+#[cfg(any(feature = "meta", feature = "types"))]
 pub(crate) fn raw_until_comma(input: &mut Tokens<'_>) -> Result<TokenStream> {
     let mut out = TokenStream::new();
     let mut angles = crate::Angles::default();

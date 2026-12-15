@@ -335,7 +335,7 @@ pub fn string_list_tokens(tokens: &TokenStream) -> Option<Vec<SharedStr>> {
 /// The length of a value: up to a comma that is outside of angle brackets and
 /// of the parameters of a closure that starts it.  This has to be a scan,
 /// because a derive decides what its values are.
-fn value_len(tokens: &[TokenTree]) -> usize {
+pub(crate) fn value_len(tokens: &[TokenTree]) -> usize {
     // A `<` that is never closed was a comparison, as in `|x| x < 3, next = 1`.
     match scan_value(tokens, true) {
         (end, true) => end,

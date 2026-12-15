@@ -899,7 +899,7 @@ pub fn where_predicates(input: &mut Input<'_>) -> Result<Vec<WherePredicate>> {
     crate::tokens::borrowed(input, where_predicates_tokens)
 }
 
-fn where_predicates_tokens(input: &mut Tokens<'_>) -> Result<Vec<WherePredicate>> {
+pub(crate) fn where_predicates_tokens(input: &mut Tokens<'_>) -> Result<Vec<WherePredicate>> {
     // In a derive input the `where` clause is followed by the item's `;`; that
     // semicolon is not a predicate and must not be rendered into `impl` headers.
     let all = input.peek_finish();
