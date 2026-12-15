@@ -7,7 +7,7 @@
 
 use crate::attrs::Attribute;
 use crate::path::idents_in;
-use crate::ty::{ty, Type};
+use crate::ty::{ty_tokens, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 use winnow::error::ModalError;
@@ -581,7 +581,7 @@ fn bounds_ext_tokens(input: &mut Tokens<'_>) -> Result<Vec<Bound>> {
 
 /// [`bounds_ext`] on a whole stream.
 pub fn parse_bounds_ext(tokens: TokenStream) -> Result<Vec<Bound>> {
-    parse_stream(tokens, bounds_ext)
+    crate::parse_stream_tokens(tokens, bounds_ext_tokens)
 }
 
 fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
@@ -710,7 +710,7 @@ fn generics_ext_tokens(input: &mut Tokens<'_>) -> Result<GenericsExt> {
 
 /// [`generics_ext`] on a whole stream.
 pub fn parse_generics_ext(tokens: TokenStream) -> Result<GenericsExt> {
-    parse_stream(tokens, generics_ext)
+    crate::parse_stream_tokens(tokens, generics_ext_tokens)
 }
 
 /// Parse a comma-separated list of where predicates with the full grammar.
@@ -772,7 +772,8 @@ fn skip_to_comma(input: &mut Tokens<'_>) {
 }
 
 fn ty_from_tokens(tokens: &TokenStream) -> Type {
-    parse_stream(tokens.clone(), ty).unwrap_or_else(|_| Type::Opaque(tokens.clone()))
+    crate::parse_stream_tokens(tokens.clone(), ty_tokens)
+        .unwrap_or_else(|_| Type::Opaque(tokens.clone()))
 }
 
 fn bound_to_type(bound: &Bound) -> Type {
@@ -870,12 +871,12 @@ pub fn parse_generic_param(tokens: TokenStream) -> Result<GenericParam> {
 /// `where T: Clone, U: Send`.
 pub fn parse_where_clause(tokens: TokenStream) -> Result<WhereClause> {
     let all = token_vec(crate::flatten_invisible_groups(tokens));
-    let mut input: Input<'_> = &all;
+    let mut input = Tokens::new(&all);
     if matches!(input.first(), Some(TokenTree::Ident(word)) if word == "where") {
-        input = &input[1..];
+        input.next_token();
     }
     Ok(WhereClause {
-        predicates: where_predicates(&mut input)?,
+        predicates: where_predicates_tokens(&mut input)?,
     })
 }
 
@@ -921,7 +922,7 @@ pub(crate) fn where_predicates_tokens(input: &mut Tokens<'_>) -> Result<Vec<Wher
 
 /// Parse a standalone `<...> where ...` token stream.
 pub fn parse_generics(tokens: TokenStream) -> Result<Generics> {
-    parse_stream(tokens, generics)
+    crate::parse_stream_tokens(tokens, generics_tokens)
 }
 
 #[cfg(test)]

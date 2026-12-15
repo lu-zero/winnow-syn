@@ -494,7 +494,7 @@ pub fn parse_generic_arg(tokens: TokenStream) -> Result<GenericArg> {
 
 /// Parse a whole token stream as one path in type position.
 pub fn parse_path(tokens: TokenStream) -> Result<Path> {
-    parse_stream(tokens, path)
+    crate::parse_stream_tokens(tokens, path_tokens)
 }
 
 #[cfg(test)]

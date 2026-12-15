@@ -794,18 +794,18 @@ pub(crate) fn expr_tokens(input: &mut Tokens<'_>) -> Result<Expr> {
 
 /// Parse a standalone expression token stream.
 pub fn parse_expr(tokens: TokenStream) -> Result<Expr> {
-    parse_stream(tokens, expr)
+    crate::parse_stream_tokens(tokens, expr_tokens)
 }
 
 /// Parse a `{ … }` group as a block of statements.
 pub fn parse_block(tokens: TokenStream) -> Result<Block> {
-    parse_stream(tokens, expr_control::parse_block)
+    crate::parse_stream_tokens(tokens, expr_control::parse_block_tokens)
 }
 
 /// Parse a `{ ... }` group, keeping a statement that does not parse as opaque
 /// tokens instead of failing the block.
 pub fn parse_block_recovering(tokens: TokenStream) -> Result<RecoveredBlock> {
-    parse_stream(tokens, expr_control::parse_block_recovering)
+    crate::parse_stream_tokens(tokens, expr_control::parse_block_recovering_tokens)
 }
 
 /// Whether an expression is a plain string literal (deser's `Name::Lit`).

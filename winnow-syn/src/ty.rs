@@ -888,7 +888,7 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
 
 /// Parse a standalone type token stream.
 pub fn parse_type(tokens: TokenStream) -> Result<Type> {
-    parse_stream(tokens, ty)
+    crate::parse_stream_tokens(tokens, ty_tokens)
 }
 
 #[cfg(test)]

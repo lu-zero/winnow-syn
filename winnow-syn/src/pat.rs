@@ -480,7 +480,7 @@ pub(crate) fn pat_tokens(input: &mut Tokens<'_>) -> Result<Pat> {
 
 /// Parse a whole `TokenStream` as one pattern.
 pub fn parse_pattern(tokens: TokenStream) -> Result<Pat> {
-    parse_stream(tokens, pat)
+    crate::parse_stream_tokens(tokens, pat_tokens)
 }
 
 /// Parse a pattern followed by an optional `if` guard (match arms, `if let`).
@@ -517,7 +517,7 @@ fn pat_with_guard_tokens(input: &mut Tokens<'_>) -> Result<PatWithGuard> {
 
 /// Parse a whole `TokenStream` as a pattern with an optional guard.
 pub fn parse_pattern_with_guard(tokens: TokenStream) -> Result<PatWithGuard> {
-    parse_stream(tokens, pat_with_guard)
+    crate::parse_stream_tokens(tokens, pat_with_guard_tokens)
 }
 
 // ---------------------------------------------------------------------------

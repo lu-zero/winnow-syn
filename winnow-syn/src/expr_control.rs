@@ -582,10 +582,6 @@ pub(crate) fn parse_block_tokens(input: &mut Tokens<'_>) -> Result<Block> {
 
 /// Parse a `{ ... }` group, keeping a statement that does not parse as opaque
 /// tokens.  The strict [`parse_block`] still fails on the first error.
-pub(crate) fn parse_block_recovering(input: &mut Input<'_>) -> Result<RecoveredBlock> {
-    crate::tokens::borrowed(input, parse_block_recovering_tokens)
-}
-
 pub(crate) fn parse_block_recovering_tokens(input: &mut Tokens<'_>) -> Result<RecoveredBlock> {
     let (span, inner) = eat_group_tokens(input, Delimiter::Brace)?;
     let inner = crate::flatten_invisible_owned(inner);
@@ -947,8 +943,8 @@ mod tests {
         let src = "{ let x = ; let y = 1; #[attr] bad bad; (a, b) }";
         assert!(parse_expr(src.parse().unwrap()).is_err());
         let all = crate::token_vec(src.parse().unwrap());
-        let mut input: Input<'_> = &all;
-        let recovered = parse_block_recovering(&mut input).unwrap();
+        let mut input = Tokens::new(&all);
+        let recovered = parse_block_recovering_tokens(&mut input).unwrap();
         assert!(input.is_empty());
         assert_eq!(recovered.block.stmts.len(), 2);
         assert_eq!(recovered.opaque.len(), 2);
@@ -960,7 +956,7 @@ mod tests {
         assert!(second.contains("bad bad"), "{second}");
 
         let all = crate::token_vec("{ a; b }".parse().unwrap());
-        let recovered = parse_block_recovering(&mut all.as_slice()).unwrap();
+        let recovered = parse_block_recovering_tokens(&mut Tokens::new(&all)).unwrap();
         assert!(recovered.opaque.is_empty());
         assert_eq!(recovered.block.stmts.len(), 2);
     }

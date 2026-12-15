@@ -10,8 +10,8 @@ use crate::grammar::{name, segments};
 pub use crate::lit::{unescape, unquote};
 use crate::tokens::{at, borrowed, eat, group, inside, next, parse_inside, Next, Tokens, P};
 use crate::{
-    parse_stream, token_vec, Angles, Delimiter, Group, Input, Literal, Result, SharedStr, Span,
-    SpanError, TokenStream, TokenTree,
+    token_vec, Angles, Delimiter, Group, Input, Literal, Result, SharedStr, Span, SpanError,
+    TokenStream, TokenTree,
 };
 use quote::ToTokens;
 use winnow::combinator::{alt, cut_err, dispatch, empty, eof, peek, preceded, terminated};
@@ -372,9 +372,11 @@ fn value(input: &mut Tokens<'_>) -> Result<TokenStream> {
 /// parameters do not end the value.  Used for meta values that may be
 /// closures or lists of closures.
 pub fn raw_until_comma_closure(input: &mut Input<'_>) -> TokenStream {
-    let (value, rest) = input.split_at(value_len(input));
-    *input = rest;
-    value.iter().cloned().collect()
+    crate::tokens::with_tokens(input, raw_until_comma_closure_tokens)
+}
+
+pub(crate) fn raw_until_comma_closure_tokens(input: &mut Tokens<'_>) -> TokenStream {
+    input.next_slice(value_len(input)).iter().cloned().collect()
 }
 
 fn is_punct_tt(tt: &TokenTree, c: char) -> bool {
@@ -666,7 +668,7 @@ pub(crate) fn attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attribute>
 /// assert!(parse_attribute("struct S;".parse().unwrap()).is_err());
 /// ```
 pub fn parse_attribute(tokens: TokenStream) -> Result<Attribute> {
-    parse_stream(tokens, |input| borrowed(input, attribute))
+    crate::parse_stream_tokens(tokens, attribute)
 }
 
 /// Builds a `#[doc = "..."]` attribute for `text`.
@@ -709,8 +711,8 @@ pub(crate) fn any_attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attrib
         let Some(part) = all.get(..end) else {
             return attributes_tokens(input);
         };
-        let mut strict: Input<'_> = part;
-        match attributes(&mut strict) {
+        let mut strict = Tokens::new(part);
+        match attributes_tokens(&mut strict) {
             Ok(parsed) => attrs.extend(parsed),
             Err(error) => attrs.push(foreign_attribute(part, &[]).ok_or(error)?),
         }
@@ -720,7 +722,7 @@ pub(crate) fn any_attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attrib
 
 /// The entries of a meta list, from the tokens inside the parentheses.
 pub fn deser_meta(input: TokenStream) -> Result<Vec<MetaItem>> {
-    parse_stream(input, meta_list)
+    crate::parse_stream_tokens(input, entries)
 }
 
 #[cfg(feature = "meta")]

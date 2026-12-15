@@ -1611,7 +1611,9 @@ fn parse_macro(input: &mut Tokens<'_>) -> Result<MacroItem> {
 
 /// Parse a standalone item from a `TokenStream`.
 pub fn parse_item_stream(tokens: TokenStream) -> Result<Item> {
-    crate::parse_stream(tokens, parse_item)
+    crate::parse_stream_tokens(tokens, |input: &mut Tokens<'_>| {
+        parse_item_tokens(input, false)
+    })
 }
 
 /// Checks that every function body in `item` parses as a block.

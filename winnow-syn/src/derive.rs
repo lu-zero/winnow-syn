@@ -386,7 +386,7 @@ fn visibility_tokens(input: &mut Tokens<'_>) -> Result<Visibility> {
 /// assert!(visibility_from_tokens("pub(crate) extra".parse().unwrap()).is_err());
 /// ```
 pub fn visibility_from_tokens(tokens: TokenStream) -> Result<Visibility> {
-    crate::parse_stream(tokens, visibility)
+    crate::parse_stream_tokens(tokens, visibility_tokens)
 }
 
 /// How to treat errors and other macros' attributes, and the errors so far.

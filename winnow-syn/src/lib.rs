@@ -135,9 +135,12 @@
 //!
 //! # Two input types
 //!
-//! [`Tokens`] lends its tokens, and the attribute grammars use it.  [`Input`]
-//! is a plain slice that clones each token it reads; the older parsers, such as
-//! [`ty::ty`] and [`generics::generics`], still take it.
+//! [`Tokens`] is the input of every parser inside this crate: a `TokenSlice`
+//! that lends its tokens.  [`Input`] is the older `&[TokenTree]` input, which
+//! clones each token it reads.  It stays as a compatibility layer for callers
+//! outside the crate, such as ports of syn's API: the public entry points
+//! accept it, and `tokens::borrowed`, `tokens::with_tokens` and
+//! `tokens::from_input` adapt between the two.
 
 #![warn(missing_docs)]
 
@@ -783,12 +786,30 @@ fn flatten_invisible_stream(tokens: TokenStream) -> (TokenStream, bool) {
 /// Convenience: parse a `TokenStream` with any function parser.
 ///
 /// Invisible groups are spliced out first: see [`flatten_invisible_groups`].
+///
+/// This is the compatibility form: the parser takes the cloning [`Input`].
+/// Internal grammars use [`parse_stream_tokens`] instead.
 pub fn parse_stream<T>(
     tokens: TokenStream,
     parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
 ) -> Result<T> {
     let all = flatten_invisible_vec(tokens);
     let mut input: Input<'_> = &all;
+    let out = parser(&mut input)?;
+    if !input.is_empty() {
+        return Err(SpanError::at(&input, "end of input"));
+    }
+    Ok(out)
+}
+
+/// [`parse_stream`] for a parser of borrowed tokens.
+#[cfg(feature = "attrs")]
+pub(crate) fn parse_stream_tokens<T>(
+    tokens: TokenStream,
+    parser: impl FnOnce(&mut Tokens<'_>) -> Result<T>,
+) -> Result<T> {
+    let all = flatten_invisible_vec(tokens);
+    let mut input = Tokens::new(&all);
     let out = parser(&mut input)?;
     if !input.is_empty() {
         return Err(SpanError::at(&input, "end of input"));

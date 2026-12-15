@@ -849,7 +849,7 @@ pub(crate) fn nested_meta_list_tokens(input: &mut Tokens<'_>) -> Result<Vec<Nest
 
 /// Parse a standalone nested meta list from a token stream.
 pub fn parse_nested_meta(tokens: TokenStream) -> Result<Vec<NestedMeta>> {
-    parse_stream(tokens, nested_meta_list)
+    crate::parse_stream_tokens(tokens, nested_meta_list_tokens)
 }
 
 /// What a recovering meta parse read, and what it skipped.
@@ -905,7 +905,7 @@ pub fn parse_nested_meta_recovering(tokens: TokenStream) -> RecoveredMeta {
 /// kept as `Opaque` so codegen can still emit them.
 pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
     let start = input.peek_finish();
-    let tokens = raw_until_comma_closure_tokens(input);
+    let tokens = crate::attrs::raw_until_comma_closure_tokens(input);
     let flat = &start[..start.len() - input.len()];
     let kind = if let [TokenTree::Literal(lit)] = flat {
         let text = lit.to_string();
@@ -921,8 +921,8 @@ pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
     } else {
         #[cfg(feature = "expr")]
         {
-            let mut sub: Input<'_> = flat;
-            match crate::expr::expr(&mut sub) {
+            let mut sub = Tokens::new(flat);
+            match crate::expr::expr_tokens(&mut sub) {
                 Ok(e) if sub.is_empty() => MetaValueKind::Expr(Box::new(e)),
                 _ => MetaValueKind::Opaque,
             }
@@ -933,15 +933,6 @@ pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
         }
     };
     Ok(MetaValue { tokens, kind })
-}
-
-/// [`crate::attrs::raw_until_comma_closure`] for borrowed tokens.
-fn raw_until_comma_closure_tokens(input: &mut Tokens<'_>) -> TokenStream {
-    input
-        .next_slice(crate::attrs::value_len(input))
-        .iter()
-        .cloned()
-        .collect()
 }
 
 /// Tool attributes namespaced by an external tool, e.g. `#[rustfmt::skip]`.
@@ -1389,12 +1380,16 @@ pub fn attrs(input: &mut Input<'_>) -> Result<Vec<Attr>> {
 
 /// Parse a standalone attribute token stream.
 pub fn parse_attr(tokens: TokenStream) -> Result<Attr> {
-    parse_stream(tokens, attr)
+    crate::parse_stream_tokens(tokens, |input: &mut Tokens<'_>| {
+        attr_with_helpers_tokens(input, &[])
+    })
 }
 
 /// Parse a standalone list of attributes.
 pub fn parse_attrs(tokens: TokenStream) -> Result<Vec<Attr>> {
-    parse_stream(tokens, attrs)
+    crate::parse_stream_tokens(tokens, |input: &mut Tokens<'_>| {
+        attrs_with_helpers_tokens(input, &[])
+    })
 }
 
 fn recognise(path: &AttrPath, meta: &[NestedMeta], style: AttrStyle, helpers: &[&str]) -> AttrForm {
