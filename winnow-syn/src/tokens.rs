@@ -183,6 +183,7 @@ pub(crate) fn inside<'t, T>(
 
 /// Runs a `Tokens` parser for a caller that still has an [`Input`], advancing
 /// the `Input` by what the parser read.
+#[cfg(feature = "expr")]
 pub(crate) fn with_tokens<'t, T>(
     input: &mut Input<'t>,
     parser: impl FnOnce(&mut Tokens<'t>) -> T,

@@ -598,15 +598,9 @@ pub fn bounds(input: &mut Input<'_>) -> Result<Vec<Type>> {
     crate::tokens::borrowed(input, bounds_tokens)
 }
 
-fn bounds_tokens(input: &mut Tokens<'_>) -> Result<Vec<Type>> {
+pub(crate) fn bounds_tokens(input: &mut Tokens<'_>) -> Result<Vec<Type>> {
     let first = one_bound_tokens(input)?;
     more_bounds_tokens(input, first)
-}
-
-/// The bounds after a `:`, which may be none: `T:`, `trait A: {}`, `Item:`.
-#[cfg(feature = "item")]
-pub(crate) fn bounds_after_colon(input: &mut Input<'_>) -> Result<Vec<Type>> {
-    crate::tokens::borrowed(input, bounds_after_colon_tokens)
 }
 
 pub(crate) fn bounds_after_colon_tokens(input: &mut Tokens<'_>) -> Result<Vec<Type>> {
