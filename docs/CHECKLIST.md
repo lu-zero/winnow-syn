@@ -165,3 +165,39 @@ syn also has `parse_quote!`, `Punctuated`, lookahead, visitors and
 `parse_quote!` behind `parse-quote`, its own `Punctuated`, and `visit`,
 `visit_mut` and `fold` for traversal, but no lookahead or `File`; the facade
 in `winnow-syn-compat/` has syn-shaped `parse_quote!` and `Punctuated`.
+
+## Performance
+
+The winnow-1 audit triaged 592 findings; the measured fixes are in (no
+owned-token closures, no needless stream copies). What is left:
+
+- [x] Migrate the `Input = &[TokenTree]` parsers to `Tokens` (`TokenSlice`):
+      `&[T]` clones every token it reads. This was the largest remaining cost.
+      Every grammar parses borrowed tokens; the `Input` functions left are
+      public entry points that bridge to it with `tokens::borrowed`.
+- [~] Rewrite the list rules that split tokens before parsing, proving the
+      scanner boundaries stay. `derive::parse_fields`, the `generics`
+      parameter list and `where` predicates read their entries in place,
+      `generics::parse_bound` parses a higher-ranked bound instead of copying
+      it out and re-parsing it, and the `ty` comma lists (tuple elements, fn
+      pointer parameters, `for<...>` lifetimes) no longer pre-scan. `path`
+      generic arguments still find the closing `>` first: streaming them would
+      make every argument parser stop at `>` itself. `meta::cfg_predicate`
+      keeps its split, which is off the derive hot path.
+- [x] Audit the `item`, `expr` and `pat` scanners in their own pass. Nothing
+      remains: they parse `Tokens`, their `Input` functions are entry points
+      that delegate to it, and the comma splits they keep are ranges over a
+      slice, which copy no token.
+- [x] The copied-then-parsed sites (`expr_control`, `generics`, `meta`): the
+      clones are `Rc` bumps of tokens kept for the fallback, and the typed
+      views (`pattern()`, `default_type()`, ...) parse on demand. The pattern
+      view copied its slice a second time; it now parses it in place.
+- [ ] Optimized bon expansion is not below syn yet; [bench/RESULTS.md](../bench/RESULTS.md)
+      has the numbers. Splicing invisible groups lazily while parsing does not
+      remove the residual: `Tokens` is a slice over materialized
+      `TokenTree`s, and proc-macro2 gives a group's contents only as an owned
+      `TokenStream`. Iterating it copies the `Rc`-backed vector while the
+      group still holds a reference, so every boundary materializes once.
+      Splicing during parsing would move that copy, not remove it, and
+      attribute groups must stay opaque, so no single helper can own the
+      invariant.
