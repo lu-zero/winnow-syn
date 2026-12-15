@@ -1,13 +1,12 @@
 //! Parsers that borrow their tokens.  `Input` clones every token it looks at.
 
-use proc_macro2::Punct;
+use proc_macro2::{Punct, TokenStream};
 use winnow::combinator::{eof, terminated};
 use winnow::error::ModalError;
 use winnow::prelude::*;
 use winnow::stream::{Stream, TokenSlice};
 use winnow::token::any;
 
-#[cfg(feature = "attrs")]
 use crate::Input;
 use crate::{token_vec, Delimiter, Group, Ident, Result, Span, SpanError, TokenTree};
 
@@ -119,9 +118,8 @@ pub(crate) fn inside<'t, T>(
     }
 }
 
-/// Runs a parser of borrowed tokens for a caller that still has an `Input`.
-#[cfg(feature = "attrs")]
-pub(crate) fn borrowed<'t, T>(
+/// Runs a parser of borrowed tokens for a caller that still has an [`Input`].
+pub fn borrowed<'t, T>(
     input: &mut Input<'t>,
     mut parser: impl Parser<Tokens<'t>, T, SpanError>,
 ) -> Result<T> {
@@ -129,4 +127,231 @@ pub(crate) fn borrowed<'t, T>(
     let result = parser.parse_next(&mut tokens);
     *input = tokens.peek_finish();
     result
+}
+
+/// Rewrites every match of `rule`, copying the tokens it does not match.
+///
+/// The rule is tried at each position of a [`Tokens`] stream.  When it succeeds
+/// it must consume at least one token, and `replacement` gets its output;
+/// otherwise the next token is copied unchanged, spans included.  A committed
+/// error stops the rewrite, so a rule should `cut` once the tokens can only
+/// mean its construct.
+///
+/// Groups are opaque: the rule decides how deep to go, which is how a caller
+/// skips nested items that a visitor would prune.
+///
+/// ```
+/// use quote::ToTokens;
+/// use winnow::prelude::*;
+/// use winnow_syn::{rewrite, P, SpanError, TokenStream, TokenTree, Tokens};
+///
+/// fn commas_as_semicolons(tokens: TokenStream) -> Result<TokenStream, SpanError> {
+///     let all: Vec<TokenTree> = tokens.into_iter().collect();
+///     let mut input = Tokens::new(&all);
+///     let out = rewrite(P(','), |_| ';'.to_token_stream()).parse_next(&mut input);
+///     out
+/// }
+/// ```
+pub fn rewrite<'t, O>(
+    mut rule: impl Parser<Tokens<'t>, O, SpanError>,
+    mut replacement: impl FnMut(O) -> TokenStream,
+) -> impl Parser<Tokens<'t>, TokenStream, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        let mut out = TokenStream::new();
+        while input.eof_offset() > 0 {
+            let mut probe = input.clone();
+            let before = probe.eof_offset();
+            match rule.parse_next(&mut probe) {
+                Ok(value) => {
+                    if probe.eof_offset() == before {
+                        let span = input
+                            .peek_token()
+                            .map_or_else(Span::call_site, |t| t.span());
+                        return Err(SpanError::new_owned(
+                            span,
+                            "rewrite rule matched without consuming tokens",
+                        )
+                        .cut());
+                    }
+                    out.extend(replacement(value));
+                    *input = probe;
+                }
+                Err(error) if error.is_cut() => return Err(error),
+                Err(_) => {
+                    let token = input.next_token().expect("not at the end");
+                    out.extend(std::iter::once(token.clone()));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// A parser over [`Input`] as one over [`Tokens`], advancing the tokens by
+/// what it read.
+///
+/// This lets a `Tokens` grammar, such as
+/// [`Punctuated::parse_terminated`](crate::punctuated::Punctuated::parse_terminated),
+/// drive the older `Input` parsers:
+///
+/// ```
+/// use winnow::prelude::*;
+/// use winnow_syn::tokens::{from_input, P};
+/// use winnow_syn::punctuated::Punctuated;
+///
+/// let all: Vec<_> = "a, b".parse::<proc_macro2::TokenStream>().unwrap().into_iter().collect();
+/// let mut input = winnow_syn::Tokens::new(&all);
+/// let list = Punctuated::<winnow_syn::path::Path, _>::parse_terminated(
+///     from_input(winnow_syn::path::path),
+///     P(','),
+/// )
+/// .parse_next(&mut input)
+/// .unwrap();
+/// assert_eq!(list.len(), 2);
+/// assert!(input.is_empty());
+/// ```
+pub fn from_input<'t, T>(
+    mut parser: impl Parser<Input<'t>, T, SpanError>,
+) -> impl Parser<Tokens<'t>, T, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        let remaining: Input<'t> = input.peek_finish();
+        let mut slice = remaining;
+        let out = parser.parse_next(&mut slice)?;
+        input.next_slice(remaining.len() - slice.len());
+        Ok(out)
+    }
+}
+
+/// Folds every match of `rule` into an accumulator, skipping the rest.
+///
+/// The same contract as [`rewrite`]: the rule must consume when it succeeds,
+/// a backtracking error means "not a match here", and a committed error stops
+/// the fold.  The accumulator is cloned from `init` on each call, so the
+/// parser stays reusable.
+pub fn fold<'t, O, A>(
+    mut rule: impl Parser<Tokens<'t>, O, SpanError>,
+    init: A,
+    mut f: impl FnMut(&mut A, O),
+) -> impl Parser<Tokens<'t>, A, SpanError>
+where
+    A: Clone,
+{
+    move |input: &mut Tokens<'t>| {
+        let mut acc = init.clone();
+        while input.eof_offset() > 0 {
+            let mut probe = input.clone();
+            let before = probe.eof_offset();
+            match rule.parse_next(&mut probe) {
+                Ok(value) => {
+                    if probe.eof_offset() == before {
+                        let span = input
+                            .peek_token()
+                            .map_or_else(Span::call_site, |t| t.span());
+                        return Err(SpanError::new_owned(
+                            span,
+                            "fold rule matched without consuming tokens",
+                        )
+                        .cut());
+                    }
+                    f(&mut acc, value);
+                    *input = probe;
+                }
+                Err(error) if error.is_cut() => return Err(error),
+                Err(_) => {
+                    input.next_token();
+                }
+            }
+        }
+        Ok(acc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winnow::combinator::opt;
+
+    fn token_vec(tokens: TokenStream) -> Vec<TokenTree> {
+        tokens.into_iter().collect()
+    }
+
+    #[test]
+    fn rewrite_replaces_matches_and_copies_the_rest() {
+        let all = token_vec(quote::quote! { a + b + c });
+        let mut input = Tokens::new(&all);
+        let out = rewrite(P('+'), |_| quote::quote!(-))
+            .parse_next(&mut input)
+            .unwrap();
+        assert_eq!(out.to_string(), quote::quote! { a - b - c }.to_string());
+        assert_eq!(input.eof_offset(), 0);
+    }
+
+    #[test]
+    fn fold_collects_matches_and_skips_the_rest() {
+        let all = token_vec(quote::quote! { a + b + c });
+        let mut input = Tokens::new(&all);
+        let idents = fold(ident, Vec::new(), |acc, ident| acc.push(ident.to_string()))
+            .parse_next(&mut input)
+            .unwrap();
+        assert_eq!(idents, ["a", "b", "c"]);
+    }
+
+    fn plus_then_cut(input: &mut Tokens<'_>) -> Result<()> {
+        P('+').parse_next(input)?;
+        Err(SpanError::new_owned(Span::call_site(), "boom").cut())
+    }
+
+    #[test]
+    fn a_committed_error_stops_the_rewrite() {
+        let all = token_vec(quote::quote! { a + b });
+        let mut input = Tokens::new(&all);
+        let error = rewrite(plus_then_cut, |_| TokenStream::new())
+            .parse_next(&mut input)
+            .unwrap_err();
+        assert!(error.is_cut());
+        assert_eq!(error.message(), "boom");
+    }
+
+    #[test]
+    fn a_rule_that_does_not_consume_is_an_error() {
+        let all = token_vec(quote::quote! { a });
+        let mut input = Tokens::new(&all);
+        let error = rewrite(opt(P('+')), |_| TokenStream::new())
+            .parse_next(&mut input)
+            .unwrap_err();
+        assert!(error.is_cut());
+    }
+
+    #[test]
+    fn from_input_advances_by_what_was_read() {
+        let all = crate::token_vec("a b".parse().unwrap());
+        let mut input = Tokens::new(&all);
+        let mut parser = from_input(crate::ident);
+        let first = parser.parse_next(&mut input).unwrap();
+        assert_eq!(first.to_string(), "a");
+        assert_eq!(input.len(), 1);
+    }
+
+    #[test]
+    fn borrowed_runs_tokens_parsers_on_input() {
+        let all = crate::token_vec("a b".parse().unwrap());
+        let mut input: Input<'_> = &all;
+        let first = borrowed(&mut input, crate::grammar::ident).unwrap();
+        assert_eq!(first.to_string(), "a");
+        assert_eq!(input.len(), 1);
+    }
+
+    #[cfg(feature = "expr")]
+    #[test]
+    fn punctuated_drives_an_input_parser() {
+        let all = crate::token_vec("a, b, c".parse().unwrap());
+        let mut input = Tokens::new(&all);
+        let mut parser = crate::punctuated::Punctuated::<crate::expr::Expr, _>::parse_terminated(
+            from_input(crate::expr::expr),
+            P(','),
+        );
+        let list = parser.parse_next(&mut input).unwrap();
+        assert_eq!(list.len(), 3);
+        assert!(input.is_empty());
+    }
 }

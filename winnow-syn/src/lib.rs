@@ -564,12 +564,113 @@ pub fn token_vec(tokens: TokenStream) -> Vec<TokenTree> {
     tokens.into_iter().collect()
 }
 
+/// Splices out invisible (`Delimiter::None`) groups, which `macro_rules!`
+/// inserts around substituted fragments, so a parser sees the fragment's
+/// tokens in place.  Every token inside keeps its own span.  A visible group
+/// whose contents change is rebuilt, and `proc-macro2` has no per-delimiter
+/// span setter, so both of its delimiters get the original group's span.
+///
+/// Not every group is transparent:
+///
+/// - Brace groups (function bodies, blocks, const-generic expressions) are
+///   kept by this walk: a parser that opens one splices its contents itself
+///   with [`flatten_invisible_slice`], after this walk has flattened the
+///   groups around it.
+/// - Attribute contents are kept as they are: their values are emitted again,
+///   and a fragment's group carries their precedence.  Invisible groups
+///   between `#` (and `!`) and the attribute are spliced, but a `$meta:meta`
+///   fragment is one group holding a path and an argument group, so what comes
+///   out is `#`, the path and the group, which the attribute parsers reject.
+/// - Visible delimiters are never removed.  A parenthesis or bracket group is
+///   kept around its contents, which are flattened recursively.
+///
+/// This is the same rule as [`derive::visibility`](mod@derive) applies to a
+/// `$vis:vis` fragment, generalized to a whole token stream.
+pub fn flatten_invisible_groups(tokens: TokenStream) -> TokenStream {
+    if !has_invisible_group(&tokens) {
+        return tokens;
+    }
+    flatten_invisible_stream(tokens).0
+}
+
+/// [`flatten_invisible_groups`] for the tokens of a group that a parser has
+/// deliberately opened.
+pub fn flatten_invisible_slice(tokens: &[TokenTree]) -> Vec<TokenTree> {
+    let stream: TokenStream = tokens.iter().cloned().collect();
+    flatten_invisible_groups(stream).into_iter().collect()
+}
+
+/// Whether any group in `tokens`, nested ones included, is invisible.  A
+/// stream without one is returned as it is, without a walk or a rebuild.
+fn has_invisible_group(tokens: &TokenStream) -> bool {
+    tokens.clone().into_iter().any(|token| match token {
+        TokenTree::Group(group) => {
+            group.delimiter() == Delimiter::None || has_invisible_group(&group.stream())
+        }
+        _ => false,
+    })
+}
+
+/// Flattens `tokens`, and says whether an invisible group was spliced.
+fn flatten_invisible_stream(tokens: TokenStream) -> (TokenStream, bool) {
+    let mut out = TokenStream::new();
+    let mut changed = false;
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            TokenTree::Group(group) if group.delimiter() == Delimiter::None => {
+                let (inner, _) = flatten_invisible_stream(group.stream());
+                out.extend(inner);
+                changed = true;
+            }
+            TokenTree::Punct(punct) if punct.as_char() == '#' => {
+                out.extend([TokenTree::Punct(punct)]);
+                // `#![...]` inner attributes have a `!` before the group.
+                if matches!(tokens.peek(), Some(TokenTree::Punct(bang)) if bang.as_char() == '!') {
+                    out.extend(tokens.next());
+                }
+                // Invisible groups may sit between `#` and the attribute.
+                while matches!(tokens.peek(), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::None)
+                {
+                    if let Some(TokenTree::Group(group)) = tokens.next() {
+                        let (inner, _) = flatten_invisible_stream(group.stream());
+                        out.extend(inner);
+                        changed = true;
+                    }
+                }
+                // The attribute itself is opaque: keep it verbatim.
+                if let Some(attribute) = tokens.next() {
+                    out.extend([attribute]);
+                }
+            }
+            TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => {
+                out.extend([TokenTree::Group(group)]);
+            }
+            TokenTree::Group(group) => {
+                let (inner, inner_changed) = flatten_invisible_stream(group.stream());
+                if inner_changed {
+                    let mut flattened = Group::new(group.delimiter(), inner);
+                    flattened.set_span(group.span());
+                    out.extend([TokenTree::Group(flattened)]);
+                    changed = true;
+                } else {
+                    out.extend([TokenTree::Group(group)]);
+                }
+            }
+            other => out.extend([other]),
+        }
+    }
+    (out, changed)
+}
+
 /// Convenience: parse a `TokenStream` with any function parser.
+///
+/// Invisible groups are spliced out first: see [`flatten_invisible_groups`].
 pub fn parse_stream<T>(
     tokens: TokenStream,
     parser: impl FnOnce(&mut Input<'_>) -> Result<T>,
 ) -> Result<T> {
-    let all: Vec<TokenTree> = tokens.into_iter().collect();
+    let all: Vec<TokenTree> = flatten_invisible_groups(tokens).into_iter().collect();
     let mut input: Input<'_> = &all;
     let out = parser(&mut input)?;
     if !input.is_empty() {
@@ -613,9 +714,9 @@ pub mod pat;
 #[cfg(feature = "types")]
 pub mod path;
 #[cfg(feature = "grammar")]
-mod tokens;
+pub mod tokens;
 #[cfg(feature = "grammar")]
-pub use tokens::{Tokens, P};
+pub use tokens::{fold, rewrite, Tokens, P};
 #[cfg(feature = "types")]
 pub mod ty;
 
