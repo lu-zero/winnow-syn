@@ -11,17 +11,6 @@ pub(crate) fn winnow_error(error: winnow_syn::SpanError) -> Error {
     winnow_syn::meta::ConfigError::from(error)
 }
 
-/// Removes invisible (`None`-delimited) groups, which `macro_rules!` inserts
-/// around substituted fragments.  winnow-syn's parsers already see through
-/// them; this stays for callers that parse a raw group's contents directly.
-///
-/// This is [`winnow_syn::flatten_invisible_groups`]: grouping is preserved
-/// where it matters, since attribute contents and brace groups (function
-/// bodies, blocks, const-generic expressions) are kept as they are.
-pub(crate) fn normalize_none_groups(tokens: TokenStream) -> TokenStream {
-    winnow_syn::flatten_invisible_groups(tokens)
-}
-
 /// Validates that every function body in `item` is syntactically complete.
 ///
 /// winnow-syn keeps function bodies as raw token groups, while syn parsed
@@ -46,26 +35,5 @@ pub(crate) fn validate_item_syntax(item: &winnow_syn::item::Item) -> Result<()> 
             )
         }
         Err(error) => Err(winnow_error(error)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proc_macro2::{Delimiter, Group, TokenTree};
-
-    #[test]
-    fn normalize_splices_invisible_groups_but_keeps_braces() {
-        let invisible = TokenTree::Group(Group::new(Delimiter::None, "a + b".parse().unwrap()));
-        let mut tokens = TokenStream::new();
-        tokens.extend([invisible]);
-        tokens.extend(quote::quote! { { c } });
-
-        let normalized: Vec<TokenTree> = normalize_none_groups(tokens).into_iter().collect();
-        assert_eq!(normalized.len(), 4, "{normalized:?}");
-        assert!(matches!(&normalized[0], TokenTree::Ident(i) if i == "a"));
-        assert!(matches!(&normalized[1], TokenTree::Punct(p) if p.as_char() == '+'));
-        assert!(matches!(&normalized[2], TokenTree::Ident(i) if i == "b"));
-        assert!(matches!(&normalized[3], TokenTree::Group(g) if g.delimiter() == Delimiter::Brace));
     }
 }

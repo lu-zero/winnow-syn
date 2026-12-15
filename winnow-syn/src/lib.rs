@@ -485,7 +485,11 @@ pub fn group_with<O>(
                 _ => None,
             })
             .parse_next(input)?;
+        // The group was opened on purpose, so it is no longer opaque: the
+        // fragments `macro_rules!` wrapped in invisible groups are spliced in,
+        // while visible groups and attribute contents stay as they are.
         let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
+        let tokens = flatten_invisible_slice(&tokens);
         let mut sub: Input<'_> = &tokens;
         let out = inner(&mut sub)?;
         if !sub.is_empty() {
@@ -633,19 +637,35 @@ pub fn flatten_invisible_groups(tokens: TokenStream) -> TokenStream {
 /// [`flatten_invisible_groups`] for the tokens of a group that a parser has
 /// deliberately opened.
 pub fn flatten_invisible_slice(tokens: &[TokenTree]) -> Vec<TokenTree> {
+    if !has_invisible_slice(tokens) {
+        return tokens.to_vec();
+    }
     let stream: TokenStream = tokens.iter().cloned().collect();
     flatten_invisible_groups(stream).into_iter().collect()
+}
+
+/// Whether `token` is an invisible group, or holds one.
+fn has_invisible_token(token: &TokenTree) -> bool {
+    match token {
+        TokenTree::Group(group) => {
+            group.delimiter() == Delimiter::None || has_invisible_group(&group.stream())
+        }
+        _ => false,
+    }
 }
 
 /// Whether any group in `tokens`, nested ones included, is invisible.  A
 /// stream without one is returned as it is, without a walk or a rebuild.
 fn has_invisible_group(tokens: &TokenStream) -> bool {
-    tokens.clone().into_iter().any(|token| match token {
-        TokenTree::Group(group) => {
-            group.delimiter() == Delimiter::None || has_invisible_group(&group.stream())
-        }
-        _ => false,
-    })
+    tokens
+        .clone()
+        .into_iter()
+        .any(|token| has_invisible_token(&token))
+}
+
+/// [`has_invisible_group`] for a slice.
+fn has_invisible_slice(tokens: &[TokenTree]) -> bool {
+    tokens.iter().any(has_invisible_token)
 }
 
 /// Flattens `tokens`, and says whether an invisible group was spliced.
@@ -864,6 +884,28 @@ mod tests {
             .stream()
             .into_iter()
             .any(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::None)));
+    }
+
+    #[test]
+    fn group_with_splices_invisible_groups_in_the_contents_it_opens() {
+        let fragment = test_support::invisible("b + c");
+        let tokens = token_vec(quote::quote! { ( a #fragment ) });
+        let mut input: Input<'_> = &tokens;
+
+        // Without the flattening, `ident` would stop at the invisible group
+        // after `a`.
+        let parsed = group_with(Delimiter::Parenthesis, |sub| {
+            let a: Ident = ident.parse_next(sub)?;
+            let b: Ident = ident.parse_next(sub)?;
+            punct('+').parse_next(sub)?;
+            let c: Ident = ident.parse_next(sub)?;
+            Ok((a, b, c))
+        })(&mut input)
+        .unwrap();
+
+        assert_eq!(parsed.0, "a");
+        assert_eq!(parsed.1, "b");
+        assert_eq!(parsed.2, "c");
     }
 
     #[test]

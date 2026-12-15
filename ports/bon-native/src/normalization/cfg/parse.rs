@@ -17,11 +17,10 @@ pub(crate) fn parse_predicate_results(tokens: TokenStream) -> Result<Option<Pred
         .parse_next(&mut input)
         .map_err(winnow_compat::winnow_error)?;
 
+    // `group_with` splices the invisible groups `macro_rules!` wraps
+    // substituted fragments in, so the contents are parsed as written.
     let (recursion_counter, results) = winnow_syn::group_with(Delimiter::Parenthesis, |outer| {
-        // `macro_rules!` wraps substituted fragments in invisible groups.
-        let flat = winnow_compat::normalize_none_groups(outer.iter().cloned().collect());
-        let all: Vec<TokenTree> = flat.into_iter().collect();
-        let mut input: Input<'_> = &all;
+        let mut input: Input<'_> = *outer;
 
         let parsed = (|| {
             let counter = winnow_syn::literal.parse_next(&mut input)?;
