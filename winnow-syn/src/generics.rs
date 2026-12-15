@@ -1,8 +1,8 @@
 //! Feature `generics`: generic parameter lists and `where` clauses.
 //!
 //! There are two views of one grammar.  [`Generics`], which [`crate::derive::DeriveInput`]
-//! has, is what an impl needs: defaults are kept as tokens for the item, and `'b: 'a` becomes
-//! a `where` predicate.
+//! has, is what an impl needs: defaults are kept as tokens for the item, and `'b: 'a`
+//! stays on its parameter.
 //! [`GenericsExt`] keeps everything as written, with each bound as a [`Bound`].
 
 use crate::attrs::Attribute;
@@ -10,6 +10,7 @@ use crate::path::{angle_inner, idents_in};
 use crate::ty::{ty, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing};
+use winnow::error::ModalError;
 
 /// Generic parameters and their `where` clause, as an impl uses them.
 /// [`emit::generics_for_impl`] emits them.
@@ -22,6 +23,63 @@ pub struct Generics {
 }
 
 impl Generics {
+    /// Every parameter, in order.
+    pub fn params(&self) -> impl Iterator<Item = &GenericParam> {
+        self.params.iter()
+    }
+
+    /// Every parameter, in order.
+    pub fn params_mut(&mut self) -> impl Iterator<Item = &mut GenericParam> {
+        self.params.iter_mut()
+    }
+
+    /// The lifetime parameters, as [`GenericParam::Lifetime`].
+    pub fn lifetimes(&self) -> impl Iterator<Item = &GenericParam> {
+        self.params
+            .iter()
+            .filter(|param| matches!(param, GenericParam::Lifetime { .. }))
+    }
+
+    /// The lifetime parameters, as [`GenericParam::Lifetime`].
+    pub fn lifetimes_mut(&mut self) -> impl Iterator<Item = &mut GenericParam> {
+        self.params
+            .iter_mut()
+            .filter(|param| matches!(param, GenericParam::Lifetime { .. }))
+    }
+
+    /// The type parameters, as [`GenericParam::Type`].
+    pub fn type_params(&self) -> impl Iterator<Item = &GenericParam> {
+        self.params
+            .iter()
+            .filter(|param| matches!(param, GenericParam::Type { .. }))
+    }
+
+    /// The type parameters, as [`GenericParam::Type`].
+    pub fn type_params_mut(&mut self) -> impl Iterator<Item = &mut GenericParam> {
+        self.params
+            .iter_mut()
+            .filter(|param| matches!(param, GenericParam::Type { .. }))
+    }
+
+    /// The const parameters, as [`GenericParam::Const`].
+    pub fn const_params(&self) -> impl Iterator<Item = &GenericParam> {
+        self.params
+            .iter()
+            .filter(|param| matches!(param, GenericParam::Const { .. }))
+    }
+
+    /// The const parameters, as [`GenericParam::Const`].
+    pub fn const_params_mut(&mut self) -> impl Iterator<Item = &mut GenericParam> {
+        self.params
+            .iter_mut()
+            .filter(|param| matches!(param, GenericParam::Const { .. }))
+    }
+
+    /// The `where` clause, created empty when there is none.
+    pub fn make_where_clause(&mut self) -> &mut WhereClause {
+        self.where_clause.get_or_insert_with(WhereClause::new)
+    }
+
     /// Add a `where` clause that was written apart from the parameter list.
     #[cfg(feature = "derive")]
     pub(crate) fn extend_where(&mut self, clause: Option<WhereClause>) {
@@ -36,12 +94,14 @@ impl Generics {
 /// One generic parameter.
 #[derive(Debug, Clone)]
 pub enum GenericParam {
-    /// `'a`, without the `'`.
+    /// `'a` or `'a: 'b + 'static`, without the `'` of the name.
     Lifetime {
         /// `#[may_dangle]` and the like.
         attrs: Vec<Attribute>,
         /// The name, without the `'`.
         ident: Ident,
+        /// The bounds after `:`; a lifetime bound is [`Type::Lifetime`].
+        bounds: Vec<Type>,
     },
     /// `T: Bound`.
     Type {
@@ -67,11 +127,58 @@ pub enum GenericParam {
     },
 }
 
+impl GenericParam {
+    /// The argument that refers to this parameter: `'a`, `T` or `N`.
+    pub fn to_generic_argument(&self) -> crate::path::GenericArg {
+        match self {
+            GenericParam::Lifetime { ident, .. } => {
+                crate::path::GenericArg::Lifetime(ident.clone())
+            }
+            GenericParam::Type { ident, .. } => {
+                crate::path::GenericArg::Type(Type::Path(crate::path::Path::ident(ident.clone())))
+            }
+            GenericParam::Const { ident, .. } => {
+                crate::path::GenericArg::Const(crate::path::ConstArg::Expr {
+                    tokens: TokenStream::from(TokenTree::Ident(ident.clone())),
+                    span: ident.span(),
+                })
+            }
+        }
+    }
+}
+
 /// A `where` clause.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct WhereClause {
     /// Its predicates, in order.
     pub predicates: Vec<WherePredicate>,
+}
+
+impl WhereClause {
+    /// An empty clause.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether it has no predicates.
+    pub fn is_empty(&self) -> bool {
+        self.predicates.is_empty()
+    }
+
+    /// The number of predicates.
+    pub fn len(&self) -> usize {
+        self.predicates.len()
+    }
+
+    /// The predicates, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &WherePredicate> {
+        self.predicates.iter()
+    }
+
+    /// Appends a predicate.
+    pub fn push(&mut self, predicate: WherePredicate) {
+        self.predicates.push(predicate);
+    }
 }
 
 /// `bounded: bounds`.
@@ -479,6 +586,9 @@ fn parse_param_ext(part: &[TokenTree]) -> Result<GenericParamExt> {
                 }
             }
         }
+        if !input.is_empty() {
+            return Err(SpanError::at(&input, "`,` or `>`").cut());
+        }
         return Ok(GenericParamExt::Lifetime {
             attrs,
             ident: name,
@@ -616,15 +726,8 @@ fn to_legacy(ext: &GenericsExt) -> Generics {
                 params.push(GenericParam::Lifetime {
                     attrs: attrs.clone(),
                     ident: ident.clone(),
+                    bounds: bounds.iter().cloned().map(Type::Lifetime).collect(),
                 });
-                // `GenericParam` has no room for `'b: 'a`, so it moves to the
-                // equivalent where predicate.
-                if !bounds.is_empty() {
-                    predicates.push(WherePredicate {
-                        bounded: Type::Lifetime(ident.clone()),
-                        bounds: bounds.iter().cloned().map(Type::Lifetime).collect(),
-                    });
-                }
             }
             GenericParamExt::Type {
                 attrs,
@@ -664,6 +767,56 @@ fn to_legacy(ext: &GenericsExt) -> Generics {
 /// Parse optional `<...>` and a following `where ...` clause.
 pub fn generics(input: &mut Input<'_>) -> Result<Generics> {
     Ok(to_legacy(&generics_ext(input)?))
+}
+
+/// Parse one generic parameter, as in `<T: Clone = u8>`.
+pub fn parse_generic_param(tokens: TokenStream) -> Result<GenericParam> {
+    let all = token_vec(crate::flatten_invisible_groups(tokens));
+    let span = all
+        .first()
+        .map(TokenTree::span)
+        .unwrap_or_else(Span::call_site);
+    let mut parts: Vec<Vec<TokenTree>> = split_commas(&all)
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() != 1 {
+        return Err(SpanError::new_owned(span, "one generic parameter"));
+    }
+    let ext = parse_param_ext(&parts.remove(0))?;
+    let mut legacy = to_legacy(&GenericsExt {
+        params: vec![ext],
+        where_predicates: Vec::new(),
+    });
+    Ok(legacy.params.remove(0))
+}
+
+/// Parse a `where` clause, with or without the `where` keyword, as in
+/// `where T: Clone, U: Send`.
+pub fn parse_where_clause(tokens: TokenStream) -> Result<WhereClause> {
+    let all = token_vec(crate::flatten_invisible_groups(tokens));
+    let mut input: Input<'_> = &all;
+    if matches!(input.first(), Some(TokenTree::Ident(word)) if word == "where") {
+        input = &input[1..];
+    }
+    Ok(WhereClause {
+        predicates: where_predicates(&mut input)?,
+    })
+}
+
+/// Parse one `where` predicate, as in `T: Clone + Send`.
+pub fn parse_where_predicate(tokens: TokenStream) -> Result<WherePredicate> {
+    let span = tokens
+        .clone()
+        .into_iter()
+        .next()
+        .map(|token| token.span())
+        .unwrap_or_else(Span::call_site);
+    let mut predicates = parse_where_clause(tokens)?.predicates;
+    if predicates.len() != 1 {
+        return Err(SpanError::new_owned(span, "one where predicate"));
+    }
+    Ok(predicates.remove(0))
 }
 
 /// Parse a comma-separated list of where predicates, as in an attribute like `bound(T: Clone)`.
@@ -799,6 +952,15 @@ mod tests {
     }
 
     #[test]
+    fn lifetime_params_reject_trailing_tokens() {
+        for bad in ["<'a: 'b junk>", "<'a junk>", "<'a: 'b + junk>"] {
+            let error = parse_generics(bad.parse().unwrap()).unwrap_err();
+            assert!(error.is_cut(), "{bad}: {error:?}");
+        }
+        assert!(parse_generics("<'a: 'b + 'c, T>".parse().unwrap()).is_ok());
+    }
+
+    #[test]
     fn lifetime_bounds_on_every_kind() {
         let ext = parse_generics_ext(
             "<'a: 'b + 'c, T: 'a, const N: usize: 'static>"
@@ -928,11 +1090,88 @@ mod tests {
     }
 
     #[test]
+    fn lifetime_bounds_stay_on_the_parameter() {
+        let g = parse_generics("<'a: 'b + 'static, T>".parse().unwrap()).unwrap();
+        assert!(g.where_clause.is_none());
+        let GenericParam::Lifetime { bounds, .. } = &g.params[0] else {
+            panic!("expected a lifetime")
+        };
+        assert_eq!(bounds.len(), 2);
+        assert!(matches!(bounds[0], Type::Lifetime(_)), "{bounds:?}");
+        assert!(matches!(bounds[1], Type::Lifetime(_)), "{bounds:?}");
+    }
+
+    #[test]
+    fn params_are_iterated_by_kind() {
+        let mut g = parse_generics("<'a, T: Clone, const N: usize, U>".parse().unwrap()).unwrap();
+        let names = |params: Vec<&GenericParam>| {
+            params
+                .into_iter()
+                .map(|param| match param {
+                    GenericParam::Lifetime { ident, .. }
+                    | GenericParam::Type { ident, .. }
+                    | GenericParam::Const { ident, .. } => ident.to_string(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(g.params().collect()), ["a", "T", "N", "U"]);
+        assert_eq!(names(g.lifetimes().collect()), ["a"]);
+        assert_eq!(names(g.type_params().collect()), ["T", "U"]);
+        assert_eq!(names(g.const_params().collect()), ["N"]);
+
+        for param in g.type_params_mut() {
+            if let GenericParam::Type { ident, .. } = param {
+                ident.set_span(Span::call_site());
+            }
+        }
+        assert_eq!(g.lifetimes_mut().count(), 1);
+        assert_eq!(g.const_params_mut().count(), 1);
+        assert_eq!(g.params_mut().count(), 4);
+    }
+
+    #[test]
+    fn parameters_become_generic_arguments() {
+        use quote::ToTokens;
+        let g = parse_generics("<'a, T, const N: usize>".parse().unwrap()).unwrap();
+        let args: Vec<String> = g
+            .params
+            .iter()
+            .map(|param| param.to_generic_argument().to_token_stream().to_string())
+            .collect();
+        assert_eq!(args, ["'a", "T", "N"]);
+    }
+
+    #[test]
+    fn make_where_clause_creates_it_once() {
+        let mut g = parse_generics("<T>".parse().unwrap()).unwrap();
+        assert!(g.where_clause.is_none());
+        let wc = g.make_where_clause();
+        assert!(wc.is_empty());
+        wc.push(WherePredicate {
+            bounded: Type::Opaque("T".parse().unwrap()),
+            bounds: Vec::new(),
+        });
+        assert_eq!(g.make_where_clause().len(), 1);
+        assert_eq!(g.where_clause.unwrap().iter().count(), 1);
+    }
+
+    #[test]
     fn bounds_ext_consumes_parenthesised_fn_bounds() {
         let bounds = parse_bounds_ext("Fn(u8) -> bool + Send + ?Sized".parse().unwrap()).unwrap();
         assert_eq!(bounds.len(), 3);
         assert!(matches!(&bounds[0], Bound::Trait(_)));
         assert_eq!(bounds[0].tokens().to_string(), "Fn (u8) -> bool");
         assert!(matches!(&bounds[2], Bound::Maybe { .. }));
+    }
+
+    #[test]
+    fn entry_points_splice_invisible_groups() {
+        // A fragment like `$t:ty` arrives as one invisible group.
+        let param = parse_generic_param(crate::test_support::invisible("T: Clone")).unwrap();
+        assert!(matches!(param, GenericParam::Type { .. }));
+
+        let clause =
+            parse_where_clause(crate::test_support::invisible("where T: Clone, U: Send")).unwrap();
+        assert_eq!(clause.predicates.len(), 2);
     }
 }

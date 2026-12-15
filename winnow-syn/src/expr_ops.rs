@@ -472,11 +472,9 @@ fn parse_postfix(input: &mut Input<'_>, structs: bool, stmt: bool) -> Result<Exp
 
 fn tuple_index(text: &str, span: Span) -> Result<Member> {
     let index = text
-        .parse::<usize>()
+        .parse::<u32>()
         .map_err(|_| SpanError::new(span, "tuple index"))?;
-    let mut index = Literal::usize_unsuffixed(index);
-    index.set_span(span);
-    Ok(Member::Unnamed { index, span })
+    Ok(Member::Unnamed(Index { index, span }))
 }
 
 /// A struct field's name: `x`, or the index in `S { 0: x }`.
@@ -511,7 +509,35 @@ fn parse_atom(input: &mut Input<'_>, structs: bool) -> Result<Expr> {
                 Err(_) => path_atom(input, structs),
             }
         }
-        Some(TokenTree::Ident(i)) if i == "box" => Err(SpanError::at(&*input, "expression")),
+        Some(TokenTree::Ident(i)) if i == "box" => {
+            let rest = &input[1..];
+            if can_start_expr(&rest) {
+                Err(SpanError::unsupported(
+                    i.span(),
+                    "`box` expressions are not supported",
+                ))
+            } else {
+                Err(SpanError::at(&rest, "expression"))
+            }
+        }
+        Some(TokenTree::Ident(i))
+            if i == "builtin" && input.get(1).is_some_and(|tt| is_punct(tt, '#')) =>
+        {
+            let rest = &input[2..];
+            if can_start_expr(&rest) {
+                Err(SpanError::unsupported(
+                    i.span(),
+                    "`builtin` expressions are not supported",
+                ))
+            } else {
+                Err(SpanError::at(&rest, "expression"))
+            }
+        }
+        Some(TokenTree::Ident(i)) if i == "_" => {
+            let span = i.span();
+            *input = &input[1..];
+            Ok(Expr::Infer { span })
+        }
         Some(TokenTree::Ident(_)) => path_atom(input, structs),
         Some(TokenTree::Punct(p)) if p.as_char() == ':' => path_atom(input, structs),
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
@@ -522,11 +548,6 @@ fn parse_atom(input: &mut Input<'_>, structs: bool) -> Result<Expr> {
             Ok(Expr::Block(expr_control::parse_block(input)?))
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '<' => path_atom(input, structs),
-        Some(TokenTree::Punct(p)) if p.as_char() == '_' => {
-            let span = p.span();
-            *input = &input[1..];
-            Ok(Expr::Infer { span })
-        }
         _ => Err(SpanError::at(&*input, "expression")),
     }
 }
@@ -567,6 +588,9 @@ fn path_atom(input: &mut Input<'_>, structs: bool) -> Result<Expr> {
 
 fn struct_literal(path: Path, input: &mut Input<'_>) -> Result<Expr> {
     let (brace, inner) = eat_group(input, Delimiter::Brace)?;
+    // The brace group is opaque to the outer flattening; its fields are
+    // parsed here.
+    let inner = crate::flatten_invisible_slice(&inner);
     let mut fields = Vec::new();
     let mut dot2 = None;
     let mut rest = None;
@@ -587,7 +611,7 @@ fn struct_literal(path: Path, input: &mut Input<'_>) -> Result<Expr> {
             (_, Some(_)) => comma_expr(&mut slice)?,
             // Field shorthand: `Foo { x }` is `Foo { x: x }`.
             (Member::Named(ident), None) => Expr::Path(Path::ident(ident.clone())),
-            (Member::Unnamed { span, .. }, None) => return Err(SpanError::new(*span, "`:`")),
+            (Member::Unnamed(index), None) => return Err(SpanError::new(index.span, "`:`")),
         };
         fields.push(StructField {
             attrs,
@@ -774,6 +798,30 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_syntax_is_marked() {
+        for src in ["box vec![1]", "builtin # offset_of(S, f)"] {
+            let error = parse_expr(src.parse().unwrap()).unwrap_err();
+            assert_eq!(error.kind(), crate::ErrorKind::Unsupported, "{src}");
+            assert!(error.is_unsupported(), "{src}");
+        }
+        let error = parse_expr("1 +".parse().unwrap()).unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::Invalid);
+        assert!(!error.is_unsupported());
+    }
+
+    #[test]
+    fn a_lone_builtin_is_not_unsupported() {
+        // With what it needs, `builtin # …` is valid Rust outside the grammar.
+        let error = parse_expr("builtin # offset_of(S, f)".parse().unwrap()).unwrap_err();
+        assert!(error.is_unsupported());
+
+        // Without it, the `#` has no expression: that is invalid, not unsupported.
+        let error = parse_expr("builtin #".parse().unwrap()).unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::Invalid);
+        assert!(error.at_end());
+    }
+
+    #[test]
     fn calls_methods_fields_and_index() {
         assert!(matches!(p("f(1, 2)"), Expr::Call { args, .. } if args.len() == 2));
         assert!(matches!(p("f()(1)"), Expr::Call { .. }));
@@ -788,7 +836,7 @@ mod tests {
         assert!(matches!(
             p("tuple.0"),
             Expr::Field {
-                member: Member::Unnamed { .. },
+                member: Member::Unnamed(_),
                 ..
             }
         ));

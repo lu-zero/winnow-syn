@@ -15,6 +15,7 @@ use crate::attrs::{attributes, foreign_attribute, Attribute};
 use crate::generics::{generics, Generics};
 use crate::ty::{ty, Type};
 use crate::*;
+use quote::ToTokens;
 
 /// A struct, enum or union, as `#[derive(...)]` receives it.
 #[derive(Debug, Clone)]
@@ -224,7 +225,8 @@ pub enum VisibilityKind {
     Restricted,
 }
 
-/// A visibility, as [`visibility`] reads it.
+/// A visibility, as [`visibility`] reads it, or from its tokens with
+/// [`TryFrom<TokenStream>`](Visibility).
 #[derive(Debug, Clone)]
 pub struct Visibility {
     /// Which one it is.
@@ -233,6 +235,54 @@ pub struct Visibility {
     pub span: Span,
     /// As written.
     pub tokens: TokenStream,
+    /// The path of a restricted visibility: `crate` in `pub(crate)`, or what
+    /// follows `in` in `pub(in path)`.
+    pub path: Option<crate::path::Path>,
+    /// The `in` of `pub(in path)`, if it was written.
+    pub in_token: Option<Span>,
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self {
+            kind: VisibilityKind::Inherited,
+            span: Span::call_site(),
+            tokens: TokenStream::new(),
+            path: None,
+            in_token: None,
+        }
+    }
+}
+
+impl Visibility {
+    /// Whether nothing was written.
+    pub fn is_inherited(&self) -> bool {
+        matches!(self.kind, VisibilityKind::Inherited)
+    }
+
+    /// Whether it is exactly `pub`.
+    pub fn is_public(&self) -> bool {
+        matches!(self.kind, VisibilityKind::Public)
+    }
+
+    /// Whether it is `pub(...)`.
+    pub fn is_restricted(&self) -> bool {
+        matches!(self.kind, VisibilityKind::Restricted)
+    }
+}
+
+impl ToTokens for Visibility {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(self.tokens.clone());
+    }
+}
+
+impl TryFrom<TokenStream> for Visibility {
+    type Error = SpanError;
+
+    fn try_from(tokens: TokenStream) -> std::result::Result<Self, SpanError> {
+        visibility_from_tokens(tokens)
+    }
 }
 
 fn is_punct(tt: &TokenTree, c: char) -> bool {
@@ -275,33 +325,35 @@ pub fn visibility(input: &mut Input<'_>) -> Result<Visibility> {
         }
     }
     if !input.first().is_some_and(|tt| is_kw(tt, "pub")) {
-        return Ok(Visibility {
-            kind: VisibilityKind::Inherited,
-            span: Span::call_site(),
-            tokens: TokenStream::new(),
-        });
+        return Ok(Visibility::default());
     }
     let span = input[0].span();
     let mut end = 1;
     let mut kind = VisibilityKind::Public;
+    let mut path = None;
+    let mut in_token = None;
     if let Some(TokenTree::Group(g)) = input.get(1) {
         if g.delimiter() == Delimiter::Parenthesis {
             let inner = token_vec(g.stream());
             let restricted = match inner.as_slice() {
-                [TokenTree::Ident(i)] => i == "crate" || i == "super" || i == "self",
+                [TokenTree::Ident(i)] if i == "crate" || i == "super" || i == "self" => {
+                    Some((crate::path::Path::ident(i.clone()), None))
+                }
                 [first, rest @ ..] if is_kw(first, "in") => {
-                    let mut sub = rest;
-                    crate::path::path(&mut sub)?;
+                    let mut sub: Input<'_> = rest;
+                    let path = crate::path::path(&mut sub)?;
                     if !sub.is_empty() {
                         return Err(err_at(sub, "end of visibility path"));
                     }
-                    true
+                    Some((path, Some(first.span())))
                 }
-                _ => false,
+                _ => None,
             };
-            if restricted {
+            if let Some((restricted_path, restricted_in)) = restricted {
                 end = 2;
                 kind = VisibilityKind::Restricted;
+                path = Some(restricted_path);
+                in_token = restricted_in;
             }
         }
     }
@@ -309,9 +361,28 @@ pub fn visibility(input: &mut Input<'_>) -> Result<Visibility> {
         kind,
         span,
         tokens: tokens_to_stream(&input[..end]),
+        path,
+        in_token,
     };
     *input = &input[end..];
     Ok(vis)
+}
+
+/// Parses a visibility from its tokens and rejects anything after it.
+///
+/// This is [`visibility`] for a retained token stream, such as
+/// [`DeriveInput::vis`] or [`Field::vis`].  `Visibility::try_from` is the same
+/// parse through the `TryFrom` impl.
+///
+/// ```
+/// use winnow_syn::derive::{visibility_from_tokens, VisibilityKind};
+///
+/// let vis = visibility_from_tokens("pub(crate)".parse().unwrap()).unwrap();
+/// assert_eq!(vis.kind, VisibilityKind::Restricted);
+/// assert!(visibility_from_tokens("pub(crate) extra".parse().unwrap()).is_err());
+/// ```
+pub fn visibility_from_tokens(tokens: TokenStream) -> Result<Visibility> {
+    crate::parse_stream(tokens, visibility)
 }
 
 /// How to treat errors and other macros' attributes, and the errors so far.
@@ -549,6 +620,18 @@ fn parse_fields(
     })
 }
 
+/// The tokens of a group that a parser has just opened.  The outer flattening
+/// already walked into parenthesis and bracket groups; a brace group is opaque
+/// to it, so its contents are spliced here and they are walked once.
+fn opened_group_tokens(group: &Group) -> Vec<TokenTree> {
+    let tokens = token_vec(group.stream());
+    if group.delimiter() == Delimiter::Brace {
+        crate::flatten_invisible_slice(&tokens)
+    } else {
+        tokens
+    }
+}
+
 fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Variant>> {
     let mut input = part;
     let attrs = attributes_recover(&mut input, ctx)?;
@@ -556,12 +639,12 @@ fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Var
     let fields = match input.first() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             let paren_span = g.span();
-            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+            let inner = opened_group_tokens(g);
             input = &input[1..];
             parse_fields(&inner, false, Some(paren_span), ctx)?
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
-            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+            let inner = opened_group_tokens(g);
             input = &input[1..];
             parse_fields(&inner, true, None, ctx)?
         }
@@ -604,7 +687,7 @@ fn parse_variants(tokens: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Vec<Variant
 }
 
 fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInput> {
-    let all: Vec<TokenTree> = input.into_iter().collect();
+    let all: Vec<TokenTree> = crate::flatten_invisible_groups(input).into_iter().collect();
     let mut input: Input<'_> = &all;
     let attrs = attributes_recover(&mut input, ctx)?;
 
@@ -649,7 +732,8 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
             Some(TokenTree::Group(g)) => g.clone(),
             _ => return Err(err_at(&input, "body")),
         };
-        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        // Its fields or variants are parsed here, so they are spliced once.
+        let inner = opened_group_tokens(&group);
         input = &input[1..];
         match group.delimiter() {
             Delimiter::Brace if kind == "enum" => Data::Enum(parse_variants(&inner, ctx)?),
@@ -791,17 +875,87 @@ mod tests {
 
     #[test]
     fn visibility_forms() {
-        for (text, kind) in [
-            ("pub struct A;", VisibilityKind::Public),
-            ("pub(crate) struct B;", VisibilityKind::Restricted),
-            ("pub(in crate::inner) struct C;", VisibilityKind::Restricted),
-            ("pub(super) struct D;", VisibilityKind::Restricted),
-            ("struct E;", VisibilityKind::Inherited),
+        use quote::ToTokens;
+        for (text, kind, path, has_in) in [
+            ("pub struct A;", VisibilityKind::Public, &[][..], false),
+            (
+                "pub(crate) struct B;",
+                VisibilityKind::Restricted,
+                &["crate"][..],
+                false,
+            ),
+            (
+                "pub(in crate::inner) struct C;",
+                VisibilityKind::Restricted,
+                &["crate", "inner"][..],
+                true,
+            ),
+            (
+                "pub(super) struct D;",
+                VisibilityKind::Restricted,
+                &["super"][..],
+                false,
+            ),
+            ("struct E;", VisibilityKind::Inherited, &[][..], false),
         ] {
             let all = token_vec(text.parse().unwrap());
             let mut input: Input<'_> = &all;
             let vis = visibility(&mut input).unwrap();
             assert_eq!(vis.kind, kind, "{text}");
+            let names: Vec<String> = vis
+                .path
+                .iter()
+                .flat_map(|path| path.idents())
+                .map(|ident| ident.to_string())
+                .collect();
+            assert_eq!(names, path, "{text}");
+            assert_eq!(vis.in_token.is_some(), has_in, "{text}");
+            assert_eq!(vis.is_inherited(), kind == VisibilityKind::Inherited);
+            assert_eq!(vis.is_public(), kind == VisibilityKind::Public);
+            assert_eq!(vis.is_restricted(), kind == VisibilityKind::Restricted);
+
+            let again = Visibility::try_from(vis.tokens.clone()).unwrap();
+            assert_eq!(again.kind, kind, "{text}");
+            assert_eq!(
+                again.to_token_stream().to_string(),
+                vis.tokens.to_string(),
+                "{text}"
+            );
+        }
+
+        assert!(Visibility::default().is_inherited());
+
+        // A parenthesised type after `pub` is a tuple field, not a visibility.
+        let all = token_vec("pub (u8)".parse().unwrap());
+        let mut input: Input<'_> = &all;
+        let vis = visibility(&mut input).unwrap();
+        assert!(vis.is_public());
+        assert_eq!(input.len(), 1);
+    }
+
+    #[test]
+    fn visibility_from_tokens_reads_and_rejects() {
+        let vis = visibility_from_tokens("pub(in crate::inner)".parse().unwrap()).unwrap();
+        assert_eq!(vis.kind, VisibilityKind::Restricted);
+        assert!(vis.in_token.is_some());
+        assert_eq!(vis.tokens.to_string(), "pub (in crate :: inner)");
+
+        // The empty stream is an inherited visibility, as it is for `visibility`.
+        assert!(visibility_from_tokens(TokenStream::new())
+            .unwrap()
+            .is_inherited());
+
+        // Leftovers are rejected.
+        let error = visibility_from_tokens("pub extra".parse().unwrap()).unwrap_err();
+        assert_eq!(error.expected, "end of input");
+
+        // Invalid input fails with a message, not just an error.
+        for (source, expected) in [
+            ("pub(in)", "token"),
+            ("pub(in a::)", "end of visibility path"),
+        ] {
+            let error = visibility_from_tokens(source.parse().unwrap()).unwrap_err();
+            assert_eq!(error.message(), expected, "{source}");
         }
     }
 
@@ -988,5 +1142,49 @@ mod tests {
         assert_eq!(reparsed.len(), 2);
         assert_eq!(reparsed[0].ident.as_ref().unwrap().to_string(), "verbose");
         assert_eq!(reparsed[1].ty.to_token_stream().to_string(), "u32");
+    }
+
+    #[test]
+    fn invisible_groups_around_field_types_are_transparent() {
+        // `$t:ty` = `&usize` inside the body, which is a brace group.
+        let ty = crate::test_support::invisible("&usize");
+        let parsed = derive_input(quote::quote! { struct S { field: #ty } }).unwrap();
+        let Data::Struct(fields) = parsed.data else {
+            panic!()
+        };
+        let field = fields.iter().next().unwrap();
+        assert!(matches!(field.ty, Type::Ref { .. }));
+        assert_eq!(field.ty_tokens.to_string(), "& usize");
+    }
+
+    #[test]
+    fn invisible_groups_in_a_struct_variant_are_transparent() {
+        let ty = crate::test_support::invisible("&usize");
+        let parsed = derive_input(quote::quote! { enum E { V { field: #ty } } }).unwrap();
+        let Data::Enum(variants) = parsed.data else {
+            panic!()
+        };
+        let Fields::Named(fields) = &variants[0].fields else {
+            panic!()
+        };
+        let field = fields.iter().next().unwrap();
+        assert!(matches!(field.ty, Type::Ref { .. }));
+    }
+
+    #[test]
+    fn invisible_groups_in_a_tuple_variant_are_transparent() {
+        // `$t:ty` = `&usize, String`: the parenthesis body is opened by the
+        // variant parser, and the fragment inside it is already flattened.
+        let fields = crate::test_support::invisible("&usize, String");
+        let parsed = derive_input(quote::quote! { enum E { V(#fields) } }).unwrap();
+        let Data::Enum(variants) = parsed.data else {
+            panic!()
+        };
+        let Fields::Unnamed(fields) = &variants[0].fields else {
+            panic!()
+        };
+        assert_eq!(fields.len(), 2);
+        assert!(matches!(fields[0].ty, Type::Ref { .. }));
+        assert_eq!(fields[1].ty.to_token_stream().to_string(), "String");
     }
 }

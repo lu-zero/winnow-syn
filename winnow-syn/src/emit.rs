@@ -17,9 +17,9 @@ mod item;
 pub use item::item_tokens;
 
 #[cfg(feature = "generics")]
-use crate::generics::{GenericParam, Generics, WherePredicate};
+use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
 use crate::path::{GenericArg, GenericArgs, Path};
-use crate::ty::Type;
+use crate::ty::{BareFnArg, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing, TokenStream};
 use quote::{quote, quote_spanned, ToTokens};
@@ -90,6 +90,18 @@ impl TokenSpan for TokenStream {
             .map(|tt| tt.span())
             .unwrap_or_else(Span::call_site)
     }
+}
+
+/// Token text for identity comparisons: spans and source whitespace are not
+/// part of it, joint punctuation is.
+pub(crate) fn identity_tokens<T: ToTokens>(value: &T) -> String {
+    value.to_token_stream().to_string()
+}
+
+/// Hashes [`identity_tokens`], so that equal values hash alike.
+pub(crate) fn identity_hash<T: ToTokens, H: std::hash::Hasher>(value: &T, state: &mut H) {
+    use std::hash::Hash;
+    identity_tokens(value).hash(state);
 }
 
 /// Render a path as written.
@@ -214,7 +226,7 @@ pub fn type_tokens(ty: &Type) -> TokenStream {
                 quote_spanned! { abi.span=> extern #name }
             });
             let dots = variadic.then(|| quote! { ... });
-            let inputs = inputs.iter().map(type_tokens).chain(dots);
+            let inputs = inputs.iter().map(bare_fn_arg_tokens).chain(dots);
             let output = output.as_deref().map(return_type_tokens);
             quote! { #unsafety #abi fn( #(#inputs),* ) #output }
         }
@@ -301,9 +313,35 @@ fn return_type_tokens(ty: &Type) -> TokenStream {
     quote! { -> #ty }
 }
 
+/// A fn pointer parameter, with its name when one is written.
+fn bare_fn_arg_tokens(arg: &BareFnArg) -> TokenStream {
+    let ty = type_tokens(&arg.ty);
+    match &arg.name {
+        Some(name) => {
+            let colon = punct_tokens(':', arg.colon.unwrap_or_else(|| name.span()));
+            quote! { #name #colon #ty }
+        }
+        None => ty,
+    }
+}
+
 impl ToTokens for Type {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         tokens.extend(type_tokens(self));
+    }
+}
+
+impl PartialEq for Type {
+    fn eq(&self, other: &Self) -> bool {
+        identity_tokens(self) == identity_tokens(other)
+    }
+}
+
+impl Eq for Type {}
+
+impl std::hash::Hash for Type {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        identity_hash(self, state);
     }
 }
 
@@ -323,7 +361,7 @@ impl ToTokens for WherePredicate {
 /// The lifetime names that [`bound_tokens`] recognises in bare paths.
 #[cfg(feature = "generics")]
 pub fn lifetime_names(g: Option<&Generics>) -> HashSet<String> {
-    let mut out = HashSet::from(["static".to_string(), "de".to_string()]);
+    let mut out = HashSet::from(["static".to_string()]);
     if let Some(g) = g {
         for param in &g.params {
             if let GenericParam::Lifetime { ident, .. } = param {
@@ -381,6 +419,107 @@ pub fn where_clause_tokens(preds: &[TokenStream]) -> TokenStream {
     }
 }
 
+/// One generic parameter as an item declares it: attributes, bounds and default.
+#[cfg(feature = "generics")]
+fn generic_param_tokens(param: &GenericParam, lifetimes: &HashSet<String>) -> TokenStream {
+    match param {
+        GenericParam::Lifetime {
+            attrs,
+            ident,
+            bounds,
+        } => {
+            let lifetime = lifetime_tokens(ident);
+            let bounds = (!bounds.is_empty()).then(|| {
+                let bounds = bounds.iter().map(|b| bound_tokens(b, lifetimes));
+                quote! { : #(#bounds)+* }
+            });
+            quote! { #(#attrs)* #lifetime #bounds }
+        }
+        GenericParam::Type {
+            attrs,
+            ident,
+            bounds,
+            default,
+        } => {
+            let bounds = (!bounds.is_empty()).then(|| {
+                let bounds = bounds.iter().map(|b| bound_tokens(b, lifetimes));
+                quote! { : #(#bounds)+* }
+            });
+            let default = default.as_ref().map(|default| quote! { = #default });
+            quote! { #(#attrs)* #ident #bounds #default }
+        }
+        GenericParam::Const {
+            attrs,
+            ident,
+            ty,
+            default,
+        } => {
+            let ty = type_tokens(ty);
+            let default = default.as_ref().map(|default| quote! { = #default });
+            quote! { #(#attrs)* const #ident : #ty #default }
+        }
+    }
+}
+
+/// The parameters in declaration order: lifetimes first, then the rest.
+#[cfg(feature = "generics")]
+fn declaration_params(g: &Generics) -> impl Iterator<Item = &GenericParam> {
+    g.params
+        .iter()
+        .filter(|param| matches!(param, GenericParam::Lifetime { .. }))
+        .chain(
+            g.params
+                .iter()
+                .filter(|param| !matches!(param, GenericParam::Lifetime { .. })),
+        )
+}
+
+/// The generics as an item declares them: bounds and defaults in `<...>`, then
+/// the `where` clause.  [`generics_for_impl`] drops the defaults instead.
+#[cfg(feature = "generics")]
+pub fn generics_declaration(g: &Generics) -> TokenStream {
+    let lifetimes = lifetime_names(Some(g));
+    let params: Vec<TokenStream> = declaration_params(g)
+        .map(|param| generic_param_tokens(param, &lifetimes))
+        .collect();
+    let params = (!params.is_empty()).then(|| quote! { < #(#params),* > });
+    let where_clause = match &g.where_clause {
+        Some(clause) => {
+            let preds: Vec<TokenStream> = clause
+                .predicates
+                .iter()
+                .map(|p| where_predicate_tokens_with(p, &lifetimes))
+                .collect();
+            where_clause_tokens(&preds)
+        }
+        None => TokenStream::new(),
+    };
+    quote! { #params #where_clause }
+}
+
+#[cfg(feature = "generics")]
+impl ToTokens for GenericParam {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(generic_param_tokens(self, &lifetime_names(None)));
+    }
+}
+
+#[cfg(feature = "generics")]
+impl ToTokens for WhereClause {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        if !self.predicates.is_empty() {
+            let preds = self.predicates.iter().map(where_predicate_tokens);
+            tokens.extend(quote! { where #(#preds),* });
+        }
+    }
+}
+
+impl ToTokens for GenericArg {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(generic_arg_tokens(self));
+    }
+}
+
 /// Render the three halves of an `impl` header from a frozen [`Generics`].
 ///
 /// Returns `(impl_generics, ty_generics, where_clause)`, matching syn's
@@ -406,12 +545,22 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
     let mut decl_params: Vec<TokenStream> = Vec::new();
     let mut ty_args: Vec<TokenStream> = Vec::new();
 
-    for param in &g.params {
+    // A lifetime must come first in a generic parameter list, and its bounds
+    // stay on it rather than moving to the `where` clause.
+    for param in declaration_params(g) {
         match param {
             // As syn's `ImplGenerics`, the declaration keeps the attributes; the arguments do not.
-            GenericParam::Lifetime { attrs, ident } => {
+            GenericParam::Lifetime {
+                attrs,
+                ident,
+                bounds,
+            } => {
                 let lifetime = lifetime_tokens(ident);
-                decl_params.push(quote! { #(#attrs)* #lifetime });
+                let bounds = (!bounds.is_empty()).then(|| {
+                    let bounds = bounds.iter().map(|b| bound_tokens(b, &lifetimes));
+                    quote! { : #(#bounds)+* }
+                });
+                decl_params.push(quote! { #(#attrs)* #lifetime #bounds });
                 ty_args.push(lifetime);
             }
             GenericParam::Type {
@@ -588,6 +737,156 @@ mod tests {
                 where_predicate_tokens(pred).to_string()
             );
         }
+    }
+
+    #[test]
+    fn types_compare_by_their_tokens() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let a = parse_type("Vec<u8>".parse().unwrap()).unwrap();
+        let b = parse_type("Vec < u8 >".parse().unwrap()).unwrap();
+        let c = parse_type("Vec<i8>".parse().unwrap()).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        let hash = |ty: &Type| {
+            let mut hasher = DefaultHasher::new();
+            ty.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&a), hash(&b));
+    }
+
+    #[cfg(feature = "expr")]
+    #[test]
+    fn expressions_compare_by_their_tokens() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let a = crate::expr::parse_expr("a + b".parse().unwrap()).unwrap();
+        let b = crate::expr::parse_expr("a+b".parse().unwrap()).unwrap();
+        let c = crate::expr::parse_expr("a - b".parse().unwrap()).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        let hash = |expr: &crate::expr::Expr| {
+            let mut hasher = DefaultHasher::new();
+            expr.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&a), hash(&b));
+        assert_ne!(hash(&a), hash(&c));
+    }
+
+    #[cfg(feature = "pat")]
+    #[test]
+    fn patterns_compare_by_their_tokens() {
+        let a = crate::pat::parse_pattern("Some(x)".parse().unwrap()).unwrap();
+        let b = crate::pat::parse_pattern("Some ( x )".parse().unwrap()).unwrap();
+        let c = crate::pat::parse_pattern("None".parse().unwrap()).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
+    fn generic_params_emit_bounds_and_defaults() {
+        let g = parse_generics(
+            "<'a: 'b, T: Clone = u8, const N: usize = 3>"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let emitted: Vec<String> = g
+            .params
+            .iter()
+            .map(|param| param.to_token_stream().to_string())
+            .collect();
+        assert_eq!(
+            emitted,
+            ["'a : 'b", "T : Clone = u8", "const N : usize = 3"]
+        );
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
+    fn where_clause_emits_every_predicate() {
+        let g = parse_generics("<T> where T: Clone + 'static, U: Send".parse().unwrap()).unwrap();
+        let clause = g.where_clause.unwrap();
+        assert_eq!(
+            clause.to_token_stream().to_string(),
+            quote! { where T: Clone + 'static, U: Send }.to_string()
+        );
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
+    fn where_clause_keeps_a_type_named_de() {
+        let g = parse_generics("<T> where de: Clone".parse().unwrap()).unwrap();
+        let pred = &g.where_clause.unwrap().predicates[0];
+        assert_eq!(pred.to_token_stream().to_string(), "de : Clone");
+        assert!(!lifetime_names(None).contains("de"));
+
+        // A real lifetime still keeps its apostrophe.
+        let g = parse_generics("<'de> where 'de: 'static".parse().unwrap()).unwrap();
+        let pred = &g.where_clause.unwrap().predicates[0];
+        assert_eq!(pred.to_token_stream().to_string(), "'de : 'static");
+    }
+
+    #[test]
+    fn generic_args_emit_as_written() {
+        let path = crate::path::parse_path("Vec<'a, T, 3, Item = u8, _>".parse().unwrap()).unwrap();
+        let emitted: Vec<String> = path.segments[0]
+            .args
+            .args
+            .iter()
+            .map(|arg| arg.to_token_stream().to_string())
+            .collect();
+        assert_eq!(emitted, ["'a", "T", "3", "Item = u8", "_"]);
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
+    fn declaration_keeps_defaults_that_impl_generics_drop() {
+        let g = parse_generics(
+            "<T: Clone = u8, const N: usize = 3> where T: Send"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let declaration = generics_declaration(&g).to_string();
+        assert!(declaration.contains("T : Clone = u8"), "{declaration}");
+        assert!(declaration.contains("const N : usize = 3"), "{declaration}");
+        assert!(declaration.contains("where T : Send"), "{declaration}");
+        let (impl_generics, _, _) = generics_for_impl(&g);
+        assert!(!impl_generics.to_string().contains("= u8"));
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
+    fn generics_for_impl_puts_lifetimes_first() {
+        use crate::generics::GenericParam;
+        use proc_macro2::Span;
+        let g = Generics {
+            params: vec![
+                GenericParam::Type {
+                    attrs: Vec::new(),
+                    ident: Ident::new("T", Span::call_site()),
+                    bounds: Vec::new(),
+                    default: None,
+                },
+                GenericParam::Lifetime {
+                    attrs: Vec::new(),
+                    ident: Ident::new("a", Span::call_site()),
+                    bounds: vec![Type::Lifetime(Ident::new("b", Span::call_site()))],
+                },
+            ],
+            where_clause: None,
+        };
+        let (impl_generics, ty_generics, where_clause) = generics_for_impl(&g);
+        assert_eq!(
+            impl_generics.to_string(),
+            quote! { <'a: 'b, T> }.to_string()
+        );
+        assert_eq!(ty_generics.to_string(), quote! { <'a, T> }.to_string());
+        assert!(where_clause.is_empty());
     }
 
     #[cfg(feature = "generics")]

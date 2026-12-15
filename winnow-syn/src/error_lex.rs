@@ -248,6 +248,15 @@ impl TokenSpans for crate::ty::ForLifetime {
 }
 
 #[cfg(feature = "types")]
+impl TokenSpans for crate::ty::BareFnArg {
+    fn collect_token_spans(&self, out: &mut Vec<Span>) {
+        self.name.collect_token_spans(out);
+        out.extend(self.colon);
+        self.ty.collect_token_spans(out);
+    }
+}
+
+#[cfg(feature = "types")]
 impl TokenSpans for crate::ty::Type {
     fn collect_token_spans(&self, out: &mut Vec<Span>) {
         use crate::ty::Type;
@@ -278,7 +287,11 @@ impl TokenSpans for crate::ty::Type {
                 bang.collect_token_spans(out);
                 args.collect_token_spans(out);
             }
-            Type::BareFn { inputs, output, .. } | Type::TraitFn { inputs, output, .. } => {
+            Type::BareFn { inputs, output, .. } => {
+                inputs.collect_token_spans(out);
+                output.collect_token_spans(out);
+            }
+            Type::TraitFn { inputs, output, .. } => {
                 inputs.collect_token_spans(out);
                 output.collect_token_spans(out);
             }
@@ -296,15 +309,19 @@ impl TokenSpans for crate::ty::Type {
 
 // ---- expressions ----
 
+#[cfg(feature = "types")]
+impl TokenSpans for crate::member::Index {
+    fn collect_token_spans(&self, out: &mut Vec<Span>) {
+        out.push(self.span);
+    }
+}
+
 #[cfg(feature = "expr")]
 impl TokenSpans for crate::expr::Member {
     fn collect_token_spans(&self, out: &mut Vec<Span>) {
         match self {
             crate::expr::Member::Named(id) => id.collect_token_spans(out),
-            crate::expr::Member::Unnamed { index, span } => {
-                index.collect_token_spans(out);
-                span.collect_token_spans(out);
-            }
+            crate::expr::Member::Unnamed(index) => index.collect_token_spans(out),
         }
     }
 }

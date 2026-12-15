@@ -87,6 +87,20 @@ impl ToTokens for Pat {
     }
 }
 
+impl PartialEq for Pat {
+    fn eq(&self, other: &Self) -> bool {
+        super::identity_tokens(self) == super::identity_tokens(other)
+    }
+}
+
+impl Eq for Pat {}
+
+impl std::hash::Hash for Pat {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        super::identity_hash(self, state);
+    }
+}
+
 fn lit_tokens(lit: &PatLit, span: Span) -> TokenStream {
     match lit {
         PatLit::Token(lit) => TokenTree::Literal(lit.clone()).into(),

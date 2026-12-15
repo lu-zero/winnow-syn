@@ -740,9 +740,13 @@ pub mod item;
 #[cfg(any(feature = "grammar", feature = "expr"))]
 mod lit;
 // The older attribute API, until the derives use only attribute grammars.
+#[cfg(feature = "types")]
+pub mod member;
 #[cfg(feature = "meta")]
 #[allow(missing_docs)]
 pub mod meta;
+#[cfg(feature = "parse-quote")]
+pub mod parse_quote;
 #[cfg(feature = "pat")]
 #[allow(missing_docs)]
 pub mod pat;
@@ -755,6 +759,14 @@ pub mod tokens;
 pub use tokens::{fold, rewrite, Tokens, P};
 #[cfg(feature = "types")]
 pub mod ty;
+
+/// Re-exports the `parse_quote!` macros expand to.
+#[cfg(feature = "parse-quote")]
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::parse_quote::parse_quote;
+    pub use quote;
+}
 
 /// Helpers shared by the unit tests in this crate.
 #[cfg(test)]

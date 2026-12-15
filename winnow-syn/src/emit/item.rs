@@ -4,7 +4,7 @@ use super::*;
 use crate::derive::{Data, DeriveInput, Fields};
 use crate::item::{
     FnArg, FnBody, FnItem, ForeignItem, ForeignItemKind, Item, ItemKind, MacroItem, ModContent,
-    Safety, Signature, StaticItem, TypeItem, UseKind, UsePath, UseTree,
+    Receiver, Safety, Signature, StaticItem, TypeItem, UseKind, UsePath, UseTree,
 };
 use proc_macro2::Group;
 
@@ -15,6 +15,32 @@ pub fn item_tokens(item: &Item) -> TokenStream {
     let defaultness = item.defaultness.map(|span| Ident::new("default", span));
     let body = kind_tokens(&item.kind, item.span);
     quote! { #(#attrs)* #vis #defaultness #body }
+}
+
+impl ToTokens for Receiver {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        let attrs = &self.attrs;
+        tokens.extend(quote! { #(#attrs)* });
+        if let Some((ampersand, lifetime)) = &self.reference {
+            tokens.extend(punct_tokens('&', *ampersand));
+            if let Some(lifetime) = lifetime {
+                tokens.extend(lifetime_tokens(lifetime));
+            }
+        }
+        if let Some(mutability) = self.mutability {
+            tokens.extend(std::iter::once(TokenTree::Ident(Ident::new(
+                "mut", mutability,
+            ))));
+        }
+        tokens.extend(std::iter::once(TokenTree::Ident(Ident::new(
+            "self",
+            self.self_span,
+        ))));
+        if let Some(ty) = &self.ty {
+            tokens.extend(punct_tokens(':', self.self_span));
+            tokens.extend(type_tokens(ty));
+        }
+    }
 }
 
 impl ToTokens for Item {
@@ -169,21 +195,7 @@ fn signature_tokens(sig: &Signature, span: Span) -> TokenStream {
     let (fn_kw, ident) = (Ident::new("fn", span), &sig.ident);
     let (params, where_clause) = generics_tokens(&sig.generics);
     let inputs = sig.inputs.iter().map(|arg| match arg {
-        FnArg::Receiver(r) => {
-            let attrs = &r.attrs;
-            let reference = r.reference.as_ref().map(|(amp, lifetime)| {
-                let amp = punct_tokens('&', *amp);
-                let lifetime = lifetime.as_ref().map(lifetime_tokens);
-                quote! { #amp #lifetime }
-            });
-            let mutability = r.mutability.map(|span| Ident::new("mut", span));
-            let self_kw = Ident::new("self", r.self_span);
-            let ty = r.ty.as_ref().map(|ty| {
-                let ty = type_tokens(ty);
-                quote! { : #ty }
-            });
-            quote! { #(#attrs)* #reference #mutability #self_kw #ty }
-        }
+        FnArg::Receiver(r) => r.to_token_stream(),
         FnArg::Typed(arg) => {
             let (attrs, pat, ty) = (&arg.attrs, &arg.pat_tokens, type_tokens(&arg.ty));
             quote! { #(#attrs)* #pat : #ty }
@@ -307,9 +319,17 @@ fn fields_tokens(fields: &Fields) -> TokenStream {
 fn generics_tokens(g: &Generics) -> (TokenStream, TokenStream) {
     let lifetimes = lifetime_names(Some(g));
     let params = g.params.iter().map(|param| match param {
-        GenericParam::Lifetime { attrs, ident } => {
+        GenericParam::Lifetime {
+            attrs,
+            ident,
+            bounds,
+        } => {
             let lifetime = lifetime_tokens(ident);
-            quote! { #(#attrs)* #lifetime }
+            let bounds = (!bounds.is_empty()).then(|| {
+                let bounds = bounds.iter().map(|b| bound_tokens(b, &lifetimes));
+                quote! { : #(#bounds)+* }
+            });
+            quote! { #(#attrs)* #lifetime #bounds }
         }
         GenericParam::Type {
             attrs,
@@ -352,6 +372,27 @@ fn generics_tokens(g: &Generics) -> (TokenStream, TokenStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receivers_emit_their_parts() {
+        let item = crate::item::parse_item_stream(
+            "fn f(&'a mut self, self: Box<Self>) {}".parse().unwrap(),
+        )
+        .unwrap();
+        let ItemKind::Fn(function) = item.kind else {
+            panic!("expected a function")
+        };
+        let emitted: Vec<String> = function
+            .sig
+            .inputs
+            .iter()
+            .map(|arg| match arg {
+                FnArg::Receiver(receiver) => receiver.to_token_stream().to_string(),
+                _ => panic!("expected a receiver"),
+            })
+            .collect();
+        assert_eq!(emitted, ["& 'a mut self", "self : Box < Self >"]);
+    }
 
     #[test]
     fn items_are_emitted_as_written() {

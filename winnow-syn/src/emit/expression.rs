@@ -12,12 +12,7 @@ fn op_tokens(op: &str) -> TokenStream {
 }
 
 pub(super) fn member_tokens(member: &Member) -> TokenStream {
-    match member {
-        Member::Named(ident) => std::iter::once(TokenTree::Ident(ident.clone())).collect(),
-        Member::Unnamed { index, .. } => {
-            std::iter::once(TokenTree::Literal(index.clone())).collect()
-        }
-    }
+    member.to_token_stream()
 }
 
 fn label_tokens(label: &Label) -> TokenStream {
@@ -139,8 +134,15 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             with_nul.push(0);
             match CStr::from_bytes_with_nul(&with_nul) {
                 Ok(cstr) => literal_tokens(Literal::c_string(cstr), *span),
-                // Interior NULs cannot appear in a valid C-string literal.
-                Err(_) => TokenStream::new(),
+                // Interior NULs cannot appear in a valid C-string literal, and
+                // dropping the literal would lose it from the generated code.
+                // Report it where the literal was instead.
+                Err(_) => {
+                    let message = Literal::string(&format!(
+                        "C string literal contains an interior NUL: {bytes:?}"
+                    ));
+                    quote_spanned! { *span=> compile_error! { #message } }
+                }
             }
         }
         Expr::Lit(Lit::Int(s) | Lit::Float(s) | Lit::Char(s)) => {
@@ -415,5 +417,19 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
 impl ToTokens for Expr {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         tokens.extend(expr_tokens(self));
+    }
+}
+
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        super::identity_tokens(self) == super::identity_tokens(other)
+    }
+}
+
+impl Eq for Expr {}
+
+impl std::hash::Hash for Expr {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        super::identity_hash(self, state);
     }
 }

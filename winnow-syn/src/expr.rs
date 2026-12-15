@@ -7,6 +7,7 @@
 //! `expr_control` owns blocks, closures and control flow.
 
 pub use crate::lit::unquote;
+pub use crate::member::{Index, Member};
 use crate::path::{GenericArgs, Path};
 use crate::ty::Type;
 use crate::*;
@@ -192,29 +193,6 @@ impl RangeOp {
         match self {
             RangeOp::HalfOpen => "..",
             RangeOp::Inclusive => "..=",
-        }
-    }
-}
-
-/// A field name: `foo.0` keeps the literal and its span.
-#[derive(Debug, Clone)]
-pub enum Member {
-    Named(Ident),
-    Unnamed { index: Literal, span: Span },
-}
-
-impl Member {
-    pub fn as_ident(&self) -> Option<&Ident> {
-        match self {
-            Member::Named(i) => Some(i),
-            _ => None,
-        }
-    }
-
-    pub fn span(&self) -> Span {
-        match self {
-            Member::Named(i) => i.span(),
-            Member::Unnamed { span, .. } => *span,
         }
     }
 }

@@ -23,7 +23,8 @@ derive = ["generics", "attrs"]
 pat = ["expr"]
 item = ["pat", "meta", "derive"]
 diagnostics = ["winnow/parser"]
-full = ["derive", "meta", "pat", "item", "diagnostics", "attr-values"]
+parse-quote = []
+full = ["derive", "meta", "pat", "item", "diagnostics", "attr-values", "parse-quote"]
 
 [dependencies]
 winnow = { version = "=1.0.5", default-features = false, features = ["std", "parser"] }

@@ -8,6 +8,9 @@ use crate::path::{GenericArg, Path};
 use crate::*;
 
 /// A type.  Lifetimes are stored without their `'`.
+///
+/// Equality and hashing compare the emitted token text, so spans and source
+/// whitespace do not matter.
 #[derive(Debug, Clone)]
 pub enum Type {
     /// `a::B<C>`, or the qualified `<T as Trait>::Assoc`.
@@ -52,15 +55,17 @@ pub enum Type {
         /// What is inside that group.
         args: TokenStream,
     },
-    /// `unsafe extern "C" fn(A) -> B`.  Parameter names are dropped: they are
-    /// not part of the type.
+    /// `unsafe extern "C" fn(A) -> B`.  A named parameter (`x: A`) keeps both
+    /// its name and its parsed type in [`BareFnArg`]; a named `...`
+    /// (`args: ...`) is an ordinary input, so `variadic` only records a bare
+    /// `...`.
     BareFn {
         /// Whether it is `unsafe`.
         unsafety: bool,
         /// The `extern`, if written.
         abi: Option<FnAbi>,
-        /// The parameter types.
-        inputs: Vec<Type>,
+        /// The parameters.
+        inputs: Vec<BareFnArg>,
         /// A last C-variadic `...`, as in `extern "C" fn(*const u8, ...)`.
         variadic: bool,
         /// The type after `->`.
@@ -116,6 +121,35 @@ pub struct FnAbi {
     pub name: Option<Literal>,
 }
 
+/// A parameter of a fn pointer: `T`, or `x: T` with its name.
+///
+/// syn 3's `NamedArg`, without attributes.
+#[derive(Debug, Clone)]
+pub struct BareFnArg {
+    /// The parameter name, if one is written.
+    pub name: Option<Ident>,
+    /// The `:` after the name; `None` exactly when [`Self::name`] is.
+    pub colon: Option<Span>,
+    /// The parameter type.
+    pub ty: Type,
+}
+
+impl BareFnArg {
+    fn collect_idents(&self, out: &mut Vec<Ident>) {
+        if let Some(name) = &self.name {
+            out.push(name.clone());
+        }
+        self.ty.collect_idents(out);
+    }
+
+    /// The span of the name, or of the type when there is none.
+    pub fn span(&self) -> Span {
+        self.name
+            .as_ref()
+            .map_or_else(|| self.ty.span(), Ident::span)
+    }
+}
+
 impl Type {
     /// Every identifier in the type, lifetimes included, to find which type parameters it uses.
     pub fn idents(&self) -> Vec<Ident> {
@@ -156,8 +190,8 @@ impl Type {
                 }
             }
             Type::BareFn { inputs, output, .. } => {
-                for ty in inputs {
-                    ty.collect_idents(out);
+                for arg in inputs {
+                    arg.collect_idents(out);
                 }
                 if let Some(out_ty) = output {
                     out_ty.collect_idents(out);
@@ -209,7 +243,11 @@ impl Type {
             Type::Tuple(tys) | Type::TraitObject { bounds: tys, .. } | Type::ImplTrait(tys) => {
                 tys.first().map(Type::span).unwrap_or_else(Span::call_site)
             }
-            Type::BareFn { inputs, .. } | Type::TraitFn { inputs, .. } => inputs
+            Type::BareFn { inputs, .. } => inputs
+                .first()
+                .map(BareFnArg::span)
+                .unwrap_or_else(Span::call_site),
+            Type::TraitFn { inputs, .. } => inputs
                 .first()
                 .map(Type::span)
                 .unwrap_or_else(Span::call_site),
@@ -355,7 +393,7 @@ fn comma_separated_types(input: &mut Input<'_>) -> Result<Vec<Type>> {
 }
 
 /// The parameters of a fn pointer, each may be named (`x: u8`), and whether a `...` ends them.
-fn bare_fn_params(input: &mut Input<'_>) -> Result<(Vec<Type>, bool)> {
+fn bare_fn_params(input: &mut Input<'_>) -> Result<(Vec<BareFnArg>, bool)> {
     let mut out = Vec::new();
     let mut variadic = false;
     for part in split_commas(input) {
@@ -366,11 +404,21 @@ fn bare_fn_params(input: &mut Input<'_>) -> Result<(Vec<Type>, bool)> {
         if variadic {
             return Err(SpanError::at(&part, "`)` after `...`"));
         }
-        if let [TokenTree::Ident(_), colon, rest @ ..] = part {
+        if let [TokenTree::Ident(name), colon, rest @ ..] = part {
             // `x: T` and `x: ::a::T`, but not the path `x::T`.
             let colons = rest.iter().take_while(|tt| is_punct(tt, ':')).count();
             if is_punct(colon, ':') && colons != 1 {
-                part = rest;
+                let mut rest: Input<'_> = rest;
+                let ty = ty(&mut rest)?;
+                if !rest.is_empty() {
+                    return Err(SpanError::at(&rest, "`,`"));
+                }
+                out.push(BareFnArg {
+                    name: Some(name.clone()),
+                    colon: Some(colon.span()),
+                    ty,
+                });
+                continue;
             }
         }
         if let [a, b, c] = part {
@@ -379,10 +427,15 @@ fn bare_fn_params(input: &mut Input<'_>) -> Result<(Vec<Type>, bool)> {
                 continue;
             }
         }
-        out.push(ty(&mut part)?);
+        let ty = ty(&mut part)?;
         if !part.is_empty() {
             return Err(SpanError::at(&part, "`,`"));
         }
+        out.push(BareFnArg {
+            name: None,
+            colon: None,
+            ty,
+        });
     }
     *input = &[];
     Ok((out, variadic))
@@ -430,7 +483,9 @@ pub(crate) fn return_type(input: &mut Input<'_>) -> Result<Option<Box<Type>>> {
 
 /// Parse an array-length expression into a small AST.
 pub fn parse_array_len(tokens: TokenStream) -> Result<ArrayLen> {
-    let parts: Vec<TokenTree> = tokens.into_iter().collect();
+    let parts: Vec<TokenTree> = crate::flatten_invisible_groups(tokens)
+        .into_iter()
+        .collect();
     array_len_from_slice(&parts)
 }
 
@@ -940,11 +995,34 @@ mod tests {
             "Box < dyn Iterator < Item : Copy > >",
         ] {
             let ty = parse_type(src.parse().unwrap()).unwrap();
-            assert!(!format!("{ty:?}").contains("Opaque"), "{src}: {ty:?}");
-            let want = src.replace("a : ", "").replace("args : ", "");
-            assert_eq!(crate::emit::type_tokens(&ty).to_string(), want, "{src}");
+            assert_eq!(crate::emit::type_tokens(&ty).to_string(), src, "{src}");
         }
         assert!(parse_type("extern \"C\" fn (... , u32)".parse().unwrap()).is_err());
+    }
+
+    #[test]
+    fn bare_fn_parameter_names_are_kept() {
+        for src in ["fn(x: u8, y: a::B) -> u8", "fn(_: u8, args: ...)"] {
+            let ty = parse_type(src.parse().unwrap()).unwrap();
+            let emitted = crate::emit::type_tokens(&ty).to_string();
+            assert_eq!(
+                emitted,
+                src.parse::<TokenStream>().unwrap().to_string(),
+                "{src}"
+            );
+        }
+
+        // A named parameter is a real node, not an opaque token run.
+        let ty = parse_type("fn(x: u8, y: a::B) -> u8".parse().unwrap()).unwrap();
+        let Type::BareFn { inputs, .. } = &ty else {
+            panic!("expected a fn pointer");
+        };
+        assert_eq!(inputs[0].name.as_ref().unwrap().to_string(), "x");
+        assert!(inputs[0].colon.is_some());
+        assert!(matches!(inputs[0].ty, Type::Path(_)));
+        assert_eq!(inputs[1].name.as_ref().unwrap().to_string(), "y");
+        assert!(matches!(inputs[1].ty, Type::Path(_)));
+        assert!(!format!("{ty:?}").contains("Opaque"));
     }
 
     #[test]
@@ -1149,5 +1227,48 @@ mod tests {
         let ty = parse_type("[u8; m!(N)]".parse().unwrap()).unwrap();
         assert!(matches!(ty.array_len(), Some(ArrayLen::Macro { .. })));
         assert_eq!(names(&ty), ["u8", "m", "N"]);
+    }
+
+    #[test]
+    fn invisible_groups_are_transparent() {
+        // `$t:ty` = `&'a mut usize` arrives as one invisible group.
+        let ty = parse_type(crate::test_support::invisible("&'a mut usize")).unwrap();
+        let Type::Ref {
+            lifetime,
+            mutable,
+            inner,
+        } = ty
+        else {
+            panic!("expected a reference, got {ty:?}")
+        };
+        // Lifetimes are stored without their `'`.
+        assert_eq!(lifetime.unwrap().to_string(), "a");
+        assert!(mutable);
+        assert!(matches!(*inner, Type::Path(_)));
+    }
+
+    #[test]
+    fn an_entry_point_splices_invisible_groups() {
+        // A `$e:expr` fragment arrives as one invisible group.
+        let len = parse_array_len(crate::test_support::invisible("N + 1")).unwrap();
+        assert!(matches!(len, ArrayLen::Binary { .. }));
+    }
+
+    #[test]
+    fn visible_groups_and_brace_bodies_stay_opaque() {
+        // A parenthesis group is still a tuple, not its first element.
+        let ty = parse_type("(u8, u16)".parse().unwrap()).unwrap();
+        assert!(matches!(ty, Type::Tuple(parts) if parts.len() == 2));
+
+        // An invisible group inside a brace group (a const-generic
+        // expression) is left for the expression parser that reads it.
+        let fragment = crate::test_support::invisible("N");
+        let ty = parse_type(quote::quote! { [u8; { #fragment }] }).unwrap();
+        match ty.array_len() {
+            Some(ArrayLen::ConstBlock(tokens)) => assert!(tokens
+                .into_iter()
+                .any(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::None))),
+            other => panic!("expected a const block, got {other:?}"),
+        }
     }
 }

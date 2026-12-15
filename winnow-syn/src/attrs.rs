@@ -10,8 +10,8 @@ use crate::grammar::{name, segments};
 pub use crate::lit::{unescape, unquote};
 use crate::tokens::{at, borrowed, eat, group, inside, next, parse_inside, Next, Tokens, P};
 use crate::{
-    parse_stream, token_vec, Angles, Delimiter, Group, Input, Result, SharedStr, Span, SpanError,
-    TokenStream, TokenTree,
+    parse_stream, token_vec, Angles, Delimiter, Group, Input, Literal, Result, SharedStr, Span,
+    SpanError, TokenStream, TokenTree,
 };
 use quote::ToTokens;
 use winnow::combinator::{alt, cut_err, dispatch, empty, eof, peek, preceded, terminated};
@@ -26,7 +26,8 @@ pub struct Attribute {
     pub path: SharedStr,
     /// The entries of `#[path(...)]`, read as [`MetaItem`]s; empty for other forms and other macros' attributes.
     pub meta: Vec<MetaItem>,
-    /// The whole attribute as it was written, from the `#`.
+    /// The whole attribute as it was written, from the `#`.  [`ToTokens`]
+    /// emits this, so a changed attribute replaces it.
     pub tokens: TokenStream,
     /// The `#`.
     pub span: Span,
@@ -34,6 +35,28 @@ pub struct Attribute {
     args: Option<Vec<TokenTree>>,
     /// The closing `)`, or the `]` without a list: where errors at the end point.
     close: Span,
+}
+
+impl Attribute {
+    /// The tokens inside the argument group of `#[path(...)]`.
+    ///
+    /// This is a view of the parsed attribute, not its source of truth: to
+    /// change it, replace [`Attribute::tokens`] with the rebuilt stream.
+    pub fn args(&self) -> Option<&[TokenTree]> {
+        self.args.as_deref()
+    }
+
+    /// The tokens inside the argument group, as a stream.
+    pub fn args_tokens(&self) -> Option<TokenStream> {
+        self.args
+            .as_ref()
+            .map(|args| args.iter().cloned().collect())
+    }
+
+    /// The closing `)`, or the `]` of an attribute without a list.
+    pub fn close_span(&self) -> Span {
+        self.close
+    }
 }
 
 /// Emits the attribute as it was written.
@@ -458,16 +481,23 @@ pub fn meta_list(input: &mut Input<'_>) -> Result<Vec<MetaItem>> {
 }
 
 /// The tokens inside `#[...]`.  A `$meta:meta` fragment wraps all of them in
-/// one invisible group.
+/// one invisible group, and a `$path:path` fragment wraps the path: leading
+/// invisible groups are spliced so the header reads as written.  The argument
+/// group is left as it is: its values are kept for emission, where a
+/// fragment's group carries its precedence.
 fn attribute_body(group: &Group) -> Vec<TokenTree> {
-    let mut inner = token_vec(group.stream());
-    while let [TokenTree::Group(g)] = inner.as_slice() {
+    let inner = token_vec(group.stream());
+    let mut out = Vec::new();
+    let mut rest: &[TokenTree] = &inner;
+    while let [TokenTree::Group(g), tail @ ..] = rest {
         if g.delimiter() != Delimiter::None {
             break;
         }
-        inner = token_vec(g.stream());
+        out.extend(token_vec(g.stream()));
+        rest = tail;
     }
-    inner
+    out.extend_from_slice(rest);
+    out
 }
 
 /// The path as text: `a::b`, or `::a::b` as in `#[::core::prelude::v1::derive(Clone)]`.
@@ -563,6 +593,49 @@ pub fn attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
     })
 }
 
+/// Parses exactly one attribute and rejects anything after it.
+///
+/// This is [`attributes`] for a single attribute: `#[serde(rename = "x")]`
+/// parses, while a second attribute or any other token is an error.  Inner
+/// attributes (`#![...]`) are accepted, as they are there.
+///
+/// ```
+/// use winnow_syn::attrs::parse_attribute;
+///
+/// let attr = parse_attribute("#[serde(rename = \"x\")]".parse().unwrap()).unwrap();
+/// assert_eq!(attr.path, "serde");
+/// assert!(parse_attribute("#[a] #[b]".parse().unwrap()).is_err());
+/// assert!(parse_attribute("struct S;".parse().unwrap()).is_err());
+/// ```
+pub fn parse_attribute(tokens: TokenStream) -> Result<Attribute> {
+    parse_stream(tokens, |input| borrowed(input, attribute))
+}
+
+/// Builds a `#[doc = "..."]` attribute for `text`.
+///
+/// The string literal is made with [`Literal::string`], so quotes,
+/// backslashes and newlines in `text` are escaped, and [`Attribute::doc_text`]
+/// gives `text` back unchanged.
+///
+/// ```
+/// use winnow_syn::attrs::doc_attribute;
+///
+/// let text = "a \"quoted\" line\nand a second one";
+/// let attr = doc_attribute(text);
+/// assert!(attr.is_doc());
+/// assert_eq!(attr.doc_text().as_deref(), Some(text));
+/// ```
+///
+/// # Panics
+///
+/// The generated attribute always parses; a panic here would be a bug in the
+/// attribute grammar.
+pub fn doc_attribute(text: &str) -> Attribute {
+    let literal = Literal::string(text);
+    parse_attribute(quote::quote!(#[doc = #literal]))
+        .expect("BUG: a generated doc attribute is valid")
+}
+
 /// Leading attributes as Rust allows them: one whose arguments are not meta entries, such as
 /// `#[case(1, "x")]`, keeps an empty [`Attribute::meta`].
 #[cfg(feature = "types")]
@@ -643,6 +716,58 @@ mod tests {
     }
 
     #[test]
+    fn parse_attribute_reads_exactly_one() {
+        let attr = parse_attribute("#[serde(rename = \"x\")]".parse().unwrap()).unwrap();
+        assert_eq!(attr.path, "serde");
+        assert_eq!(attr.meta[0].value_str().as_deref(), Some("x"));
+
+        // An inner attribute is still an attribute.
+        assert_eq!(
+            parse_attribute("#![allow(dead_code)]".parse().unwrap())
+                .unwrap()
+                .path,
+            "allow"
+        );
+
+        // Leftovers are rejected, attribute or not.
+        for source in ["#[a] #[b]", "#[a] struct S;", "#[a] extra"] {
+            let error = parse_attribute(source.parse().unwrap()).unwrap_err();
+            assert_eq!(error.expected, "end of input", "{source}");
+        }
+
+        // Invalid input fails where it is malformed.
+        for source in ["struct S;", "#[a(b) c]", "a"] {
+            assert!(
+                parse_attribute(source.parse().unwrap()).is_err(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn doc_attribute_escapes_the_text() {
+        for text in [
+            "plain",
+            "a \"quoted\" word",
+            "a back\\slash",
+            "a\nnew line",
+            "a\ttab and \0 nul",
+            "",
+        ] {
+            let attr = doc_attribute(text);
+            assert_eq!(attr.path, "doc");
+            assert!(attr.is_doc());
+            assert_eq!(attr.doc_text().as_deref(), Some(text), "{text:?}");
+
+            // The literal is escaped, so the attribute parses back to the same text.
+            let reparsed = parse_attribute(quote::quote!(#attr)).unwrap();
+            assert_eq!(reparsed.doc_text().as_deref(), Some(text), "{text:?}");
+            // It is a normal string literal, not one holding a raw newline.
+            assert!(!reparsed.tokens.to_string().contains('\n'), "{text:?}");
+        }
+    }
+
+    #[test]
     fn each_form_of_an_entry_is_kept() {
         let source = "a, b = (1, 2).0, c = (x), d(x), e::f, ::g::h = 1";
         let items = deser_meta(source.parse().unwrap()).unwrap();
@@ -653,6 +778,32 @@ mod tests {
         let emitted = quote::quote!(#(#items),*);
         let expected: TokenStream = source.parse().unwrap();
         assert_eq!(emitted.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn arguments_and_close_span_are_reachable() {
+        let source = "#[a(b, c = 1)] #[d]";
+        let all = token_vec(source.parse().unwrap());
+        let attrs = attributes(&mut all.as_slice()).unwrap();
+        let attr = &attrs[0];
+        assert_eq!(attr.args().unwrap().len(), 5);
+        assert_eq!(attr.args_tokens().unwrap().to_string(), "b , c = 1");
+        assert_eq!(attr.close_span().source_text().as_deref(), Some(")"));
+        let attr = &attrs[1];
+        assert!(attr.args().is_none());
+        assert_eq!(attr.close_span().source_text().as_deref(), Some("]"));
+    }
+
+    #[test]
+    fn changing_an_attribute_goes_through_tokens() {
+        let all = token_vec("#[a(b)]".parse().unwrap());
+        let mut attrs = attributes(&mut all.as_slice()).unwrap();
+        let attr = &mut attrs[0];
+        let replacement: TokenStream = "#[a(c)]".parse().unwrap();
+        attr.tokens = replacement.clone();
+        assert_eq!(quote::quote!(#attr).to_string(), replacement.to_string());
+        // `args` still describes what was parsed; it is a view, not the source.
+        assert_eq!(attr.args_tokens().unwrap().to_string(), "b");
     }
 
     #[test]
@@ -1122,5 +1273,26 @@ mod tests {
             any_ident(&mut Tokens::new(&tokens)).unwrap().to_string(),
             "type"
         );
+    }
+
+    #[test]
+    fn invisible_groups_are_transparent() {
+        // `$path:path` around the attribute path.
+        let path = crate::test_support::invisible("serde");
+        let all = token_vec(quote::quote! { #[#path(rename = "x")] });
+        let mut input: Input<'_> = &all;
+        let attrs = attributes(&mut input).unwrap();
+        assert_eq!(attrs.len(), 1);
+        assert_eq!(attrs[0].path, "serde");
+        assert!(attrs[0].meta[0].path.is("rename"));
+        assert!(input.is_empty());
+
+        // `$meta:meta` wraps the whole body.
+        let meta = crate::test_support::invisible("serde(rename = \"x\")");
+        let all = token_vec(quote::quote! { #[#meta] });
+        let mut input: Input<'_> = &all;
+        let attrs = attributes(&mut input).unwrap();
+        assert_eq!(attrs[0].path, "serde");
+        assert!(attrs[0].meta[0].path.is("rename"));
     }
 }

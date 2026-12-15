@@ -125,17 +125,79 @@ pub fn parens<'t, T>(
     inside(Delimiter::Parenthesis, "`)`", inner)
 }
 
-/// A string literal, raw or not, unescaped.
-pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
+/// A string literal, with its token, decoded value, suffix and span.
+#[derive(Debug, Clone)]
+pub struct LitStr {
+    token: Literal,
+    value: SharedStr,
+    suffix: SharedStr,
+    span: Span,
+}
+
+impl LitStr {
+    /// A new string literal token for `value`, at `span`.
+    pub fn new(value: impl Into<SharedStr>, span: Span) -> Self {
+        let value = value.into();
+        let mut token = Literal::string(&value);
+        token.set_span(span);
+        Self {
+            token,
+            value,
+            suffix: SharedStr::Borrowed(""),
+            span,
+        }
+    }
+
+    /// The token as written, raw or escaped.
+    pub fn token(&self) -> &Literal {
+        &self.token
+    }
+
+    /// The decoded value.
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    /// The suffix, empty without one.
+    pub fn suffix(&self) -> &str {
+        &self.suffix
+    }
+
+    /// The span of the literal.
+    pub fn span(&self) -> Span {
+        self.span
+    }
+}
+
+impl ToTokens for LitStr {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        self.token.to_tokens(tokens);
+    }
+}
+
+/// A string literal, keeping its token, suffix and span.
+pub fn lit_str_token(input: &mut Tokens<'_>) -> Result<LitStr> {
     any.verify_map(|token: &TokenTree| match token {
         TokenTree::Literal(literal) => {
             let text = literal.to_string();
-            crate::lit::unquote_text(&text[..text.len() - quoted_suffix(&text).len()])
+            let suffix = quoted_suffix(&text);
+            let value = crate::lit::unquote_text(&text[..text.len() - suffix.len()])?;
+            Some(LitStr {
+                token: literal.clone(),
+                value,
+                suffix: SharedStr::Owned(suffix.to_owned()),
+                span: literal.span(),
+            })
         }
         _ => None,
     })
     .context("a string")
     .parse_next(input)
+}
+
+/// A string literal, raw or not, unescaped.
+pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
+    lit_str_token.map(|lit| lit.value).parse_next(input)
 }
 
 /// A `{ ... }` group whose contents are all read by `inner`.
@@ -424,6 +486,8 @@ pub fn lit_char(input: &mut Tokens<'_>) -> Result<char> {
 pub enum Lit {
     /// A string literal, decoded.
     Str {
+        /// The token as written.
+        token: Literal,
         /// The decoded text.
         value: SharedStr,
         /// The suffix, empty without one.
@@ -433,6 +497,8 @@ pub enum Lit {
     },
     /// A character literal, decoded.
     Char {
+        /// The token as written.
+        token: Literal,
         /// The decoded character.
         value: char,
         /// The suffix, empty without one.
@@ -480,6 +546,26 @@ impl Lit {
     }
 }
 
+impl ToTokens for LitInt {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        self.token.to_tokens(tokens);
+    }
+}
+
+impl ToTokens for Lit {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        match self {
+            Lit::Str { token, .. } | Lit::Char { token, .. } | Lit::Other { token, .. } => {
+                token.to_tokens(tokens)
+            }
+            Lit::Int(int) => int.to_tokens(tokens),
+            Lit::Bool { value, span } => {
+                Ident::new(if *value { "true" } else { "false" }, *span).to_tokens(tokens)
+            }
+        }
+    }
+}
+
 /// Any literal, or `true`/`false`. A leading `-` is not part of a literal and
 /// is rejected, where syn's `Lit` accepts it.
 pub fn lit(input: &mut Tokens<'_>) -> Result<Lit> {
@@ -510,6 +596,7 @@ fn literal_lit(literal: &Literal) -> Option<Lit> {
     }
     if let Some(value) = unquote_char(&TokenTree::from(literal.clone()).into()) {
         return Some(Lit::Char {
+            token: literal.clone(),
             value,
             suffix: SharedStr::Owned(quoted_suffix(&text).to_owned()),
             span: literal.span(),
@@ -517,6 +604,7 @@ fn literal_lit(literal: &Literal) -> Option<Lit> {
     }
     if let Some(value) = crate::lit::unquote_text(&text) {
         return Some(Lit::Str {
+            token: literal.clone(),
             value,
             suffix: SharedStr::Owned(quoted_suffix(&text).to_owned()),
             span: literal.span(),
@@ -653,6 +741,51 @@ mod tests {
                 .ok()
                 .map(|lit| lit.value());
             assert_eq!(ours.as_deref(), theirs.as_deref(), "{text}");
+        }
+    }
+
+    #[test]
+    fn lit_str_keeps_value_suffix_and_token() {
+        for (text, value, suffix) in [
+            ("\"a\\n\"", "a\n", ""),
+            ("r#\"a\"#", "a", ""),
+            ("\"a\"sfx", "a", "sfx"),
+            ("r\"a\"suffix", "a", "suffix"),
+        ] {
+            let toks = tokens(text);
+            let lit = lit_str_token(&mut Tokens::new(&toks)).unwrap();
+            assert_eq!(lit.value(), value, "{text}");
+            assert_eq!(lit.suffix(), suffix, "{text}");
+            assert_eq!(lit.to_token_stream().to_string(), lit.token().to_string());
+        }
+    }
+
+    #[test]
+    fn lit_str_new_builds_a_token() {
+        let lit = LitStr::new("a\nb", Span::call_site());
+        assert_eq!(lit.value(), "a\nb");
+        assert_eq!(lit.suffix(), "");
+        let toks = token_vec(lit.to_token_stream());
+        assert_eq!(
+            lit_str_token(&mut Tokens::new(&toks)).unwrap().value(),
+            "a\nb"
+        );
+    }
+
+    #[test]
+    fn lit_reemits_what_it_read() {
+        for text in [
+            "\"a\\n\"", "r#\"a\"#", "'x'", "'\\n'", "1u8", "0xff", "1.5", "b\"x\"", "true", "false",
+        ] {
+            let toks = tokens(text);
+            let parsed = lit(&mut Tokens::new(&toks)).unwrap();
+            let emitted = parsed.to_token_stream();
+            let again = lit(&mut Tokens::new(&token_vec(emitted.clone()))).unwrap();
+            assert_eq!(
+                again.to_token_stream().to_string(),
+                emitted.to_string(),
+                "{text}"
+            );
         }
     }
 
