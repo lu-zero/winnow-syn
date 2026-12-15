@@ -12,6 +12,7 @@ default:
 check:
     cargo fmt --all --check
     cargo test --workspace
+    cargo test -p winnow-syn --features meta-derive
     cargo fmt --all --check --manifest-path ports/Cargo.toml
     cargo test --locked --manifest-path ports/Cargo.toml --workspace
     cargo check --locked --manifest-path bench/Cargo.toml --workspace

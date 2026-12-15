@@ -13,6 +13,13 @@ use crate::attrs::{
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 
+#[cfg(feature = "meta-derive")]
+mod config;
+
+/// The `meta-derive` configuration layer.
+#[cfg(feature = "meta-derive")]
+pub use config::*;
+
 /// `#` vs `#!`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttrStyle {
@@ -82,6 +89,19 @@ impl MetaValue {
         }
     }
 
+    /// The value as one typed literal, when it is exactly one.
+    pub fn lit(&self) -> Option<crate::grammar::Lit> {
+        let tokens = token_vec(self.tokens.clone());
+        let mut input = crate::Tokens::new(&tokens);
+        let lit = crate::grammar::lit(&mut input).ok()?;
+        input.is_empty().then_some(lit)
+    }
+
+    /// Reads the value as `T`, when it has that shape.
+    pub fn from_meta<T: FromMeta>(&self) -> Option<T> {
+        T::from_meta(self)
+    }
+
     pub fn span(&self) -> Span {
         self.tokens
             .clone()
@@ -94,6 +114,136 @@ impl MetaValue {
     /// Span covering every token of the value, not just the first one.
     pub fn full_span(&self) -> Span {
         crate::attrs::span_over(&token_vec(self.tokens.clone()))
+    }
+}
+
+/// A type that can be read from a [`MetaValue`] or a [`NestedMeta`].
+///
+/// The base method converts a bare value, and defaults to `None` for a type
+/// that only reads words or lists.  With `meta-derive`, the trait also has
+/// [`from_nested_meta`](FromMeta::from_nested_meta), which dispatches on a whole
+/// entry, and [`from_none`](FromMeta::from_none), [`from_word`](FromMeta::from_word),
+/// [`from_list`](FromMeta::from_list) and [`from_value`](FromMeta::from_value) to override.
+pub trait FromMeta: Sized {
+    /// The value, when it has the right shape.
+    ///
+    /// The default is `None`, for types that only read words or lists.
+    fn from_meta(_value: &MetaValue) -> Option<Self> {
+        None
+    }
+
+    /// The fallback for an absent entry (darling's `from_none`).
+    #[cfg(feature = "meta-derive")]
+    fn from_none() -> Option<Self> {
+        None
+    }
+
+    /// Parses one whole nested meta entry (`flag`, `key = value` or
+    /// `key(...)`), dispatching on its kind and attaching its span to errors.
+    #[cfg(feature = "meta-derive")]
+    fn from_nested_meta(meta: &NestedMeta) -> std::result::Result<Self, ConfigError> {
+        let result = match &meta.kind {
+            NestedMetaKind::Flag => Self::from_word(),
+            NestedMetaKind::Value(value) => Self::from_value(value),
+            NestedMetaKind::List(items) => Self::from_list(items),
+            NestedMetaKind::WherePredicates(_) | NestedMetaKind::Opaque(_) => {
+                Err(ConfigError::unsupported_format("meta"))
+            }
+        };
+        result.map_err(|error| error.with_span_span(meta.full_span))
+    }
+
+    /// Parses a bare word such as `into` in `#[builder(into)]`.
+    #[cfg(feature = "meta-derive")]
+    fn from_word() -> std::result::Result<Self, ConfigError> {
+        Err(ConfigError::unsupported_format("word"))
+    }
+
+    /// Parses the entries of `key(...)`.
+    #[cfg(feature = "meta-derive")]
+    fn from_list(items: &[NestedMeta]) -> std::result::Result<Self, ConfigError> {
+        let _ = items;
+        Err(ConfigError::unsupported_format("list"))
+    }
+
+    /// Parses `key = value`.
+    #[cfg(feature = "meta-derive")]
+    fn from_value(value: &MetaValue) -> std::result::Result<Self, ConfigError> {
+        let _ = value;
+        Err(ConfigError::unexpected_type("value"))
+    }
+}
+
+impl FromMeta for crate::grammar::Lit {
+    fn from_meta(value: &MetaValue) -> Option<Self> {
+        value.lit()
+    }
+}
+
+impl FromMeta for Ident {
+    fn from_meta(value: &MetaValue) -> Option<Self> {
+        match token_vec(value.tokens.clone()).as_slice() {
+            [TokenTree::Ident(ident)] => Some(ident.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "meta-derive")]
+    fn from_value(value: &MetaValue) -> std::result::Result<Self, crate::meta::ConfigError> {
+        if let Some(text) = value.as_str() {
+            let not_an_ident = || {
+                crate::meta::ConfigError::custom(format!("`{text}` is not an identifier"))
+                    .with_span_span(value.span())
+            };
+            let tokens = text.parse::<TokenStream>().map_err(|_| not_an_ident())?;
+            let mut tokens = tokens.into_iter();
+            return match (tokens.next(), tokens.next()) {
+                (Some(TokenTree::Ident(mut ident)), None) => {
+                    ident.set_span(value.span());
+                    Ok(ident)
+                }
+                _ => Err(not_an_ident()),
+            };
+        }
+        <Self as FromMeta>::from_meta(value).ok_or_else(|| {
+            crate::meta::ConfigError::unexpected_type("identifier").with_span_span(value.span())
+        })
+    }
+}
+
+#[cfg(feature = "derive")]
+impl FromMeta for crate::derive::Visibility {
+    fn from_meta(value: &MetaValue) -> Option<Self> {
+        Self::try_from(value.tokens.clone()).ok()
+    }
+
+    #[cfg(feature = "meta-derive")]
+    fn from_value(value: &MetaValue) -> std::result::Result<Self, crate::meta::ConfigError> {
+        let tokens = match value.as_str() {
+            Some(text) => text.parse::<TokenStream>().map_err(|_| {
+                crate::meta::ConfigError::custom(format!("`{text}` is not a visibility"))
+                    .with_span_span(value.span())
+            })?,
+            None => value.tokens.clone(),
+        };
+        Self::try_from(tokens).map_err(crate::meta::ConfigError::from)
+    }
+}
+
+#[cfg(feature = "expr")]
+impl FromMeta for crate::expr::Expr {
+    fn from_meta(value: &MetaValue) -> Option<Self> {
+        value
+            .as_expr()
+            .cloned()
+            .or_else(|| crate::expr::parse_expr(value.tokens.clone()).ok())
+    }
+
+    #[cfg(feature = "meta-derive")]
+    fn from_value(value: &MetaValue) -> std::result::Result<Self, crate::meta::ConfigError> {
+        <Self as FromMeta>::from_meta(value).ok_or_else(|| {
+            crate::meta::ConfigError::unexpected_type("expression").with_span_span(value.span())
+        })
     }
 }
 
@@ -510,6 +660,16 @@ impl NestedMeta {
         }
     }
 
+    /// The value as one typed literal, when it is exactly one.
+    pub fn lit(&self) -> Option<crate::grammar::Lit> {
+        self.value().and_then(MetaValue::lit)
+    }
+
+    /// Reads the value as `T`, when it has that shape.
+    pub fn from_meta<T: FromMeta>(&self) -> Option<T> {
+        self.value().and_then(T::from_meta)
+    }
+
     pub fn value_str(&self) -> Option<&str> {
         self.value().and_then(MetaValue::as_str)
     }
@@ -642,6 +802,46 @@ pub fn nested_meta_list(input: &mut Input<'_>) -> Result<Vec<NestedMeta>> {
 /// Parse a standalone nested meta list from a token stream.
 pub fn parse_nested_meta(tokens: TokenStream) -> Result<Vec<NestedMeta>> {
     parse_stream(tokens, nested_meta_list)
+}
+
+/// What a recovering meta parse read, and what it skipped.
+#[derive(Debug, Clone, Default)]
+pub struct RecoveredMeta {
+    /// The entries that parsed.
+    pub entries: Vec<NestedMeta>,
+    /// The errors of the entries that were skipped, with their spans.
+    pub errors: Vec<SpanError>,
+}
+
+/// Parse a nested meta list, skipping entries that do not parse instead of
+/// failing.  For IDE completion; [`parse_nested_meta`] stays strict.
+pub fn nested_meta_list_recovering(input: &mut Input<'_>) -> RecoveredMeta {
+    let mut out = RecoveredMeta::default();
+    while !input.is_empty() {
+        if first_is(input, ',') {
+            *input = &input[1..];
+            continue;
+        }
+        let start = *input;
+        match nested_meta(input) {
+            Ok(entry) => out.entries.push(entry),
+            Err(error) => {
+                out.errors.push(error);
+                *input = start;
+                let _ = raw_until_comma(input);
+                if first_is(input, ',') {
+                    *input = &input[1..];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// [`nested_meta_list_recovering`] on a whole token stream.
+pub fn parse_nested_meta_recovering(tokens: TokenStream) -> RecoveredMeta {
+    let tokens = crate::flatten_invisible_groups(tokens);
+    nested_meta_list_recovering(&mut token_vec(tokens).as_slice())
 }
 
 /// Parse a value up to the next top-level comma, deriving a typed view from
@@ -875,7 +1075,7 @@ pub fn cfg_predicate(input: &mut Input<'_>) -> Result<CfgPredicate> {
 /// Parse a standalone predicate token stream, falling back to `Opaque` rather
 /// than returning an error for syntax outside the cfg grammar.
 pub fn parse_cfg_predicate(tokens: TokenStream) -> CfgPredicate {
-    let all = token_vec(tokens.clone());
+    let all = token_vec(crate::flatten_invisible_groups(tokens.clone()));
     let mut input: Input<'_> = &all;
     match cfg_predicate(&mut input) {
         Ok(pred) if input.is_empty() => pred,
@@ -1193,6 +1393,63 @@ mod tests {
     }
 
     #[test]
+    fn values_have_typed_views() {
+        use crate::grammar::Lit;
+        let items = list("s = \"x\", c = 'y', i = 1u8, b = true, p = path, e = 1 + 2");
+        assert!(matches!(items[0].lit(), Some(Lit::Str { .. })));
+        assert!(matches!(items[1].lit(), Some(Lit::Char { .. })));
+        assert!(matches!(items[2].lit(), Some(Lit::Int(_))));
+        assert!(matches!(
+            items[3].lit(),
+            Some(Lit::Bool { value: true, .. })
+        ));
+        assert!(items[4].lit().is_none());
+        assert!(items[5].lit().is_none());
+
+        let ident: Ident = items[4].from_meta().unwrap();
+        assert_eq!(ident.to_string(), "path");
+        let lit: Lit = items[2].from_meta().unwrap();
+        assert!(matches!(lit, Lit::Int(_)));
+
+        #[cfg(feature = "expr")]
+        {
+            let expr: crate::expr::Expr = items[5].from_meta().unwrap();
+            assert!(matches!(expr, crate::expr::Expr::Binary { .. }), "{expr:?}");
+        }
+
+        #[cfg(feature = "derive")]
+        {
+            let items = list("v = pub(crate)");
+            let vis: crate::derive::Visibility = items[0].from_meta().unwrap();
+            assert!(vis.is_restricted());
+            assert_eq!(vis.path.unwrap().idents()[0].to_string(), "crate");
+        }
+    }
+
+    #[cfg(feature = "meta-derive")]
+    #[test]
+    fn a_string_value_must_lex_as_the_type_it_claims() {
+        let items = list("name = \"3x\", vis = \"\\\\\"");
+        assert!(<Ident as FromMeta>::from_nested_meta(&items[0]).is_err());
+        #[cfg(feature = "derive")]
+        assert!(<crate::derive::Visibility as FromMeta>::from_nested_meta(&items[1]).is_err());
+    }
+
+    #[test]
+    fn recovering_keeps_valid_entries() {
+        let source = "a, = 3, b(c), d = 1, [what]";
+        assert!(parse_nested_meta(source.parse().unwrap()).is_err());
+        let recovered = parse_nested_meta_recovering(source.parse().unwrap());
+        let names: Vec<String> = recovered
+            .entries
+            .iter()
+            .map(|entry| entry.path.to_string())
+            .collect();
+        assert_eq!(names, ["a", "b", "d"]);
+        assert_eq!(recovered.errors.len(), 2);
+    }
+
+    #[test]
     fn qualified_meta_paths() {
         let items = list("serde::rename = \"x\", ::a::b::flag");
         assert_eq!(items[0].path.to_string(), "serde::rename");
@@ -1495,5 +1752,16 @@ mod tests {
         let values = cursor.parse_terminated(MetaValueCursor::next_str).unwrap();
         assert_eq!(values, ["first", "second"]);
         assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn entry_points_splice_invisible_groups() {
+        // A `$m:meta` fragment arrives as one invisible group.
+        let recovered = parse_nested_meta_recovering(crate::test_support::invisible("a, b"));
+        assert_eq!(recovered.entries.len(), 2);
+        assert!(recovered.errors.is_empty());
+
+        let cfg = parse_cfg_predicate(crate::test_support::invisible("all(unix, test)"));
+        assert!(matches!(cfg.kind, CfgPredicateKind::All(_)));
     }
 }

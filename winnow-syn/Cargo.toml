@@ -16,6 +16,10 @@ attrs = ["grammar"]
 # Where an expression in an attribute ends, without parsing it.
 attr-values = ["attrs"]
 meta = ["attrs"]
+# The darling-style config layer on top of `meta`: typed `FromMeta` impls,
+# `FromAttributes`, `Flag`, `ConfigError` and `impl_from_meta!`.
+# Deliberately not part of `full`: most derives use the attribute grammars.
+meta-derive = ["meta", "types", "generics", "expr", "derive"]
 expr = ["winnow/parser", "types", "attrs"]
 types = ["winnow/parser", "attrs"]
 generics = ["types", "attrs"]
