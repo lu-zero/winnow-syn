@@ -1,0 +1,10 @@
+diff --git src/lib.rs src/lib.rs
+index c17edc8..806321d 100644
+--- src/lib.rs
++++ src/lib.rs
+@@ -1,4 +1,4 @@
+-#![doc = include_str!("../README.md")]
++#![doc = "bon-macros, built by the benchmark"]
+ #![expect(
+     clippy::redundant_pub_crate,
+     clippy::map_unwrap_or,

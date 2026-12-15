@@ -18,7 +18,7 @@ LIB = "derive_under_test"
 
 # What a case is built from.  Changes anywhere else cannot affect the results.
 BUILT_FROM = [
-    "Cargo.toml", "src", "ports", "compat/Cargo.toml", "compat/src",
+    "Cargo.toml", "winnow-syn", "ports", "winnow-syn-compat/Cargo.toml", "winnow-syn-compat/src",
     "bench/Cargo.toml", "bench/Cargo.lock", "bench/cases", "bench/checks", "bench/inputs",
     "bench/runtime", "bench/cases.py", "bench/run.py", "bench/wrapper.rs", "bench/expected.json",
 ]
@@ -48,6 +48,23 @@ SYN = dict(parser=("syn",), vendored=("syn-3.0.6",), reference=True)
 LIBRARY = dict(
     parser=("winnow", "winnow_syn"), vendored=tuple(WINNOW), local="winnow-syn", directory="ports"
 )
+# bon-macros parses with darling and formats with prettyplease, on the same syn.
+BON_SYN = dict(
+    parser=(
+        "darling", "darling_core", "darling_macro", "ident_case", "prettyplease", "strsim", "syn",
+    ),
+    vendored=(
+        "syn-3.0.6", "darling-0.24.1", "darling_core-0.24.1", "darling_macro-0.24.1",
+        "ident_case-1.0.1", "prettyplease-0.3.0", "strsim-0.11.1",
+    ),
+    reference=True,
+)
+BON_LIBRARY = dict(
+    parser=("ident_case", "winnow", "winnow_syn"),
+    vendored=(*WINNOW, "ident_case-1.0.1"),
+    local="winnow-syn",
+    directory="ports",
+)
 
 CASES = [
     Case("args-syn", "args", released="winnow-args-derive-0.6.5", **SYN),
@@ -58,6 +75,8 @@ CASES = [
     Case("thiserror-native", "thiserror", **LIBRARY),
     Case("miette-syn", "miette", released="miette-derive-7.6.0", **SYN),
     Case("miette-native", "miette", **LIBRARY),
+    Case("bon-syn", "bon", released="bon-macros-3.10.3", **BON_SYN),
+    Case("bon-native", "bon", **BON_LIBRARY),
     Case("probe-syn", "probe", **SYN),
     Case(
         "probe-compat", "probe", parser=("winnow", "winnow_syn_compat"),

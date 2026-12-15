@@ -569,6 +569,148 @@
      0.5414065520744771
     ]
    },
+   "bon-syn": {
+    "parser_cpu": [
+     5.303693999999999,
+     5.296397,
+     5.241213999999999,
+     5.233345,
+     5.260612,
+     5.230524000000001,
+     5.240473
+    ],
+    "derive_cpu": [
+     2.715353,
+     2.704003,
+     2.657707,
+     2.661742,
+     2.665105,
+     2.659056,
+     2.6527659999999997
+    ],
+    "clean_cpu": [
+     8.974956,
+     8.961144,
+     8.844141,
+     8.838567999999999,
+     8.865620999999999,
+     8.833901999999998,
+     8.85075
+    ],
+    "clean_wall": [
+     5.762079576961696,
+     5.780317815952003,
+     5.64634642470628,
+     5.634750534314662,
+     5.672974833287299,
+     5.646529087331146,
+     5.647584001068026
+    ],
+    "code_kib": [
+     3036.8125
+    ],
+    "stripped_kib": [
+     4646.125
+    ],
+    "expand_cpu": [
+     1.1325209999999999,
+     1.1333259999999998,
+     1.128193,
+     1.117465,
+     1.12381,
+     1.1343779999999999,
+     1.1388420000000001
+    ],
+    "rebuild_cpu": [
+     2.72845,
+     2.717829,
+     2.6713799999999996,
+     2.677758,
+     2.693877,
+     2.709854,
+     2.687945
+    ],
+    "rebuild_wall": [
+     1.965631065890193,
+     1.9563552453182638,
+     1.9172306340187788,
+     1.91812406713143,
+     1.9328893180936575,
+     1.9418403347954154,
+     1.9322789101861417
+    ]
+   },
+   "bon-native": {
+    "parser_cpu": [
+     2.417572,
+     2.423674,
+     2.402762,
+     2.363026,
+     2.381549,
+     2.384403,
+     2.375574
+    ],
+    "derive_cpu": [
+     2.199083,
+     2.2000569999999997,
+     2.151414,
+     2.150956,
+     2.1440829999999997,
+     2.1463929999999998,
+     2.171614
+    ],
+    "clean_cpu": [
+     5.460609000000001,
+     5.465589,
+     5.3876599999999994,
+     5.3419360000000005,
+     5.355739000000001,
+     5.3636490000000006,
+     5.37924
+    ],
+    "clean_wall": [
+     3.5652965707704425,
+     3.565273270010948,
+     3.50015283934772,
+     3.4797144518233836,
+     3.4802439589984715,
+     3.4813531725667417,
+     3.4984585968777537
+    ],
+    "code_kib": [
+     2029.046875
+    ],
+    "stripped_kib": [
+     3116.34375
+    ],
+    "expand_cpu": [
+     1.034716,
+     1.036715,
+     1.019409,
+     1.018497,
+     1.019206,
+     1.0274629999999998,
+     1.0315489999999998
+    ],
+    "rebuild_cpu": [
+     2.2142589999999998,
+     2.225645,
+     2.1759079999999997,
+     2.186531,
+     2.1740850000000003,
+     2.2215819999999997,
+     2.184284
+    ],
+    "rebuild_wall": [
+     1.6041476428508759,
+     1.6142875351943076,
+     1.5634283903054893,
+     1.574500115122646,
+     1.5691362447105348,
+     1.6109320507384837,
+     1.5778625393286347
+    ]
+   },
    "probe-syn": {
     "parser_cpu": [
      0.520294,
@@ -1350,6 +1492,148 @@
      0.49113713996484876,
      0.4872552079614252,
      0.5053030489943922
+    ]
+   },
+   "bon-syn": {
+    "parser_cpu": [
+     5.184623,
+     5.1737079999999995,
+     5.1085899999999995,
+     5.146161,
+     5.110538,
+     5.138018,
+     5.118234999999999
+    ],
+    "derive_cpu": [
+     2.581135,
+     2.567377,
+     2.5268040000000003,
+     2.55124,
+     2.5362020000000003,
+     2.5369639999999998,
+     2.53436
+    ],
+    "clean_cpu": [
+     8.625767999999999,
+     8.603116,
+     8.481543,
+     8.549643,
+     8.499402,
+     8.522685999999998,
+     8.506471
+    ],
+    "clean_wall": [
+     5.6105605168268085,
+     5.581097152084112,
+     5.46027957322076,
+     5.521887558978051,
+     5.489098289981484,
+     5.499940671958029,
+     5.490833272226155
+    ],
+    "code_kib": [
+     2870.375
+    ],
+    "stripped_kib": [
+     4390.125
+    ],
+    "expand_cpu": [
+     1.096223,
+     1.0964369999999999,
+     1.087045,
+     1.078404,
+     1.084479,
+     1.08402,
+     1.087702
+    ],
+    "rebuild_cpu": [
+     2.617341,
+     2.6166959999999997,
+     2.570077,
+     2.586779,
+     2.5725879999999997,
+     2.590533,
+     2.5856399999999997
+    ],
+    "rebuild_wall": [
+     1.911358396988362,
+     1.89525688579306,
+     1.8572923499159515,
+     1.8699433556757867,
+     1.8589405119419098,
+     1.8742046910338104,
+     1.870024156756699
+    ]
+   },
+   "bon-native": {
+    "parser_cpu": [
+     2.3828270000000003,
+     2.375368,
+     2.345408,
+     2.339903,
+     2.329426,
+     2.354278,
+     2.34597
+    ],
+    "derive_cpu": [
+     2.101855,
+     2.111551,
+     2.083613,
+     2.09809,
+     2.076885,
+     2.095059,
+     2.081551
+    ],
+    "clean_cpu": [
+     5.2652220000000005,
+     5.263421999999999,
+     5.197642,
+     5.1962589999999995,
+     5.1701310000000005,
+     5.226243,
+     5.19027
+    ],
+    "clean_wall": [
+     3.4710652185603976,
+     3.4857043297961354,
+     3.4064881149679422,
+     3.43297736113891,
+     3.380208431277424,
+     3.434850165620446,
+     3.422930529806763
+    ],
+    "code_kib": [
+     1948.84375
+    ],
+    "stripped_kib": [
+     2988.34375
+    ],
+    "expand_cpu": [
+     1.018289,
+     1.0148469999999998,
+     0.9978119999999999,
+     0.9922279999999999,
+     0.993484,
+     0.9935499999999999,
+     1.002044
+    ],
+    "rebuild_cpu": [
+     2.148514,
+     2.1472700000000002,
+     2.100828,
+     2.111685,
+     2.118506,
+     2.1169930000000003,
+     2.1153340000000003
+    ],
+    "rebuild_wall": [
+     1.556978045962751,
+     1.5574101507663727,
+     1.5159615497104824,
+     1.5188089469447732,
+     1.5268827327527106,
+     1.5277874050661922,
+     1.5258625987917185
     ]
    },
    "probe-syn": {
@@ -2135,6 +2419,148 @@
      1.032278608996421
     ]
    },
+   "bon-syn": {
+    "parser_cpu": [
+     45.689161,
+     45.695778,
+     45.478846,
+     45.486441,
+     45.39967,
+     45.337204,
+     45.309036000000006
+    ],
+    "derive_cpu": [
+     33.572590000000005,
+     33.403527000000004,
+     33.344236,
+     33.38284899999999,
+     33.285745999999996,
+     33.221226,
+     33.233782
+    ],
+    "clean_cpu": [
+     81.645488,
+     81.487166,
+     81.18843399999999,
+     81.233677,
+     81.064553,
+     80.92242,
+     80.936558
+    ],
+    "clean_wall": [
+     14.707563532982022,
+     14.64829503884539,
+     14.618653751909733,
+     14.540994956623763,
+     14.538203799631447,
+     14.59000595798716,
+     14.52480688598007
+    ],
+    "code_kib": [
+     3823.671875
+    ],
+    "stripped_kib": [
+     5030.125
+    ],
+    "expand_cpu": [
+     0.737023,
+     0.729498,
+     0.7288239999999999,
+     0.732851,
+     0.7311709999999999,
+     0.742308,
+     0.72997
+    ],
+    "rebuild_cpu": [
+     33.551571,
+     33.385792,
+     33.410612,
+     33.37758,
+     33.445296000000006,
+     33.381896999999995,
+     33.265281
+    ],
+    "rebuild_wall": [
+     7.691865734755993,
+     7.62232136586681,
+     7.611595266032964,
+     7.593649172224104,
+     7.6160851451568305,
+     7.646986188367009,
+     7.586857803165913
+    ]
+   },
+   "bon-native": {
+    "parser_cpu": [
+     12.257732,
+     12.245977,
+     12.109316999999999,
+     12.181329,
+     12.182824000000002,
+     12.177087,
+     12.150539
+    ],
+    "derive_cpu": [
+     17.976217000000002,
+     17.888939,
+     17.918065,
+     17.921226,
+     17.910473,
+     17.983363999999998,
+     17.976217000000002
+    ],
+    "clean_cpu": [
+     32.554586,
+     32.420491,
+     32.289914,
+     32.359576,
+     32.349527,
+     32.400982,
+     32.391667
+    ],
+    "clean_wall": [
+     7.332750821951777,
+     7.241906895302236,
+     7.237090192269534,
+     7.248009993694723,
+     7.264858195092529,
+     7.247366946190596,
+     7.248334738891572
+    ],
+    "code_kib": [
+     1721.8125
+    ],
+    "stripped_kib": [
+     2412.34375
+    ],
+    "expand_cpu": [
+     0.736155,
+     0.728232,
+     0.730097,
+     0.7289869999999999,
+     0.731861,
+     0.74745,
+     0.738305
+    ],
+    "rebuild_cpu": [
+     18.101007,
+     17.919893,
+     17.901277999999998,
+     17.943697,
+     17.936752,
+     17.998371,
+     17.955507
+    ],
+    "rebuild_wall": [
+     3.804049130063504,
+     3.74181111715734,
+     3.7435258789919317,
+     3.7439429638907313,
+     3.730242026038468,
+     3.7932717096991837,
+     3.7775947647169232
+    ]
+   },
    "probe-syn": {
     "parser_cpu": [
      1.952948,
@@ -2360,6 +2786,8 @@
    "thiserror-native": "e9d7b8853fe9f6acbe3b962cf79ad8bc1cf5950e7905ccd4bef26fc0df21df83",
    "miette-syn": "edbfe815a72194f7e8b36861b8ab785ac920b4ee245a6faf2efcd83cfc51ed22",
    "miette-native": "dc69f57bb8792030d7d6ca9be9ae68317b059f89759f70677aadfdb2a0e8aaa0",
+   "bon-syn": "40d0dee0b421ec60ac05a3cfa65238ab1d988836ab3c974a3a6391ff795cb9ca",
+   "bon-native": "813b50fca2d5fc985db2624f6a5bd7769b1e2aa1061bbed661bb05b647d0a54a",
    "probe-syn": "a8fb9b2cb7148bbb0688df6a070f983ac8f7a500aabbfac220bcf7ab777c859c",
    "probe-compat": "38590b5c2a1351d2b7a02247f8e59993a903d780c42f78206c74fb2d92892991",
    "probe-native": "3972c2f3389b9aac773f4cb87334ad09c9c149bab82b96b33143f396fe0cb442"
@@ -2373,6 +2801,8 @@
    "thiserror-native": "ae47004315dd6a13401e0962aaecdbdaa68c8996b4cb85f3c6eeea919188da12",
    "miette-syn": "c2d614d7f1a4b53853b6d459e91b9113f7bc106dfde958b31f758ac49a9e00d1",
    "miette-native": "f71f9dd8dd365ae5126556fa910a596a5cb08185f2b20c363574fb7a20587322",
+   "bon-syn": "79ccdddcfcd3b6db5004d6439d354f9205da3ceb032f77bad8f19cb6bd1d16b9",
+   "bon-native": "3e3361ab49b33ebd9a7c5ecbb5a5b357e961164f4eb69607a707e0a54522bf7f",
    "probe-syn": "9c518e0067ee8939cc849808fc2c3856573ef7f247421a2612321c08e5d54812",
    "probe-compat": "3282bd05e5ce350adb9c1d3401e95d2bb161de6cb8913505f78a98dba4b4cd91",
    "probe-native": "773b2245d7ef7a03651aec9a6d5ca5373c0bf39ed07566eec23beec713ec458e"
@@ -2386,6 +2816,8 @@
    "thiserror-native": "36c4eb730a9c3850a80c0af8dc19ccd6b51f9e03121055df57f2b3aa0d779c6c",
    "miette-syn": "7943701fc540045d02bb8d0205b6e24a8516d962035af0e8ab87a643bac98a63",
    "miette-native": "4fb78131b403471ca19692540b3fe10462b67bd2ec765c21cabe987035e033c6",
+   "bon-syn": "a81cc2a015d469e439dc31bf95142d5dd0851d2f6180914e9ff6887b115efa47",
+   "bon-native": "8ed0af783932e6234e3440d2a31a65059d8a988780f972679b7104771ba9f8ad",
    "probe-syn": "89429226de7b8c7362f6f8b059a74ecd423d086d00d51712902255d22b03be6c",
    "probe-compat": "0c67665d801eafbeaf370132e151b88490169ecd96c10bec560d81d969248950",
    "probe-native": "863e19bd66eb07ce062419d7d278b94e5e424b25525f14cce34efa45ce22d235"
@@ -3095,6 +3527,253 @@
      "cfgs": []
     }
    ],
+   "bon-syn": [
+    {
+     "name": "ident_case",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "unicode_ident",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "strsim",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "proc_macro2",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": [
+      "proc_macro_span_file",
+      "proc_macro_span_location",
+      "wrap_proc_macro"
+     ]
+    },
+    {
+     "name": "quote",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "syn",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "clone-impls",
+      "default",
+      "derive",
+      "extra-traits",
+      "full",
+      "parsing",
+      "printing",
+      "proc-macro",
+      "visit",
+      "visit-mut"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "prettyplease",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "darling_core",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "strsim",
+      "suggestions"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "darling_macro",
+     "type": "proc-macro",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "darling",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "suggestions"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "derive_under_test",
+     "type": "proc-macro",
+     "edition": "2024",
+     "features": [
+      "default"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "app",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    }
+   ],
+   "bon-native": [
+    {
+     "name": "ident_case",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "unicode_ident",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "proc_macro2",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": [
+      "proc_macro_span_file",
+      "proc_macro_span_location",
+      "wrap_proc_macro"
+     ]
+    },
+    {
+     "name": "quote",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "winnow",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "alloc",
+      "parser",
+      "std"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "winnow_syn",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "attrs",
+      "derive",
+      "expr",
+      "generics",
+      "grammar",
+      "item",
+      "meta",
+      "parse-quote",
+      "pat",
+      "types"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "derive_under_test",
+     "type": "proc-macro",
+     "edition": "2024",
+     "features": [
+      "default"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "app",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    }
+   ],
    "probe-syn": [
     {
      "name": "unicode_ident",
@@ -4054,6 +4733,253 @@
      "cfgs": []
     }
    ],
+   "bon-syn": [
+    {
+     "name": "ident_case",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "unicode_ident",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "strsim",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "proc_macro2",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": [
+      "proc_macro_span_file",
+      "proc_macro_span_location",
+      "wrap_proc_macro"
+     ]
+    },
+    {
+     "name": "quote",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "syn",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "clone-impls",
+      "default",
+      "derive",
+      "extra-traits",
+      "full",
+      "parsing",
+      "printing",
+      "proc-macro",
+      "visit",
+      "visit-mut"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "prettyplease",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "darling_core",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "strsim",
+      "suggestions"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "darling_macro",
+     "type": "proc-macro",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "darling",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "suggestions"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "derive_under_test",
+     "type": "proc-macro",
+     "edition": "2024",
+     "features": [
+      "default"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "app",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    }
+   ],
+   "bon-native": [
+    {
+     "name": "ident_case",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "unicode_ident",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "proc_macro2",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": [
+      "proc_macro_span_file",
+      "proc_macro_span_location",
+      "wrap_proc_macro"
+     ]
+    },
+    {
+     "name": "quote",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "winnow",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "alloc",
+      "parser",
+      "std"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "winnow_syn",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "attrs",
+      "derive",
+      "expr",
+      "generics",
+      "grammar",
+      "item",
+      "meta",
+      "parse-quote",
+      "pat",
+      "types"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "derive_under_test",
+     "type": "proc-macro",
+     "edition": "2024",
+     "features": [
+      "default"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "app",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    }
+   ],
    "probe-syn": [
     {
      "name": "unicode_ident",
@@ -5003,6 +5929,253 @@
      "type": "proc-macro",
      "edition": "2021",
      "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "app",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    }
+   ],
+   "bon-syn": [
+    {
+     "name": "ident_case",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "unicode_ident",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "strsim",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "quote",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "proc_macro2",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": [
+      "proc_macro_span_file",
+      "proc_macro_span_location",
+      "wrap_proc_macro"
+     ]
+    },
+    {
+     "name": "syn",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "clone-impls",
+      "default",
+      "derive",
+      "extra-traits",
+      "full",
+      "parsing",
+      "printing",
+      "proc-macro",
+      "visit",
+      "visit-mut"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "prettyplease",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "darling_core",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "strsim",
+      "suggestions"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "darling_macro",
+     "type": "proc-macro",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "darling",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "suggestions"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "derive_under_test",
+     "type": "proc-macro",
+     "edition": "2024",
+     "features": [
+      "default"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "app",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    }
+   ],
+   "bon-native": [
+    {
+     "name": "ident_case",
+     "type": "lib",
+     "edition": "2015",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "unicode_ident",
+     "type": "lib",
+     "edition": "2021",
+     "features": [],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "build_script_build",
+     "type": "bin",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "winnow",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "alloc",
+      "parser",
+      "std"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "quote",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "proc_macro2",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "default",
+      "proc-macro"
+     ],
+     "cfgs": [
+      "proc_macro_span_file",
+      "proc_macro_span_location",
+      "wrap_proc_macro"
+     ]
+    },
+    {
+     "name": "winnow_syn",
+     "type": "lib",
+     "edition": "2021",
+     "features": [
+      "attrs",
+      "derive",
+      "expr",
+      "generics",
+      "grammar",
+      "item",
+      "meta",
+      "parse-quote",
+      "pat",
+      "types"
+     ],
+     "cfgs": []
+    },
+    {
+     "name": "derive_under_test",
+     "type": "proc-macro",
+     "edition": "2024",
+     "features": [
+      "default"
+     ],
      "cfgs": []
     },
     {
@@ -5289,6 +6462,14 @@
   "miette": [
    "Diagnostic"
   ],
+  "bon": [
+   "Builder",
+   "__privatize",
+   "bon",
+   "builder",
+   "map",
+   "set"
+  ],
   "probe": [
    "options"
   ]
@@ -5416,6 +6597,15 @@
     20.048828125
    ]
   },
+  "bon": {
+   "commit": "9dec68a97998843742b407e0cbb9bf88e5c12287",
+   "uncommitted": [],
+   "rounds": 7,
+   "load": [
+    2.3935546875,
+    5.5048828125
+   ]
+  },
   "probe": {
    "commit": "b78ff8f540984c9ea873d97544d598ea31575524",
    "uncommitted": [],
@@ -5494,6 +6684,29 @@
    "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d",
    "winnow-1.0.5": "dee58b7e90de9b5a3652beae86e74b644a51bb8f4159ad15225af830ae017dc9",
    "winnow-syn": "3bf68e00daabe9d3b4142ab2fbeab9078f57d24a648738b0fa4fd0fa2d05e3ae"
+  },
+  "bon-syn": {
+   "bon-syn": "6b45cbf41087f6347daa45b17e56b3ad5c2780377df42326d97b71a82c174007",
+   "darling-0.24.1": "a6928fc52270dd70f9ba93d72c6c58462edc8334c98fd2d17d0d67a76ae14299",
+   "darling_core-0.24.1": "5b74d76920fcf3493fcf70728ceaee81031b3b7c86ee37a4f8a478a3e42bf05d",
+   "darling_macro-0.24.1": "ad3c5f7da6424b2302135af0fc2d9d281b2d42d09c334cfee8801cb63ae8215c",
+   "ident_case-1.0.1": "5bdddfc6e73a9330814ed7ec3381a04dccac9ca4ffa31bbfa9350ffe58adef2d",
+   "prettyplease-0.3.0": "29d38432fecdc93e636b507596adc70661c0d59261f6fc6d4cd84442a9edb020",
+   "proc-macro2-1.0.107": "f22d4c83f7bc4560cf4466e3613ebcf7a27dc08449e9ac21a097f4f8342911df",
+   "quote-1.0.47": "aab9bec2950c1fa98957045d51d6eef1dd7d770629199ec78bcf008051d3bb65",
+   "strsim-0.11.1": "43e3037e0a003a60574434e8a7e76179a20fd39d4d9e4b861efae949400509d6",
+   "syn-3.0.6": "bae829f731ccf9c238649943e8a1fb2112273a068310097aa42df93920c132b1",
+   "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d"
+  },
+  "bon-native": {
+   "bon-native": "d22db361fc3cac612e6a834cf3db4d60e9452cdb6d0f94807309148376bd8ec0",
+   "ident_case-1.0.1": "5bdddfc6e73a9330814ed7ec3381a04dccac9ca4ffa31bbfa9350ffe58adef2d",
+   "memchr-2.8.3": "c06763af1cf85e7718843145f021878ecf22d4198fab924de5e0510c2d28cef9",
+   "proc-macro2-1.0.107": "f22d4c83f7bc4560cf4466e3613ebcf7a27dc08449e9ac21a097f4f8342911df",
+   "quote-1.0.47": "aab9bec2950c1fa98957045d51d6eef1dd7d770629199ec78bcf008051d3bb65",
+   "unicode-ident-1.0.27": "caf561b178d4731b7754ef46af6ab81828748cd87356fbea5f002f007378e73d",
+   "winnow-1.0.5": "dee58b7e90de9b5a3652beae86e74b644a51bb8f4159ad15225af830ae017dc9",
+   "winnow-syn": "d1198f75c8bd6034f6e093b2bcb62fe997e15467fb5affe15d97c0866929aed0"
   },
   "probe-syn": {
    "probe-syn": "2f4800319892cc38e01006b7b543cfc68aa6f5dd470edf851e5e4c5e794a8d8e",

@@ -201,6 +201,53 @@ Macros in every case: `Diagnostic`.
 | **stripped dylib (KiB)** | 1497 | 927 (-38.1%) ✅ |
 | code in the dylib (KiB) | 1054 | 659 (-37.5%) |
 
+## bon 3.10.3 derive
+
+Measured at `9dec68a97998`, 7 round(s), system load 2 to 6.
+Macros in every case: `Builder`, `__privatize`, `bon`, `builder`, `map`, `set`.
+
+### `dev`
+
+| | bon-syn | bon-native |
+|---|---:|---:|
+| **clean build, CPU (s)** | 8.85 | 5.38 (-39.2%, -39.6 to -39.0) ✅ |
+| clean build, elapsed (s) | 5.65 | 3.50 (-38.2%, -38.7 to -38.0) |
+| parser crates, CPU (s) | 5.24 | 2.38 (-54.4%, -54.8 to -54.2) |
+| derive crate, CPU (s) | 2.66 | 2.15 (-19.0%, -19.5 to -18.1) |
+| **rebuild, CPU (s)** | 2.69 | 2.19 (-18.5%, -19.3 to -18.0) ✅ |
+| rebuild, elapsed (s) | 1.93 | 1.58 (-18.3%, -18.8 to -17.0) |
+| **expansion, CPU (s)** | 1.13 | 1.03 (-9.3%, -9.6 to -8.5) ✅ |
+| **stripped dylib (KiB)** | 4646 | 3116 (-32.9%) ✅ |
+| code in the dylib (KiB) | 3037 | 2029 (-33.2%) |
+
+### `release`
+
+| | bon-syn | bon-native |
+|---|---:|---:|
+| **clean build, CPU (s)** | 8.52 | 5.20 (-39.0%, -39.2 to -38.7) ✅ |
+| clean build, elapsed (s) | 5.50 | 3.43 (-37.7%, -38.4 to -37.5) |
+| parser crates, CPU (s) | 5.14 | 2.35 (-54.2%, -54.5 to -54.0) |
+| derive crate, CPU (s) | 2.54 | 2.10 (-17.8%, -18.6 to -17.4) |
+| **rebuild, CPU (s)** | 2.59 | 2.12 (-18.2%, -18.4 to -17.7) ✅ |
+| rebuild, elapsed (s) | 1.87 | 1.53 (-18.4%, -18.8 to -17.8) |
+| **expansion, CPU (s)** | 1.09 | 1.00 (-8.0%, -8.4 to -7.1) ✅ |
+| **stripped dylib (KiB)** | 4390 | 2988 (-31.9%) ✅ |
+| code in the dylib (KiB) | 2870 | 1949 (-32.1%) |
+
+### `optimized`
+
+| | bon-syn | bon-native |
+|---|---:|---:|
+| **clean build, CPU (s)** | 81.19 | 32.39 (-60.1%, -60.2 to -60.0) ✅ |
+| clean build, elapsed (s) | 14.59 | 7.25 (-50.2%, -50.6 to -50.0) |
+| parser crates, CPU (s) | 45.48 | 12.18 (-73.2%, -73.4 to -73.1) |
+| derive crate, CPU (s) | 33.34 | 17.92 (-46.3%, -46.5 to -45.9) |
+| **rebuild, CPU (s)** | 33.39 | 17.94 (-46.2%, -46.4 to -46.0) ✅ |
+| rebuild, elapsed (s) | 7.62 | 3.74 (-50.7%, -51.0 to -50.2) |
+| **expansion, CPU (s)** | 0.73 | 0.73 (+0.1%, -0.5 to +1.1) ➖ |
+| **stripped dylib (KiB)** | 5030 | 2412 (-52.0%) ✅ |
+| code in the dylib (KiB) | 3824 | 1722 (-55.0%) |
+
 ## compatibility layer overhead (one small macro, three ways)
 
 Measured at `b78ff8f54098`, 7 round(s), system load 5 to 20.

@@ -28,6 +28,7 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 | deser 0.10.2 derive | `deser-syn`: the released derive | `deser-native` |
 | thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-native` |
 | miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-native` |
+| bon 3.10.3 derive | `bon-syn`: the released bon-macros, with syn 3 | `bon-native` |
 | probe | `probe-syn`: syn without its grammar | `probe-compat` and `probe-native`, in `bench/cases/` |
 
 ### The probe
@@ -65,14 +66,25 @@ The ports always have open enums, so `deser-syn` turns them on too, which needs
 syn's `full` feature. They are off by default in the released derive. The
 results do not compare with that smaller build, because it does less.
 
+`bon-syn` builds the released `bon-macros` against syn 3, with `darling` and
+`prettyplease`, which it parses attributes and formats code with. The port
+replaces both, so its parser crates include them. Its generated code refers to
+the `bon` runtime crate, which `bench/runtime` depends on for the checks.
+
 The winnow-args cases stay on 0.6.5 until `args-native` has the
 features added since 0.6.5. Comparing different features would not be fair.
+
+`bon-native` matches the released derive's runtime behavior, but its
+compile-fail UI diagnostics are not yet identical. Its numbers therefore
+describe a macro whose error output is not yet identical; they will be
+re-measured once those diagnostics are fixed.
 
 ### Where the ports come from
 
 `args-native` and `deser-native` started as copies of the ports in the `deserde-test`
 repository at `3740ee9`, with a new `src/lib.rs` for deser-native that joins the
 library and its macros in one crate. thiserror-native and miette-native were ported here.
+`bon-native` is a port of bon-macros 3.10.3, from a copy vendored with its repository.
 The bench copies each port's `src/` and manifest from `ports/`, so its tests in
 `tests/` are not part of what is measured. A change to a port also has to pass
 the derive's full test suite.

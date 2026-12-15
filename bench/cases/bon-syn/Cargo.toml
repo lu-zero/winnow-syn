@@ -1,0 +1,26 @@
+[package]
+name = "bon-syn"
+version = "3.10.3"
+edition = "2024"
+publish = false
+
+[lib]
+name = "derive_under_test"
+proc-macro = true
+
+# The same features as bon-native, so both sides generate the same code.
+[features]
+alloc = []
+default = []
+experimental-generics-setters = []
+experimental-overwritable = []
+implied-bounds = []
+std = []
+
+[dependencies]
+darling = "0.24.1"
+ident_case = "1"
+prettyplease = "0.3"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "=3.0.6", features = ["full", "visit", "visit-mut"] }

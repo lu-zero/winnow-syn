@@ -9,6 +9,7 @@ TITLES = {
     "deser": "deser derive, with open enums",
     "thiserror": "thiserror 2.0.21 derive",
     "miette": "miette 7.6.0 derive",
+    "bon": "bon 3.10.3 derive",
     "probe": "compatibility layer overhead (one small macro, three ways)",
 }
 
