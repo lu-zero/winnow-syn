@@ -652,7 +652,7 @@ pub struct ForLifetime {
 }
 
 /// The `<…>` after `for`, which can be empty.
-#[cfg(any(feature = "expr", feature = "generics"))]
+#[cfg(feature = "expr")]
 pub(crate) fn for_lifetimes(input: &mut Input<'_>) -> Result<Vec<ForLifetime>> {
     crate::tokens::borrowed(input, for_lifetimes_tokens)
 }
