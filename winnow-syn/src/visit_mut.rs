@@ -28,7 +28,7 @@ use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
 use crate::item::{
     ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
     Macro2Item, MacroItem, ModItem, Receiver, Signature, StaticItem, TraitAlias, TraitItem,
-    TypeItem, TypedArg, UseTree,
+    TypeItem, TypedArg, UseTree, Variadic,
 };
 #[cfg(feature = "pat")]
 use crate::pat::{
@@ -336,6 +336,12 @@ pub trait VisitMut {
     #[cfg(feature = "item")]
     fn visit_fn_arg_mut(&mut self, i: &mut FnArg) {
         visit_fn_arg_mut(self, i);
+    }
+
+    /// See [`Visit::visit_variadic`](crate::visit::Visit::visit_variadic).
+    #[cfg(feature = "item")]
+    fn visit_variadic_mut(&mut self, i: &mut Variadic) {
+        visit_variadic_mut(self, i);
     }
 
     /// See [`Visit::visit_receiver`](crate::visit::Visit::visit_receiver).
@@ -1082,6 +1088,9 @@ pub fn visit_signature_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Signature) {
     for arg in &mut i.inputs {
         v.visit_fn_arg_mut(arg);
     }
+    if let Some(variadic) = &mut i.variadic {
+        v.visit_variadic_mut(variadic);
+    }
     v.visit_return_type_mut(i.output.as_mut());
 }
 
@@ -1091,7 +1100,14 @@ pub fn visit_fn_arg_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut FnArg) {
     match i {
         FnArg::Receiver(receiver) => v.visit_receiver_mut(receiver),
         FnArg::Typed(arg) => v.visit_pat_type_mut(arg),
-        FnArg::Variadic(_) => {}
+    }
+}
+
+#[cfg(feature = "item")]
+/// The default body of [`VisitMut::visit_variadic_mut`].
+pub fn visit_variadic_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Variadic) {
+    for attr in &mut i.attrs {
+        v.visit_attribute_mut(attr);
     }
 }
 

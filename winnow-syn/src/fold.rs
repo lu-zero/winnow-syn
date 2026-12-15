@@ -28,7 +28,7 @@ use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
 use crate::item::{
     ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
     Macro2Item, MacroItem, ModContent, ModItem, Receiver, Signature, StaticItem, TraitAlias,
-    TraitItem, TypeItem, TypedArg, UseKind, UsePath, UseTree,
+    TraitItem, TypeItem, TypedArg, UseKind, UsePath, UseTree, Variadic,
 };
 #[cfg(feature = "pat")]
 use crate::pat::{
@@ -334,6 +334,12 @@ pub trait Fold {
     #[cfg(feature = "item")]
     fn fold_fn_arg(&mut self, i: FnArg) -> FnArg {
         fold_fn_arg(self, i)
+    }
+
+    /// See [`Visit::visit_variadic`](crate::visit::Visit::visit_variadic).
+    #[cfg(feature = "item")]
+    fn fold_variadic(&mut self, i: Variadic) -> Variadic {
+        fold_variadic(self, i)
     }
 
     /// See [`Visit::visit_receiver`](crate::visit::Visit::visit_receiver).
@@ -1378,6 +1384,7 @@ pub fn fold_signature<V: Fold + ?Sized>(v: &mut V, mut i: Signature) -> Signatur
     i.ident = v.fold_ident(i.ident);
     i.generics = v.fold_generics(i.generics);
     i.inputs = i.inputs.into_iter().map(|arg| v.fold_fn_arg(arg)).collect();
+    i.variadic = i.variadic.map(|variadic| v.fold_variadic(variadic));
     i.output = v.fold_return_type(i.output);
     i
 }
@@ -1388,8 +1395,14 @@ pub fn fold_fn_arg<V: Fold + ?Sized>(v: &mut V, i: FnArg) -> FnArg {
     match i {
         FnArg::Receiver(receiver) => FnArg::Receiver(v.fold_receiver(receiver)),
         FnArg::Typed(arg) => FnArg::Typed(v.fold_pat_type(arg)),
-        FnArg::Variadic(span) => FnArg::Variadic(span),
     }
+}
+
+#[cfg(feature = "item")]
+/// The default body of [`Fold::fold_variadic`].
+pub fn fold_variadic<V: Fold + ?Sized>(v: &mut V, mut i: Variadic) -> Variadic {
+    i.attrs = i.attrs.into_iter().map(|a| v.fold_attribute(a)).collect();
+    i
 }
 
 #[cfg(feature = "item")]
