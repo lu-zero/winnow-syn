@@ -497,6 +497,15 @@ pub fn generics_declaration(g: &Generics) -> TokenStream {
     quote! { #params #where_clause }
 }
 
+/// The declaration form: parameters with their bounds and defaults, then the
+/// `where` clause, lifetimes first.  [`generics_for_impl`] is the impl form.
+#[cfg(feature = "generics")]
+impl ToTokens for Generics {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(generics_declaration(self));
+    }
+}
+
 #[cfg(feature = "generics")]
 impl ToTokens for GenericParam {
     fn to_tokens(&self, tokens: &mut TokenStream) {
@@ -803,6 +812,16 @@ mod tests {
             emitted,
             ["'a : 'b", "T : Clone = u8", "const N : usize = 3"]
         );
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
+    fn generics_emit_as_a_declaration() {
+        let g = parse_generics("<T: Clone = u8> where T: Send".parse().unwrap()).unwrap();
+        let emitted = quote! { #g }.to_string();
+        assert_eq!(emitted, generics_declaration(&g).to_string());
+        assert!(emitted.contains("= u8"), "{emitted}");
+        assert!(emitted.contains("where T : Send"), "{emitted}");
     }
 
     #[cfg(feature = "generics")]

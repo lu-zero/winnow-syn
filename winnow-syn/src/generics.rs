@@ -14,6 +14,9 @@ use winnow::error::ModalError;
 
 /// Generic parameters and their `where` clause, as an impl uses them.
 /// [`emit::generics_for_impl`] emits them.
+///
+/// `ToTokens` emits the declaration form instead: parameters with their bounds
+/// and defaults, then the `where` clause, lifetimes first.
 #[derive(Debug, Clone, Default)]
 pub struct Generics {
     /// The parameters, in order.
