@@ -169,6 +169,16 @@ pub fn ident_is(ident: &Ident, text: &str) -> bool {
     std::fmt::Write::write_fmt(&mut rest, format_args!("{ident}")).is_ok() && rest.0.is_empty()
 }
 
+/// Why a parse failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ErrorKind {
+    /// The tokens are not valid Rust for the grammar.
+    #[default]
+    Invalid,
+    /// The tokens are valid Rust, but this crate does not parse them.
+    Unsupported,
+}
+
 /// A span-aware error.  `syn::Error`-like, but without the full grammar.
 ///
 /// Parser combinators use the static `expected` form; derive-level errors can
@@ -182,6 +192,8 @@ pub struct SpanError {
     pub expected: &'static str,
     /// The derive's own words, rendered as they are.
     pub message: Option<SharedStr>,
+    /// A line after the message, as `note: ...`.
+    note: Option<SharedStr>,
     /// Where the error ends, when it covers more than `span`.
     end: Option<Span>,
     /// The input ended, so `span` is only a fallback.
@@ -189,7 +201,15 @@ pub struct SpanError {
     at_end: bool,
     /// No other parser can match instead.
     cut: bool,
+    /// Whether the syntax is invalid or merely unsupported.
+    kind: ErrorKind,
+    /// Other diagnostics, kept with their own spans.
+    related: Option<Box<Related>>,
 }
+
+/// The diagnostics combined into a [`SpanError`].
+#[derive(Debug, Clone, Default)]
+struct Related(Vec<SpanError>);
 
 impl SpanError {
     /// "expected `expected`" at `span`.  It does not commit: see [`ModalError::cut`].
@@ -198,11 +218,74 @@ impl SpanError {
             span,
             expected,
             message: None,
+            note: None,
             end: None,
             #[cfg(feature = "grammar")]
             at_end: false,
             cut: false,
+            related: None,
+            kind: ErrorKind::Invalid,
         }
+    }
+
+    /// Why the parse failed.
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    /// Whether this is valid Rust that the crate does not parse.
+    pub fn is_unsupported(&self) -> bool {
+        self.kind == ErrorKind::Unsupported
+    }
+
+    /// An error for valid Rust that the parser does not support.
+    pub fn unsupported(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Unsupported,
+            ..Self::new_owned(span, message)
+        }
+    }
+
+    /// Appends another diagnostic, keeping its message and span.
+    ///
+    /// The receiver stays the main error; [`related`](Self::related) returns
+    /// the others.
+    pub fn combine(&mut self, other: SpanError) {
+        let mut other = other;
+        let nested = other.related.take();
+        self.push_related(other);
+        if let Some(nested) = nested {
+            for error in nested.0 {
+                self.push_related(error);
+            }
+        }
+    }
+
+    /// Appends every diagnostic in `errors`.
+    pub fn extend_errors(&mut self, errors: impl IntoIterator<Item = SpanError>) {
+        for error in errors {
+            self.combine(error);
+        }
+    }
+
+    /// This error and `other` as one.
+    pub fn combined(mut self, other: SpanError) -> Self {
+        self.combine(other);
+        self
+    }
+
+    fn push_related(&mut self, error: SpanError) {
+        self.related
+            .get_or_insert_with(|| Box::new(Related(Vec::new())))
+            .0
+            .push(error);
+    }
+
+    /// The other diagnostics, each with its own message and span.
+    pub fn related(&self) -> &[SpanError] {
+        self.related
+            .as_deref()
+            .map_or(&[], |related| related.0.as_slice())
     }
 
     /// An owned diagnostic that underlines everything from `start` to `end`.
@@ -216,6 +299,15 @@ impl SpanError {
     /// Where a [`ranged`](Self::ranged) error ends.
     pub fn end(&self) -> Option<Span> {
         self.end
+    }
+
+    /// Whether the input ended here, so `span` is only a fallback.
+    ///
+    /// Parsers set this when they fail at the end of their input; a caller can
+    /// use it to say "unexpected end of input" instead of naming a token.
+    #[cfg(feature = "grammar")]
+    pub fn at_end(&self) -> bool {
+        self.at_end
     }
 
     /// Whether the error is committed: `opt`, `alt` and repetitions pass it on instead of trying something else.
@@ -247,6 +339,11 @@ impl SpanError {
             Some(message) => message,
             None => self.expected,
         }
+    }
+
+    /// A line rendered after the message, as `note: ...`; [`message`](Self::message) does not include it.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
     }
 
     /// "expected `expected`" at the next token, or at the call site when there is none.
@@ -521,3 +618,15 @@ mod tokens;
 pub use tokens::{Tokens, P};
 #[cfg(feature = "types")]
 pub mod ty;
+
+/// Helpers shared by the unit tests in this crate.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use crate::{Delimiter, Group, TokenStream, TokenTree};
+
+    /// `source` inside an invisible group, as `macro_rules!` passes a
+    /// substituted fragment such as `$t:ty`.
+    pub(crate) fn invisible(source: &str) -> TokenStream {
+        TokenTree::Group(Group::new(Delimiter::None, source.parse().unwrap())).into()
+    }
+}

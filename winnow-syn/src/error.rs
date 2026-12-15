@@ -11,7 +11,9 @@
 use proc_macro2::{Punct, Spacing};
 use quote::quote_spanned;
 
-use crate::{Delimiter, Group, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree};
+use crate::{
+    Delimiter, ErrorKind, Group, Ident, Literal, SharedStr, Span, SpanError, TokenStream, TokenTree,
+};
 
 #[path = "error_lex.rs"]
 mod error_lex;
@@ -378,6 +380,15 @@ pub struct RenderedError {
     pub note: Option<SharedStr>,
     /// Where the diagnostic ends, when it covers more than `span`.
     pub end: Option<Span>,
+    /// Diagnostics combined into the error, each rendered on its own.
+    pub related: Vec<RenderedError>,
+    /// Whether the syntax is invalid or merely unsupported.
+    pub kind: ErrorKind,
+    /// Whether the error commits, so alternatives are not tried.
+    pub cut: bool,
+    /// Whether the input ended here, so `span` is only a fallback.
+    #[cfg(feature = "grammar")]
+    pub at_end: bool,
 }
 
 impl RenderedError {
@@ -389,17 +400,19 @@ impl RenderedError {
             message: None,
             note: None,
             end: None,
+            related: Vec::new(),
+            kind: ErrorKind::Invalid,
+            cut: false,
+            #[cfg(feature = "grammar")]
+            at_end: false,
         }
     }
 
     /// Render an owned diagnostic verbatim instead of prefixing `expected`.
     pub fn new_owned(span: Span, message: impl Into<String>) -> Self {
         Self {
-            span,
-            expected: "error",
             message: Some(SharedStr::Owned(message.into())),
-            note: None,
-            end: None,
+            ..Self::new(span, "error")
         }
     }
 
@@ -409,8 +422,13 @@ impl RenderedError {
             span: error.span,
             expected: error.expected,
             message: error.message.clone(),
-            note: None,
+            note: error.note.clone(),
             end: error.end(),
+            related: error.related().iter().map(Self::from_error).collect(),
+            kind: error.kind(),
+            cut: error.is_cut(),
+            #[cfg(feature = "grammar")]
+            at_end: error.at_end(),
         }
     }
 
@@ -431,17 +449,41 @@ impl RenderedError {
         }
     }
 
-    /// Back to the parser's error type, preserving the owned message.
+    /// Back to the parser's error type, preserving every field.
     pub fn into_error(self) -> SpanError {
-        SpanError {
+        let mut error = SpanError {
             message: self.message,
             end: self.end,
             ..SpanError::new(self.span, self.expected)
+        };
+        error.note = self.note;
+        error.kind = self.kind;
+        error.cut = self.cut;
+        #[cfg(feature = "grammar")]
+        {
+            error.at_end = self.at_end;
         }
+        error.extend_errors(self.related.into_iter().map(RenderedError::into_error));
+        error
     }
 
-    /// `compile_error! { "..." }` spanned at the offending token.
+    /// Every message, the main one first.
+    pub fn messages(&self) -> impl Iterator<Item = String> + '_ {
+        let main = self.message();
+        std::iter::once(main).chain(self.related.iter().map(RenderedError::message))
+    }
+
+    /// `compile_error! { "..." }` spanned at the offending token, once per
+    /// combined diagnostic.
     pub fn to_compile_error(&self) -> TokenStream {
+        let mut tokens = self.single_compile_error();
+        for related in &self.related {
+            tokens.extend(related.to_compile_error());
+        }
+        tokens
+    }
+
+    fn single_compile_error(&self) -> TokenStream {
         let msg = self.message();
         if let Some(end) = self.end {
             return compile_error_ranged(
@@ -476,11 +518,8 @@ pub fn compile_error_tokens(
     let mut rendered = match message.into() {
         DiagnosticMessage::Expected(expected) => RenderedError::new(span, expected),
         DiagnosticMessage::Owned(message) => RenderedError {
-            span,
-            expected: "error",
             message: Some(message),
-            note: None,
-            end: None,
+            ..RenderedError::new(span, "error")
         },
     };
     if let Some(note) = note {
@@ -504,11 +543,8 @@ pub fn compile_error_ranged(
     let mut rendered = match message.into() {
         DiagnosticMessage::Expected(expected) => RenderedError::new(start, expected),
         DiagnosticMessage::Owned(message) => RenderedError {
-            span: start,
-            expected: "error",
             message: Some(message),
-            note: None,
-            end: None,
+            ..RenderedError::new(start, "error")
         },
     };
     if let Some(note) = note {
@@ -637,6 +673,38 @@ mod tests {
         spanned_generics();
     }
 
+    #[cfg(feature = "expr")]
+    #[test]
+    fn lit_token_spans_follow_the_token_carrying_variants() {
+        use crate::expr::Lit;
+        let span = token_vec("x".parse().unwrap())[0].span();
+        for tokens in [
+            Lit::ByteStr {
+                bytes: vec![b'x'],
+                span,
+            },
+            Lit::Byte { value: b'x', span },
+            Lit::CStr {
+                bytes: vec![b'x'],
+                span,
+            },
+        ] {
+            let spans = token_spans(&tokens);
+            assert_eq!(spans.len(), 1);
+            assert!(same_span(spans[0], span));
+        }
+        for value in [
+            Lit::Str("s".into()),
+            Lit::Int("1".into()),
+            Lit::Float("1.0".into()),
+            Lit::Char("'c'".into()),
+            Lit::Bool(true),
+        ] {
+            assert!(token_spans(&value).is_empty());
+        }
+        assert_eq!(token_spans(&Lit::Other("a b".parse().unwrap())).len(), 2);
+    }
+
     #[cfg(feature = "generics")]
     fn spanned_generics() {
         let generics =
@@ -707,6 +775,39 @@ mod tests {
     }
 
     #[test]
+    fn combined_errors_keep_every_message_and_span() {
+        let tokens: Vec<_> = "one two three"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .collect();
+        let mut error = SpanError::new_owned(tokens[0].span(), "first");
+        error.combine(SpanError::new_owned(tokens[1].span(), "second"));
+        error.combine(
+            SpanError::new_owned(tokens[2].span(), "third")
+                .combined(SpanError::new_owned(tokens[2].span(), "fourth")),
+        );
+        assert_eq!(error.message(), "first");
+        assert_eq!(error.related().len(), 3);
+        assert!(same_span(error.related()[0].span, tokens[1].span()));
+        assert!(same_span(error.related()[2].span, tokens[2].span()));
+
+        let rendered = render(&error);
+        assert_eq!(
+            rendered.messages().collect::<Vec<_>>(),
+            ["first", "second", "third", "fourth"]
+        );
+        let output = rendered.to_compile_error().to_string();
+        assert_eq!(output.matches("compile_error").count(), 4, "{output}");
+        for message in ["first", "second", "third", "fourth"] {
+            assert!(output.contains(message), "{message} missing from {output}");
+        }
+
+        let round_trip = rendered.into_error();
+        assert_eq!(round_trip.related().len(), 3);
+    }
+
+    #[test]
     fn compile_error_tokens_are_spanned() {
         let err = SpanError::new(Span::call_site(), "unknown rename_all style");
         let tokens = render(&err).with_note("use camelCase").to_compile_error();
@@ -769,6 +870,34 @@ mod tests {
             annotated.to_string(),
             "compile_error ! { \"duplicate field\\nnote: rename one of them\" }"
         );
+    }
+
+    #[test]
+    fn rendered_error_round_trip_keeps_every_field() {
+        use winnow::error::ModalError;
+
+        let error = SpanError::unsupported(Span::call_site(), "not supported")
+            .cut()
+            .combined(SpanError::new_owned(Span::call_site(), "related"));
+        let rendered = render_with_note(&error, "try another form");
+        let back = rendered.clone().into_error();
+        assert_eq!(back.kind(), ErrorKind::Unsupported);
+        assert!(back.is_cut());
+        assert_eq!(back.note(), Some("try another form"));
+        assert_eq!(back.message(), "not supported");
+        assert_eq!(back.related().len(), 1);
+        assert_eq!(back.related()[0].message(), "related");
+        // Rendering the round-tripped error gives the same diagnostic.
+        assert_eq!(render(&back).message(), rendered.message());
+    }
+
+    #[cfg(feature = "grammar")]
+    #[test]
+    fn rendered_error_round_trip_keeps_at_end() {
+        let empty: crate::Input<'_> = &[];
+        let error = SpanError::at(&empty, "token");
+        assert!(error.at_end());
+        assert!(render(&error).into_error().at_end());
     }
 
     #[test]
