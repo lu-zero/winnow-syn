@@ -84,9 +84,10 @@ impl VisitMut for AssignTypeParams<'_, '_> {
     fn visit_type_mut(&mut self, ty: &mut Type) {
         winnow_syn::visit_mut::visit_type_mut(self, ty);
 
-        if !matches!(ty, Type::ImplTrait(_)) {
+        let Type::ImplTrait(bounds) = ty else {
             return;
-        }
+        };
+        let bounds = std::mem::take(bounds);
 
         let index = self.next_type_param_index;
         self.next_type_param_index += 1;
@@ -102,11 +103,7 @@ impl VisitMut for AssignTypeParams<'_, '_> {
             }],
         });
 
-        let impl_trait = std::mem::replace(ty, type_path.clone());
-
-        let Type::ImplTrait(bounds) = impl_trait else {
-            unreachable!("BUG: code higher validated that this is impl trait");
-        };
+        *ty = type_path.clone();
 
         self.generics.params.push(GenericParam::Type {
             attrs: Vec::new(),

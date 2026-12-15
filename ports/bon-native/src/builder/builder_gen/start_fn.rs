@@ -2,7 +2,7 @@ use super::member::PosFnMember;
 use crate::util::prelude::*;
 
 impl super::BuilderGenCtx {
-    pub(super) fn start_fn(&self) -> winnow_syn::item::Item {
+    pub(super) fn start_fn(&self) -> Result<winnow_syn::item::Item> {
         let builder_ident = &self.builder_type.ident;
         let docs = &self.start_fn.docs;
         let vis = &self.start_fn.vis;
@@ -139,7 +139,10 @@ impl super::BuilderGenCtx {
 
         let start_fn_item = match &mut start_fn.kind {
             winnow_syn::item::ItemKind::Fn(fn_item) => fn_item,
-            _ => unreachable!("BUG: the start function is a function"),
+            _ => bail!(
+                &start_fn.span,
+                "internal error: the generated start function is not a function"
+            ),
         };
 
         start_fn_item.sig.fn_token = span;
@@ -147,6 +150,6 @@ impl super::BuilderGenCtx {
             block.set_span(span);
         }
 
-        start_fn
+        Ok(start_fn)
     }
 }

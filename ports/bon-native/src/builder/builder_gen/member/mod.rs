@@ -150,9 +150,10 @@ impl Member {
 
         // Collect `field` members
         while let Some((member, config)) = members.next_if(|(_, cfg)| cfg.field.is_some()) {
+            // `next_if` above only yields members whose `field` is present.
             let init = config
                 .field
-                .expect("validated `field.is_some()` in `next_if`")
+                .expect("`next_if` above only yields members with a field")
                 .value;
 
             let member = CustomField::new(member, init)?;

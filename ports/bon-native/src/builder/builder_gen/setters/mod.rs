@@ -109,10 +109,18 @@ impl<'a> SettersCtx<'a> {
     ) -> Result<TokenStream> {
         let inputs = self.underlying_inputs_from_with(with)?;
 
-        let idents = inputs.iter().map(|(pat, _)| match &pat.kind {
-            winnow_syn::pat::PatKind::Ident(binding) => &binding.ident,
-            _ => unreachable!("BUG: setter input patterns are identifiers"),
-        });
+        let idents = inputs
+            .iter()
+            .map(|(pat, _)| {
+                let winnow_syn::pat::PatKind::Ident(binding) = &pat.kind else {
+                    return Err(err!(
+                        &pat.span(),
+                        "expected a simple identifier pattern for a setter input"
+                    ));
+                };
+                Ok(&binding.ident)
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         // If the closure accepts just a single input avoid wrapping it
         // in a tuple in the `option_fn` setter.
@@ -651,14 +659,15 @@ fn optional_setter_docs(
             // - bon issue: https://github.com/elastio/bon/issues/359
             // - rust issue: https://github.com/rust-lang/rust/issues/63193
             let tail = format!("\n{default}\n````{sep}");
+            // Both literals are fixed and valid; no user input reaches them.
             attrs.extend([
                 winnow_syn::attrs::doc_attribute(" _**Default:**_\n"),
                 winnow_syn::attrs::parse_attribute(
                     quote!(#[cfg_attr(doctest, doc = "````no_doctest")]),
                 )
-                .expect("BUG: valid attribute"),
+                .expect("BUG: the fixed attribute literal is valid"),
                 winnow_syn::attrs::parse_attribute(quote!(#[cfg_attr(not(doctest), doc = "````")]))
-                    .expect("BUG: valid attribute"),
+                    .expect("BUG: the fixed attribute literal is valid"),
                 winnow_syn::attrs::doc_attribute(&tail),
             ]);
         } else {

@@ -45,6 +45,9 @@ pub(crate) struct ImplCtx {
 fn fn_item(item: &Item) -> &FnItem {
     match &item.kind {
         ItemKind::Fn(fn_item) => fn_item,
+        // `FnInputCtx` is only built for functions: `item_fn::generate`
+        // dispatches on a `fn` item, and `item_impl::generate` keeps only
+        // `#[builder]` functions before building it.
         _ => unreachable!("BUG: expected a function"),
     }
 }
@@ -52,6 +55,7 @@ fn fn_item(item: &Item) -> &FnItem {
 fn fn_item_mut(item: &mut Item) -> &mut FnItem {
     match &mut item.kind {
         ItemKind::Fn(fn_item) => fn_item,
+        // Same invariant as `fn_item`.
         _ => unreachable!("BUG: expected a function"),
     }
 }

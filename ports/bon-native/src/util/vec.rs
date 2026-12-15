@@ -10,7 +10,10 @@ impl<T> VecExt<T> for Vec<T> {
     fn try_retain_mut(&mut self, mut try_predicate: impl FnMut(&mut T) -> Result<bool>) -> Result {
         let mut i = 0;
         while i < self.len() {
-            if try_predicate(self.get_mut(i).expect("BUG: index must be valid"))? {
+            let Some(item) = self.get_mut(i) else {
+                break;
+            };
+            if try_predicate(item)? {
                 i += 1;
             } else {
                 self.remove(i);

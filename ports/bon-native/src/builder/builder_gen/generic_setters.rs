@@ -121,7 +121,7 @@ impl<'a> GenericSettersCtx<'a> {
         let state_var = &self.base.state_var;
         let where_clause = &self.base.generics.where_clause;
 
-        let method_name = self.method_name(param_ident);
+        let method_name = self.method_name(param_ident)?;
 
         let vis = match self.config.vis.as_ref().map(|v| &v.value) {
             Some(vis) => vis,
@@ -253,20 +253,20 @@ impl<'a> GenericSettersCtx<'a> {
         })
     }
 
-    fn method_name(&self, param_ident: &Ident) -> Ident {
+    fn method_name(&self, param_ident: &Ident) -> Result<Ident> {
         let param_name_snake = param_ident.pascal_to_snake_case();
 
-        // Name is guaranteed to be present due to validation in parse_setters_config
-        let name_pattern = &self
-            .config
-            .name
-            .as_ref()
-            .expect("name should be validated")
-            .value;
+        // `parse_setters_config` validates that the name is present.
+        let Some(name) = self.config.name.as_ref() else {
+            return Err(err!(
+                param_ident,
+                "internal error: the generic setter name was not validated"
+            ));
+        };
 
-        let method_name = name_pattern.replace("{}", &param_name_snake.to_string());
+        let method_name = name.value.replace("{}", &param_name_snake.to_string());
 
-        Ident::new(&method_name, param_ident.span())
+        Ok(Ident::new(&method_name, param_ident.span()))
     }
 
     fn method_docs(&self, param_ident: &Ident) -> Vec<winnow_syn::attrs::Attribute> {

@@ -13,7 +13,10 @@ pub(crate) fn generate(orig_struct: winnow_syn::derive::DeriveInput) -> Result<T
 
     let impl_generics = match &mut start_fn.kind {
         winnow_syn::item::ItemKind::Fn(fn_item) => std::mem::take(&mut fn_item.sig.generics),
-        _ => unreachable!("BUG: the start function is a function"),
+        _ => bail!(
+            &start_fn.span,
+            "internal error: the generated start function is not a function"
+        ),
     };
 
     let (generics_decl, generic_args, where_clause) =

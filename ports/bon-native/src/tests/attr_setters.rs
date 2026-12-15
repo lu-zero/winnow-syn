@@ -144,47 +144,45 @@ fn setters_docs_and_vis() {
         .unwrap_or_else(|err| panic!("{}\n\nTOKENS:\n{actual_tokens}", err.message()));
 
     // Sanitize the output. Keep only setters and remove their bodies.
-    let builder_index = actual
-        .iter()
-        .position(|item| match &item.kind {
-            winnow_syn::item::ItemKind::Impl(impl_item) => {
-                impl_item.self_ty == winnow_syn::parse_quote!(SutBuilder<S>)
+    let sanitized = actual
+        .iter_mut()
+        .find_map(|item| {
+            let winnow_syn::item::ItemKind::Impl(builder_impl) = &mut item.kind else {
+                return None;
+            };
+
+            if builder_impl.self_ty != winnow_syn::parse_quote!(SutBuilder<S>) {
+                return None;
             }
-            _ => false,
+
+            builder_impl.items.retain_mut(|item| {
+                let winnow_syn::item::ItemKind::Fn(fn_item) = &mut item.kind else {
+                    return true;
+                };
+
+                if fn_item.sig.ident == "build" {
+                    return false;
+                }
+
+                // Remove noise attributes
+                item.attrs
+                    .retain(|attr| attr.path != "allow" && attr.path != "inline");
+
+                if let winnow_syn::item::FnBody::Block(block) = &mut fn_item.body {
+                    let mut empty =
+                        proc_macro2::Group::new(proc_macro2::Delimiter::Brace, TokenStream::new());
+                    empty.set_span(block.span());
+                    *block = empty;
+                }
+
+                true
+            });
+
+            Some(quote!(#item))
         })
         .unwrap_or_else(|| {
-            panic!("No builder impl block found. Generated toekens:\n{actual_tokens}")
+            panic!("No builder impl block found. Generated tokens:\n{actual_tokens}")
         });
 
-    let builder_item = &mut actual[builder_index];
-
-    let winnow_syn::item::ItemKind::Impl(builder_impl) = &mut builder_item.kind else {
-        unreachable!()
-    };
-
-    builder_impl.items.retain_mut(|item| {
-        let winnow_syn::item::ItemKind::Fn(fn_item) = &mut item.kind else {
-            return true;
-        };
-
-        if fn_item.sig.ident == "build" {
-            return false;
-        }
-
-        // Remove noise attributes
-        item.attrs
-            .retain(|attr| attr.path != "allow" && attr.path != "inline");
-
-        if let winnow_syn::item::FnBody::Block(block) = &mut fn_item.body {
-            let mut empty =
-                proc_macro2::Group::new(proc_macro2::Delimiter::Brace, TokenStream::new());
-            empty.set_span(block.span());
-            *block = empty;
-        }
-
-        true
-    });
-
-    let sanitized = quote!(#builder_item);
     assert_snapshot("setters_docs_and_vis", &sanitized);
 }

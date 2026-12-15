@@ -66,10 +66,10 @@ impl FromMeta for SetterClosure {
 
         let return_type = match closure.output {
             None => None,
-            Some(ty) => {
-                let err = || err!(&ty.span(), "{INVALID_RETURN_TYPE_ERROR}");
+            Some(return_ty) => {
+                let err = || err!(&return_ty.span(), "{INVALID_RETURN_TYPE_ERROR}");
 
-                let ty = ty
+                let ty = return_ty
                     .as_generic_angle_bracketed_path(|last_segment| {
                         // We allow for arbitrary `Result` type variations
                         // including custom type aliases like `ApiResult<_>`
@@ -105,11 +105,10 @@ impl FromMeta for SetterClosure {
                 // We store the error type of the result separately.
                 // Strip the generic arguments, because we only care
                 // about the path of the `Result` in `result_path` field.
-                result_path
-                    .segments
-                    .last_mut()
-                    .expect("BUG: segments can't be empty")
-                    .args = winnow_syn::path::GenericArgs::default();
+                let Some(last_segment) = result_path.segments.last_mut() else {
+                    return Err(err!(&return_ty, "expected a non-empty path"));
+                };
+                last_segment.args = winnow_syn::path::GenericArgs::default();
 
                 Some(SetterClosureOutput {
                     result_path,

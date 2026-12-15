@@ -42,28 +42,23 @@ pub(crate) fn generate(impl_params: ImplInputParams, mut orig_item: Item) -> Res
     }
 
     let (builder_fns, other_items): (Vec<_>, Vec<_>) =
-        match &mut orig_item.kind {
-            ItemKind::Impl(impl_item) => std::mem::take(&mut impl_item.items)
-                .into_iter()
-                .partition(|item| {
-                    let fn_item = match &item.kind {
-                        ItemKind::Fn(fn_item) => fn_item,
-                        _ => return false,
-                    };
-                    let _ = fn_item;
+        std::mem::take(&mut impl_block_mut(&mut orig_item)?.items)
+            .into_iter()
+            .partition(|item| {
+                let fn_item = match &item.kind {
+                    ItemKind::Fn(fn_item) => fn_item,
+                    _ => return false,
+                };
+                let _ = fn_item;
 
-                    item.attrs.iter().any(|attr| attr.path == "builder")
-                }),
-            _ => unreachable!(),
-        };
+                item.attrs.iter().any(|attr| attr.path == "builder")
+            });
 
     if builder_fns.is_empty() {
         return Err(no_builder_attrs_error(&other_items));
     }
 
-    if let ItemKind::Impl(impl_item) = &mut orig_item.kind {
-        impl_item.items = builder_fns;
-    }
+    impl_block_mut(&mut orig_item)?.items = builder_fns;
 
     // We do this back-and-forth with normalizing various syntax and saving original
     // to provide cleaner code generation that is easier to consume for IDEs and for
@@ -79,10 +74,7 @@ pub(crate) fn generate(impl_params: ImplInputParams, mut orig_item: Item) -> Res
     // the input. It would highlight `Self` as an "unresolved symbol"
     let mut norm_item = orig_item.clone();
 
-    let norm_impl_block = match &mut norm_item.kind {
-        ItemKind::Impl(impl_item) => impl_item,
-        _ => unreachable!(),
-    };
+    let norm_impl_block = impl_block_mut(&mut norm_item)?;
 
     crate::normalization::NormalizeLifetimes::new(&namespace)
         .visit_winnow_impl_mut(norm_impl_block);
@@ -96,19 +88,13 @@ pub(crate) fn generate(impl_params: ImplInputParams, mut orig_item: Item) -> Res
     // for `Self` mentions, because they aren't removed from the generated code output
     let mut norm_selfful_item = norm_item.clone();
 
-    let norm_impl_block = match &mut norm_item.kind {
-        ItemKind::Impl(impl_item) => impl_item,
-        _ => unreachable!(),
-    };
+    let norm_impl_block = impl_block_mut(&mut norm_item)?;
     let self_ty = norm_impl_block.self_ty.clone();
 
     crate::normalization::NormalizeSelfTy { self_ty: &self_ty }
         .visit_winnow_impl_mut(norm_impl_block);
 
-    let norm_impl_block = match &norm_item.kind {
-        ItemKind::Impl(impl_item) => impl_item,
-        _ => unreachable!(),
-    };
+    let norm_impl_block = impl_block(&norm_item)?;
 
     let impl_ctx = Rc::new(ImplCtx {
         self_ty: Box::new(norm_impl_block.self_ty.clone()),
@@ -120,10 +106,7 @@ pub(crate) fn generate(impl_params: ImplInputParams, mut orig_item: Item) -> Res
             .collect(),
     });
 
-    let orig_impl_block = match &orig_item.kind {
-        ItemKind::Impl(impl_item) => impl_item,
-        _ => unreachable!(),
-    };
+    let orig_impl_block = impl_block(&orig_item)?;
 
     let outputs = orig_impl_block
         .items
@@ -171,10 +154,7 @@ pub(crate) fn generate(impl_params: ImplInputParams, mut orig_item: Item) -> Res
         [adapted_fn.clone(), start_fn.clone()]
     });
 
-    let norm_selfful_impl_block = match &mut norm_selfful_item.kind {
-        ItemKind::Impl(impl_item) => impl_item,
-        _ => unreachable!(),
-    };
+    let norm_selfful_impl_block = impl_block_mut(&mut norm_selfful_item)?;
 
     norm_selfful_impl_block.items = other_items;
     norm_selfful_impl_block.items.extend(new_impl_items);
@@ -239,10 +219,21 @@ fn attributes_of(item: &Item) -> &[Attribute] {
     &item.attrs
 }
 
-#[allow(dead_code)]
-fn as_impl(item: &Item) -> Option<&ImplItem> {
+/// The `impl` block of `item`, or an internal error if it changed kind.
+///
+/// `generate` checks the kind before using these, so the error is
+/// unreachable; it keeps a malformed AST from panicking the macro.
+fn impl_block(item: &Item) -> Result<&ImplItem> {
     match &item.kind {
-        ItemKind::Impl(impl_item) => Some(impl_item),
-        _ => None,
+        ItemKind::Impl(impl_item) => Ok(impl_item),
+        _ => Err(err!(&item.span, "internal error: expected an `impl` block")),
+    }
+}
+
+fn impl_block_mut(item: &mut Item) -> Result<&mut ImplItem> {
+    let span = item.span;
+    match &mut item.kind {
+        ItemKind::Impl(impl_item) => Ok(impl_item),
+        _ => Err(err!(&span, "internal error: expected an `impl` block")),
     }
 }
