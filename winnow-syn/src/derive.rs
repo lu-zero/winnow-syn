@@ -11,9 +11,9 @@
 //! with its span, which is what a derive needs when several attributes are
 //! wrong at once.
 
-use crate::attrs::{attributes, foreign_attribute, Attribute};
-use crate::generics::{generics, Generics};
-use crate::ty::{ty, Type};
+use crate::attrs::{foreign_attribute, Attribute};
+use crate::generics::Generics;
+use crate::ty::{ty_tokens, Type};
 use crate::*;
 use quote::ToTokens;
 
@@ -313,18 +313,22 @@ fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
 /// Any other parenthesis group after `pub` is the type of a tuple field.  A
 /// `$vis:vis` fragment arrives in an invisible group, which may be empty.
 pub fn visibility(input: &mut Input<'_>) -> Result<Visibility> {
+    crate::tokens::borrowed(input, visibility_tokens)
+}
+
+fn visibility_tokens(input: &mut Tokens<'_>) -> Result<Visibility> {
     if let Some(TokenTree::Group(g)) = input.first() {
         if g.delimiter() == Delimiter::None {
             let inner = token_vec(g.stream());
-            let mut sub: Input<'_> = &inner;
-            let vis = visibility(&mut sub)?;
+            let mut sub = Tokens::new(&inner);
+            let vis = visibility_tokens(&mut sub)?;
             if sub.is_empty() {
-                *input = &input[1..];
+                input.next_token();
                 return Ok(vis);
             }
         }
     }
-    if !input.first().is_some_and(|tt| is_kw(tt, "pub")) {
+    if !matches!(input.first(), Some(tt) if is_kw(tt, "pub")) {
         return Ok(Visibility::default());
     }
     let span = input[0].span();
@@ -340,10 +344,10 @@ pub fn visibility(input: &mut Input<'_>) -> Result<Visibility> {
                     Some((crate::path::Path::ident(i.clone()), None))
                 }
                 [first, rest @ ..] if is_kw(first, "in") => {
-                    let mut sub: Input<'_> = rest;
-                    let path = crate::path::path(&mut sub)?;
+                    let mut sub = Tokens::new(rest);
+                    let path = crate::path::path_tokens(&mut sub)?;
                     if !sub.is_empty() {
-                        return Err(err_at(sub, "end of visibility path"));
+                        return Err(err_at(&sub, "end of visibility path"));
                     }
                     Some((path, Some(first.span())))
                 }
@@ -364,7 +368,7 @@ pub fn visibility(input: &mut Input<'_>) -> Result<Visibility> {
         path,
         in_token,
     };
-    *input = &input[end..];
+    input.next_slice(end);
     Ok(vis)
 }
 
@@ -412,30 +416,31 @@ fn recover<T>(result: Result<T>, ctx: &mut Ctx<'_>) -> Result<Option<T>> {
 
 /// Parse the leading attributes one at a time, so that one malformed
 /// attribute does not hide the rest of the item.
-fn attributes_recover(input: &mut Input<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<Attribute>> {
+fn attributes_recover(input: &mut Tokens<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<Attribute>> {
     let mut attrs = Vec::new();
     loop {
-        if !input.first().is_some_and(|tt| is_punct(tt, '#')) {
+        let all = input.peek_finish();
+        if !matches!(all.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#') {
             break;
         }
         let mut end = 1;
-        if input.get(1).is_some_and(|tt| is_punct(tt, '!')) {
+        if matches!(all.get(1), Some(TokenTree::Punct(p)) if p.as_char() == '!') {
             end += 1;
         }
-        if !matches!(input.get(end), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
+        if !matches!(all.get(end), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
         {
-            let error = err_at(&input[end..], "attribute body");
+            let error = err_at(&all[end..], "attribute body");
             ctx.errors.push(error);
             if !ctx.tolerant {
                 return Err(ctx.errors.last().unwrap().clone());
             }
-            *input = &input[end..];
+            input.next_slice(end);
             continue;
         }
         end += 1;
-        let (part, rest) = input.split_at(end);
-        let mut part_input: Input<'_> = part;
-        let mut result = attributes(&mut part_input);
+        let part = &all[..end];
+        let mut part_input = Tokens::new(part);
+        let mut result = crate::attrs::attributes_tokens(&mut part_input);
         if result.is_err() {
             if let Some(attr) = ctx.helpers.and_then(|h| foreign_attribute(part, h)) {
                 result = Ok(vec![attr]);
@@ -452,7 +457,7 @@ fn attributes_recover(input: &mut Input<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<At
                     .push(SpanError::new(span, "skipping malformed attribute"));
             }
         }
-        *input = rest;
+        input.next_slice(end);
     }
     Ok(attrs)
 }
@@ -483,16 +488,6 @@ fn find_body_start(input: &[TokenTree]) -> usize {
         }
     }
     paren.unwrap_or(input.len())
-}
-
-/// Find a top-level `:` (used by named fields).  Colons inside generic
-/// arguments or groups do not separate a field name from its type.
-fn find_colon(tokens: &[TokenTree]) -> Option<usize> {
-    let mut angles = Angles::default();
-    tokens.iter().position(|tt| {
-        angles.step(tt);
-        angles.depth == 0 && is_punct(tt, ':')
-    })
 }
 
 /// Where the first variant in `tokens` ends: its `,` or the end of the list.
@@ -533,46 +528,98 @@ fn variant_end(tokens: &[TokenTree]) -> usize {
     tokens.len()
 }
 
-fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> Result<Option<Field>> {
-    let mut input = part;
-    let attrs = attributes_recover(&mut input, ctx)?;
-    let vis = visibility(&mut input)?;
+/// The position of the field's top-level `:`, before the next top-level comma.
+/// A `::` is a path separator, and a colon inside generic arguments or groups
+/// does not separate a field name from its type.
+fn field_colon(tokens: &[TokenTree]) -> Option<usize> {
+    let mut angles = Angles::default();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let TokenTree::Punct(p) = &tokens[i] {
+            let c = p.as_char();
+            if angles.depth == 0 {
+                if c == ',' {
+                    return None;
+                }
+                if c == ':' {
+                    // A `::` starts with a joint `:`; in `S: ::a::B` the lone `:` comes first.
+                    if p.spacing() == proc_macro2::Spacing::Joint
+                        && tokens.get(i + 1).is_some_and(|tt| is_punct(tt, ':'))
+                    {
+                        i += 2;
+                        continue;
+                    }
+                    return Some(i);
+                }
+            }
+        }
+        angles.step(&tokens[i]);
+        i += 1;
+    }
+    None
+}
+
+/// Skips the rest of a field, up to the next top-level comma.
+fn skip_to_comma(input: &mut Tokens<'_>) {
+    let mut angles = Angles::default();
+    while let Some(tt) = input.first() {
+        if angles.depth == 0 && crate::is_comma(tt) {
+            break;
+        }
+        angles.step(tt);
+        input.next_token();
+    }
+}
+
+/// Reads one field from `input`, up to the next top-level comma, which the
+/// caller consumes.
+fn field_from_stream(
+    input: &mut Tokens<'_>,
+    named: bool,
+    ctx: &mut Ctx<'_>,
+) -> Result<Option<Field>> {
+    let attrs = attributes_recover(input, ctx)?;
+    let vis = visibility_tokens(input)?;
     // Only named fields have a `name: Type` separator.  Looking for a colon
     // in unnamed fields would mistake `std::collections::HashMap` for one.
-    let (name, after): (Option<Ident>, &[TokenTree]) = if named {
-        let colon = find_colon(input).ok_or_else(|| err_at(&input, "`:"))?;
-        let (before, after) = input.split_at(colon);
+    let name = if named {
+        let rest = input.peek_finish();
+        let Some(colon) = field_colon(rest) else {
+            return Err(err_at(rest, "`:"));
+        };
+        let before = &rest[..colon];
         let name_pos = before
             .iter()
             .rposition(|tt| matches!(tt, TokenTree::Ident(_)))
-            .ok_or_else(|| err_at(&before, "field name"))?;
+            .ok_or_else(|| err_at(before, "field name"))?;
         let name = match &before[name_pos] {
             TokenTree::Ident(i) => i.clone(),
             _ => unreachable!(),
         };
         if name_pos > 0 {
             ctx.errors
-                .push(err_at(&before, "unexpected tokens before field name"));
+                .push(err_at(before, "unexpected tokens before field name"));
             if !ctx.tolerant {
                 return Err(ctx.errors.last().unwrap().clone());
             }
         }
-        (Some(name), &after[1..])
+        input.next_slice(colon + 1);
+        Some(name)
     } else {
-        (None, input)
+        None
     };
-    let mut after = after;
-    let ty_start = after;
-    if after.is_empty() {
-        ctx.errors.push(err_at(after, "field type"));
+    let ty_start = input.peek_finish();
+    if input.is_empty() || crate::is_comma(&input[0]) {
+        ctx.errors.push(err_at(ty_start, "field type"));
         if !ctx.tolerant {
             return Err(ctx.errors.last().unwrap().clone());
         }
         return Ok(None);
     }
-    let ty = ty(&mut after)?;
-    if !after.is_empty() {
-        ctx.errors.push(err_at(&after, "end of field type"));
+    let ty = ty_tokens(input)?;
+    let after = input.peek_finish();
+    if !after.is_empty() && !crate::is_comma(&after[0]) {
+        ctx.errors.push(err_at(after, "end of field type"));
         if !ctx.tolerant {
             return Err(ctx.errors.last().unwrap().clone());
         }
@@ -585,7 +632,7 @@ fn field_from_part(part: &[TokenTree], named: bool, ctx: &mut Ctx<'_>) -> Result
         vis: vis.tokens,
         ident: name,
         ty,
-        ty_tokens: tokens_to_stream(&ty_start[..ty_start.len() - after.len()]),
+        ty_tokens: tokens_to_stream(&ty_start[..ty_start.len() - input.len()]),
     }))
 }
 
@@ -595,22 +642,23 @@ fn parse_fields(
     delim_span: Option<Span>,
     ctx: &mut Ctx<'_>,
 ) -> Result<Fields> {
-    let parts = split_commas(tokens);
-    if parts.len() == 1 && parts[0].is_empty() {
-        return Ok(if named {
-            Fields::Named(vec![])
-        } else {
-            Fields::Unnamed(vec![])
-        });
-    }
+    let mut input = Tokens::new(tokens);
     let mut fields = Vec::new();
-    for part in parts {
-        if part.is_empty() {
-            continue;
+    loop {
+        // What the split on commas left empty between two of them.
+        while matches!(input.first(), Some(tt) if crate::is_comma(tt)) {
+            input.next_token();
         }
-        if let Some(mut field) = field_from_part(&part, named, ctx)? {
+        if input.is_empty() {
+            break;
+        }
+        if let Some(mut field) = field_from_stream(&mut input, named, ctx)? {
             field.delim_span = delim_span;
             fields.push(field);
+        }
+        skip_to_comma(&mut input);
+        if !input.is_empty() {
+            input.next_token();
         }
     }
     Ok(if named {
@@ -633,29 +681,29 @@ fn opened_group_tokens(group: &Group) -> Vec<TokenTree> {
 }
 
 fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Variant>> {
-    let mut input = part;
+    let mut input = Tokens::new(part);
     let attrs = attributes_recover(&mut input, ctx)?;
-    let ident = ident(&mut input)?;
+    let ident = crate::tokens::ident(&mut input)?.clone();
     let fields = match input.first() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             let paren_span = g.span();
             let inner = opened_group_tokens(g);
-            input = &input[1..];
+            input.next_token();
             parse_fields(&inner, false, Some(paren_span), ctx)?
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let inner = opened_group_tokens(g);
-            input = &input[1..];
+            input.next_token();
             parse_fields(&inner, true, None, ctx)?
         }
         _ => Fields::Unit,
     };
-    let discriminant = if input.first().is_some_and(|tt| is_punct(tt, '=')) {
-        input = &input[1..];
+    let discriminant = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=') {
+        input.next_token();
         if input.is_empty() {
             return Err(err_at(&input, "discriminant"));
         }
-        Some(tokens_to_stream(input))
+        Some(tokens_to_stream(input.peek_finish()))
     } else {
         None
     };
@@ -688,53 +736,57 @@ fn parse_variants(tokens: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Vec<Variant
 
 fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInput> {
     let all = crate::flatten_invisible_vec(input);
-    let mut input: Input<'_> = &all;
+    let mut input = Tokens::new(&all);
     let attrs = attributes_recover(&mut input, ctx)?;
 
-    let vis = visibility(&mut input)?;
-    let kind_pos = input
+    let vis = visibility_tokens(&mut input)?;
+    let rest = input.peek_finish();
+    let kind_pos = rest
         .iter()
         .position(|tt| is_kw(tt, "struct") || is_kw(tt, "enum") || is_kw(tt, "union"))
-        .ok_or_else(|| err_at(&input, "struct/enum/union"))?;
+        .ok_or_else(|| err_at(rest, "struct/enum/union"))?;
     if kind_pos != 0 {
         ctx.errors
-            .push(err_at(&input[..kind_pos], "unexpected tokens before item"));
+            .push(err_at(&rest[..kind_pos], "unexpected tokens before item"));
         if !ctx.tolerant {
             return Err(ctx.errors.last().unwrap().clone());
         }
     }
-    input = &input[kind_pos..];
-    let kind = match &input[0] {
+    input.next_slice(kind_pos);
+    let kind = match &rest[kind_pos] {
         TokenTree::Ident(i) if i == "struct" => "struct",
         TokenTree::Ident(i) if i == "enum" => "enum",
         TokenTree::Ident(i) if i == "union" => "union",
         _ => unreachable!(),
     };
-    input = &input[1..];
-    let name = ident(&mut input)?;
+    input.next_token();
+    let name = crate::tokens::ident(&mut input)?.clone();
 
     // Generics and the where clause end where the body starts.
-    let body_pos = find_body_start(input);
-    let mut head = &input[..body_pos];
-    let mut generics = generics(&mut head)?;
+    let rest = input.peek_finish();
+    let body_pos = find_body_start(rest);
+    let mut head = Tokens::new(&rest[..body_pos]);
+    let mut generics = crate::generics::generics_tokens(&mut head)?;
     if !head.is_empty() {
         ctx.errors.push(err_at(&head, "end of generics"));
         if !ctx.tolerant {
             return Err(ctx.errors.last().unwrap().clone());
         }
     }
-    input = &input[body_pos..];
+    input.next_slice(body_pos);
 
-    let data = if kind == "struct" && input.first().is_some_and(|tt| is_punct(tt, ';')) {
+    let data = if kind == "struct"
+        && matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ';')
+    {
         Data::Struct(Fields::Unit)
     } else {
-        let group = match input.first() {
+        let group = match input.peek_token() {
             Some(TokenTree::Group(g)) => g.clone(),
             _ => return Err(err_at(&input, "body")),
         };
         // Its fields or variants are parsed here, so they are spliced once.
         let inner = opened_group_tokens(&group);
-        input = &input[1..];
+        input.next_token();
         match group.delimiter() {
             Delimiter::Brace if kind == "enum" => Data::Enum(parse_variants(&inner, ctx)?),
             Delimiter::Brace if kind == "union" => {
@@ -749,18 +801,19 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         }
     };
     // A tuple struct may place its `where` clause after the field list.
-    if input.first().is_some_and(|tt| is_kw(tt, "where")) {
-        let end = input
+    if matches!(input.first(), Some(TokenTree::Ident(i)) if i == "where") {
+        let rest = input.peek_finish();
+        let end = rest
             .iter()
             .position(|tt| is_punct(tt, ';'))
-            .unwrap_or(input.len());
-        let mut clause = &input[..end];
-        let trailing = crate::generics::generics(&mut clause)?;
+            .unwrap_or(rest.len());
+        let mut clause = Tokens::new(&rest[..end]);
+        let trailing = crate::generics::generics_tokens(&mut clause)?;
         generics.extend_where(trailing.where_clause);
-        input = &input[end..];
+        input.next_slice(end);
     }
-    if input.first().is_some_and(|tt| is_punct(tt, ';')) {
-        input = &input[1..];
+    if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ';') {
+        input.next_token();
     }
     if !input.is_empty() {
         ctx.errors.push(err_at(&input, "end of item"));

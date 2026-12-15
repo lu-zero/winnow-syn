@@ -587,7 +587,7 @@ pub fn parse_bounds_ext(tokens: TokenStream) -> Result<Vec<Bound>> {
 fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
     let whole = part.peek_finish();
     let mut input = part.clone();
-    let attrs = crate::tokens::from_input(crate::attrs::any_attributes).parse_next(&mut input)?;
+    let attrs = crate::attrs::any_attributes_tokens(&mut input)?;
     if input.is_empty() {
         return Err(SpanError::at(whole, "generic parameter"));
     }
@@ -839,7 +839,7 @@ pub fn generics(input: &mut Input<'_>) -> Result<Generics> {
     crate::tokens::borrowed(input, generics_tokens)
 }
 
-fn generics_tokens(input: &mut Tokens<'_>) -> Result<Generics> {
+pub(crate) fn generics_tokens(input: &mut Tokens<'_>) -> Result<Generics> {
     Ok(to_legacy(&generics_ext_tokens(input)?))
 }
 

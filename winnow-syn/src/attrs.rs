@@ -640,13 +640,15 @@ fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
 
 /// Parse all leading `#` attributes, leaving the rest of the input untouched.
 pub fn attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
-    borrowed(input, |input: &mut Tokens<'_>| {
-        let mut attrs = Vec::new();
-        while at(input, '#') {
-            attrs.push(attribute(input)?);
-        }
-        Ok(attrs)
-    })
+    borrowed(input, attributes_tokens)
+}
+
+pub(crate) fn attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attribute>> {
+    let mut attrs = Vec::new();
+    while at(input, '#') {
+        attrs.push(attribute(input)?);
+    }
+    Ok(attrs)
 }
 
 /// Parses exactly one attribute and rejects anything after it.
@@ -694,23 +696,31 @@ pub fn doc_attribute(text: &str) -> Attribute {
 
 /// Leading attributes as Rust allows them: one whose arguments are not meta entries, such as
 /// `#[case(1, "x")]`, keeps an empty [`Attribute::meta`].
-#[cfg(feature = "types")]
+#[cfg(any(feature = "expr", feature = "item"))]
 pub(crate) fn any_attributes(input: &mut Input<'_>) -> Result<Vec<Attribute>> {
+    borrowed(input, any_attributes_tokens)
+}
+
+#[cfg(feature = "types")]
+pub(crate) fn any_attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attribute>> {
     let mut attrs = Vec::new();
-    while matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#') {
-        let bang = matches!(input.get(1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
+    loop {
+        let all = input.peek_finish();
+        if !matches!(all.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#') {
+            return Ok(attrs);
+        }
+        let bang = matches!(all.get(1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
         let end = 2 + usize::from(bang);
-        let Some(part) = input.get(..end) else {
-            return attributes(input);
+        let Some(part) = all.get(..end) else {
+            return attributes_tokens(input);
         };
         let mut strict: Input<'_> = part;
         match attributes(&mut strict) {
             Ok(parsed) => attrs.extend(parsed),
             Err(error) => attrs.push(foreign_attribute(part, &[]).ok_or(error)?),
         }
-        *input = &input[end..];
+        input.next_slice(end);
     }
-    Ok(attrs)
 }
 
 /// The entries of a meta list, from the tokens inside the parentheses.

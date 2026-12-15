@@ -672,8 +672,7 @@ pub(crate) fn for_lifetimes_tokens(input: &mut Tokens<'_>) -> Result<Vec<ForLife
         if rest.is_empty() {
             break;
         }
-        let attrs =
-            crate::tokens::from_input(crate::attrs::any_attributes).parse_next(&mut rest)?;
+        let attrs = crate::attrs::any_attributes_tokens(&mut rest)?;
         let ident = lifetime_tokens(&mut rest)?;
         let mut bounds = Vec::new();
         if matches!(rest.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
