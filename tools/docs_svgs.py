@@ -24,6 +24,7 @@ FAMILIES = [
     ("deser", "deser-syn", "deser-native"),
     ("thiserror", "thiserror-syn", "thiserror-native"),
     ("miette", "miette-syn", "miette-native"),
+    ("bon", "bon-syn", "bon-native"),
 ]
 PROFILES = ["dev", "release", "optimized"]
 METRICS = [
@@ -72,14 +73,14 @@ def svg(body):
 
 # The quick status: parsing states from docs/CHECKLIST.md, and the syn APIs.
 PARSING = [
-    ("derive input", "none differ on 151,647 items"),
+    ("derive input", "no differences from syn"),
     ("full grammar", "round-trips on 86 crates, 1.12M lines"),
 ]
 APIS = [
-    ("parse_quote!", False, True),
-    ("Punctuated", False, True),
+    ("parse_quote!", True, True),
+    ("Punctuated", True, True),
     ("lookahead", False, False),
-    ("visitors", False, False),
+    ("visitors", True, False),
     ("syn::File", False, False),
 ]
 
@@ -177,7 +178,7 @@ def features():
                 body.append(f'<line x1="{cx + 6}" y1="{y - 4}" x2="{cx + 16}" '
                             f'y2="{y - 4}" stroke="{MUTED}" stroke-width="2.5" '
                             'stroke-linecap="round"/>')
-    body.append(text(40, 320, "Ports: 4 derives ported and benchmarked.", 13, MUTED))
+    body.append(text(40, 320, "Ports: 5 derives ported and benchmarked.", 13, MUTED))
     return svg(body)
 
 

@@ -37,8 +37,10 @@ Each layer is a Cargo feature, so a derive only compiles what it uses:
 | `diagnostics` | `compile_error!` output and spans |
 | `attr-values` | where an expression in an attribute ends, without parsing it |
 | `meta` | `cfg_attr`, doc comments and the older meta API |
+| `meta-derive` | a darling-style config layer on `meta`: `FromAttributes`, `Flag`, `ConfigError` and `impl_from_meta!` |
+| `parse-quote` | `parse_quote!` and `ParseQuote`, building AST nodes from tokens |
 | `expr`, `pat`, `item` | expressions, patterns and items |
-| `full` (default) | all of them |
+| `full` (default) | everything above except `meta-derive` |
 
 A derive usually needs `derive` and `diagnostics`:
 
@@ -53,7 +55,7 @@ derive.
 
 ## Ported derives
 
-[`ports/`](ports/Cargo.toml) has four derives ported from syn, each compared
+[`ports/`](ports/Cargo.toml) has five derives ported from syn, each compared
 with the released derive by `just bench`:
 
 - **`args-native`** - winnow-args-derive 0.6.5. All 437 of the derive's copied
@@ -68,6 +70,9 @@ with the released derive by `just bench`:
 - **`miette-native`** - miette-derive 7.6.0. Its tests pass and the expansions
   match, apart from one message: syn's "unexpected end of input, " prefix
   ([`tools/miette-suite`](tools/miette-suite)).
+- **`bon-native`** - bon-macros 3.10.3, adapted from the released source. Its
+  runtime tests pass; its compile-fail diagnostics are not yet identical to
+  the released derive's. [bench/RESULTS.md](bench/RESULTS.md) has the numbers.
 
 [skills/port-syn-derive](skills/port-syn-derive/SKILL.md) says how to port
 another one, with a [syn → winnow-syn map](skills/port-syn-derive/references/rosetta.md)

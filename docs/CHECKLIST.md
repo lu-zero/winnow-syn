@@ -10,14 +10,16 @@ partial, `[ ]` not done. Size and speed against syn are in
       derive, from the latest version of each crate in a local registry. None
       differ, allowing for the decisions below, and none is rejected.
       Attributes are compared by their exact tokens, not by how they split
-      into entries.
+      into entries. Checked by hand with `tools/syn-compare`; no test runs it.
 - [~] The rest: on 86 crates (1.12M lines), every type, expression, item and
       pattern round-trips, nested ones included (`--by-variant`).
       [`tools/syn-compare`](../tools/syn-compare/README.md) reproduces these,
-      counting an `Opaque` part as a rejection.
-- [x] Rejected on purpose, as rustc 1.100 and nightly 1.102 reject them:
-      `builtin # offset_of(…)`, `box` expressions, `box` and `const { }` patterns,
-      `S { x @ Some(_) }`.
+      counting an `Opaque` part as a rejection. Checked by hand; no test runs
+      it.
+- [~] Rejected on purpose, as rustc 1.100 and nightly 1.102 reject them:
+      `builtin # offset_of(…)`, `box` expressions and `S { x @ Some(_) }`.
+      `box` and `const { … }` patterns are still read as a path or a struct
+      pattern.
 - [x] Kept as tokens and parsed on demand: fn bodies (`FnBody::block()`),
       items in blocks (`StmtKind::item()`), const and static initializers
       (`expr_ast()`), generic defaults, and the patterns of `let`, `for`, match
@@ -29,8 +31,8 @@ partial, `[ ]` not done. Size and speed against syn are in
       any edition: rustc wants edition 2024.
 - [ ] Boundaries in generics, meta values and match-arm heads come from token
       scans; conditions end where the expression grammar ends. In a meta value, `X << 2, next` is ambiguous with a generic list.
-- [ ] Literal spelling: raw byte strings are emitted escaped, and C strings
-      with an interior NUL are dropped.
+- [ ] Literal spelling: raw byte strings are emitted escaped, and a C string
+      with an interior NUL emits a `compile_error!`.
 - [ ] The generics parser accepts bounds after a const parameter.
 
 ## Ports
@@ -46,6 +48,9 @@ with it by `just bench`.
 - [x] `miette-native`, miette-derive 7.6.0: miette's tests and the same expansions.
       One message differs: syn's "unexpected end of input, " prefix
       (`tools/miette-suite`).
+- [~] `bon-native`, bon-macros 3.10.3: the released derive's runtime behavior,
+      with `darling` and `prettyplease` replaced. Its compile-fail UI
+      diagnostics are not identical yet ([bench/README.md](../bench/README.md)).
 - [ ] `args-native` and `args-syn` to winnow-args 0.6.8, whose new features and a
       changed internal trait keep `args-native` from building with it.
 - [ ] deser-native's conformance test runs without `DESER_SRC`; it skips today.
@@ -65,20 +70,56 @@ measure it with `just bench`.
 - [~] syn's token types: `grammar` has `AttrPath`, `key`, `eq`,
       `parens`/`braces`/`brackets`, `list`, `lit_str`, `lit_char`, `lit_bool`,
       `lit_int`/`LitInt`, `lit`/`Lit`, `ident`/`any_ident`, `keyword`, `punct`,
-      `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them. A
-      string literal that keeps its token, tuple `Index` and `Member` are not
-      there. miette-native and thiserror-native have about 220 lines each.
+      `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them, and
+      `LitStr` keeps its token. `member` has `Index` and `Member`. miette-native
+      and thiserror-native still have their own copies.
 - [ ] A span over a whole field, as syn's `Spanned` gives: miette-native's `field_span`.
 - [ ] `Attribute::parse_args` only reads `(...)`; syn reads any delimiter.
 - [ ] An error at the end of the input in the derive's own words.
 - [ ] syn's wording for leftovers in `parens`: "unexpected token, expected `)`".
-- [ ] Several errors at once, as syn's `combine` does: each port has an error type.
+- [~] Several errors at once: `SpanError::combine` keeps each message and span,
+      `extend_errors` and `into_error` use it, and `render` emits all of them;
+      `miette-native` combines its own ranged error type instead (`Error` in
+      `ports/miette-native/src/error.rs`), and `meta-derive`'s `ConfigError`
+      accumulates its own errors. A downstream port keeps a ranged error type
+      of its own.
+- [~] `Generics` has no `ToTokens` (`emit::generics_declaration` and
+      `emit::generics_for_impl` are the two forms); `GenericParam`,
+      `WhereClause` and `GenericArg` are `ToTokens`.
+- [ ] `AttrPath::is` compares a raw identifier by its spelling, while syn
+      normalizes it (`r#on_error` is `on_error`); a downstream port works around
+      it (about 15 lines).
+- [ ] `DeriveInput`, `Field` and `Variant` do not keep the closing delimiter,
+      so `new_spanned` cannot underline the whole item from the parsed node
+      alone; a downstream port keeps the source tokens in its context and falls
+      back to the last field or variant token (about 60 lines).
+- [ ] `Expr::span` of a compound expression is its operator's span, not syn's
+      first token; a downstream port rebuilds the span from the tokens (10 lines).
+- [ ] `Data` keeps no `DataStruct`/`DataEnum`/`DataUnion` accessors, and its
+      inherent `fields()` hides an extension trait of the same name;
+      a downstream port has a `DataExt` trait for `Data`, `Fields` and
+      `&[Variant]` (about 90 lines).
+- [ ] No `syn::File`, and `visit` does not descend into fn bodies;
+      a downstream port's hygiene test scans tokens instead (about 147 lines).
+- [ ] `Attribute` is not `ParseQuote`; that port's tests parse through
+      `attrs::attributes` (6 lines).
+- [ ] `Type::Group` is not represented; one match arm is dropped (2 lines).
 
 ## API
 
-- [x] The derive path is documented, with an example derive on the crate page;
-      `missing_docs` keeps it so. `expr`, `pat`, `item` and `meta` are not.
-- [x] Each feature builds alone.
+- [~] The derive path is documented, with an example derive on the crate page.
+      Checked by hand: `missing_docs` is a warning, not a gate, and `expr`,
+      `pat`, `item` and `meta` allow it.
+- [x] `meta-derive`: `FromMeta`, `FromAttributes`, `Flag`, `ConfigError` and
+      `impl_from_meta!`, tested in `meta::config`.
+- [x] `attrs::parse_attribute`, `attrs::doc_attribute`,
+      `derive::visibility_from_tokens` and `item::validate_fn_bodies`, each
+      with its tests.
+- [x] `flatten_invisible_groups` and `flatten_invisible_slice` splice
+      `Delimiter::None` groups, tested through the parsers and in `lib`.
+- [~] Each feature builds alone (the library), checked by hand with
+      `cargo check` per feature; no test does it. Testing some also needs
+      `diagnostics`, for example `meta-derive`.
 - [ ] One attribute API: `MetaItem`, `meta::NestedMeta` and `meta::Attr` overlap
       with the attribute grammars. A helper name given to
       `derive_input_with_helpers` is read as a meta list before the grammar.
@@ -94,14 +135,18 @@ measure it with `just bench`.
 ## Decisions
 
 - **A subset, not all of Rust.** What a derive does not need stays as tokens.
-- **Fn-pointer parameter names are dropped**: they are not part of the type.
-- **`'b: 'a` on a parameter becomes `where 'b: 'a`** in `Generics`.
 - **`derive_input` is strict, `derive_input_with_helpers` is not.** Lenient by
   default would ignore a malformed helper attribute.
 - **The syn facade in `winnow-syn-compat/` is a migration aid for syn 3 only.** The native
   API may change as often as needed.
 - **Code generation stays with `quote!`.**
+- **An attribute's argument group stays opaque.** Its values are emitted
+  again, and a fragment's group carries their precedence, so the parsers
+  flatten the tokens around it but not inside it.
 - **A derive's features never change to make a port or a benchmark easier.**
+- **A fn-pointer parameter is a subset of syn 3's `NamedArg`.** `fn(#[allow(x)] u8)`
+  is held as `Type::Opaque`, and `args: ...` is an ordinary input where syn 3
+  has `NamedArg.attrs` and `FnPtrVariadic`.
 
 ## Compared with syn 3.0.6
 
@@ -116,5 +161,7 @@ Variant counts. Equal counts do not mean equal coverage.
 | `Lit` | 9 | 9 | ours keeps decoded text, so the spelling can change |
 
 syn also has `parse_quote!`, `Punctuated`, lookahead, visitors and
-`syn::File`, and keeps every token and span. The native crate has none of
-those; the facade in `winnow-syn-compat/` has `parse_quote!` and `Punctuated`.
+`syn::File`, and keeps every token and span. The native crate has
+`parse_quote!` behind `parse-quote`, its own `Punctuated`, and `visit`,
+`visit_mut` and `fold` for traversal, but no lookahead or `File`; the facade
+in `winnow-syn-compat/` has syn-shaped `parse_quote!` and `Punctuated`.

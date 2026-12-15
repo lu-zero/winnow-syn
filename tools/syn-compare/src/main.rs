@@ -216,32 +216,6 @@ impl VisitMut for ApplyDecisions {
     /// winnow-syn keeps an item in a block as the tokens it was written with.
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
 
-    fn visit_type_fn_ptr_mut(&mut self, node: &mut syn::TypeFnPtr) {
-        for arg in &mut node.inputs {
-            arg.name = None;
-        }
-        visit_mut::visit_type_fn_ptr_mut(self, node);
-    }
-
-    fn visit_generics_mut(&mut self, generics: &mut syn::Generics) {
-        let mut outlives =
-            syn::punctuated::Punctuated::<syn::WherePredicate, syn::Token![,]>::new();
-        for param in generics.lifetimes_mut() {
-            if !param.bounds.is_empty() {
-                let (lifetime, bounds) = (&param.lifetime, &param.bounds);
-                outlives.push(syn::parse_quote!(#lifetime: #bounds));
-                param.bounds.clear();
-                param.colon_token = None;
-            }
-        }
-        if !outlives.is_empty() {
-            let predicates = &mut generics.make_where_clause().predicates;
-            outlives.extend(std::mem::take(predicates));
-            *predicates = outlives;
-        }
-        visit_mut::visit_generics_mut(self, generics);
-    }
-
     // A trailing `+` in a bound list, as in `trait A: Copy + {}`, is not kept.
     fn visit_item_trait_mut(&mut self, node: &mut syn::ItemTrait) {
         node.supertraits.pop_punct();
@@ -279,10 +253,6 @@ struct ItemDecisions;
 
 impl VisitMut for ItemDecisions {
     fn visit_block_mut(&mut self, _: &mut syn::Block) {}
-
-    fn visit_type_fn_ptr_mut(&mut self, node: &mut syn::TypeFnPtr) {
-        ApplyDecisions.visit_type_fn_ptr_mut(node);
-    }
 
     fn visit_generics_mut(&mut self, generics: &mut syn::Generics) {
         ApplyDecisions.visit_generics_mut(generics);

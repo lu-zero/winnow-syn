@@ -105,8 +105,15 @@ Run `just` to list the recipes.
 
 ## Other projects' code
 
-Do not copy code from syn, deser, winnow-args or any other project into the
-library, the ports or `compat`. Reading it to learn how it behaves is fine.
+The library and `compat` are independent implementations: do not copy code
+from syn, deser, winnow-args or any other project into them. Reading it to
+learn how it behaves is fine.
+
+A port in `ports/` may adapt another project's source, because its job is to
+match that project's behavior exactly. One that does must keep the upstream
+license files and `license` field, name the project, version and license in
+the manifest, add a `PROVENANCE.md` saying what was adapted and what changed,
+and credit other projects whose code it contains with their copyright lines.
 
 The benchmark also builds the released deser and winnow-args derives. Changes
 to them are small patches in `bench/cases/`.

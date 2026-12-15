@@ -199,13 +199,42 @@ Where a message's underline matters, build the span from the tokens as written
 (`field.ty_tokens`, `attr.tokens`) and join the first and the last. miette-native's
 `field_span` in `src/tokens.rs` does it for a field.
 
+### A darling config struct
+
+`darling` is a derive layer over syn's attributes. Its job can be done with
+`winnow_syn::meta` plus the `meta-derive` feature (`meta::config`), which was
+grown in `bon-native` and moved into the library.
+
+| darling | winnow-syn |
+|---|---|
+| `NestedMeta` (`Path`/`NameValue`/`List`) | `meta::NestedMeta` with `NestedMetaKind::{Flag, Value, List}` |
+| `FromMeta` | `meta::FromMeta`, with impls for `()`, `bool`, `String`, `Ident`, `Flag`, `Option`, and several AST nodes |
+| `FromAttributes` | `meta::FromAttributes`, implemented by `impl_from_meta!` with `@attributes("name")` |
+| `#[darling(rename = "x")]` | a leading string literal on the field: `"x" field: T = [];` |
+| `#[darling(default)]` | `field: T = [default];` |
+| `#[darling(with = f)]`, `map = g` | `field: T = [with(f)]`, or `[with(f) map(g)]`; `[default with(f)]` adds a fallback |
+| `#[darling(multiple)]` | `field: Vec<T> = [multiple with(f)];` |
+| `#[darling(flatten)]` | `field: T = [flatten];`: `T` gets the unclaimed items through `FromMeta::from_list` |
+| `#[darling(skip)]` | `field: T = [skip];`, initialized with `Default::default()` |
+| `Flag` | a bool set by the presence of a bare key |
+| `Error::accumulator` | keep a `Vec` of `SpanError` and render each (see [errors](#errors)) |
+| `Error::unknown_field_with_alts` | compare the key, then suggest with a Jaro-Winkler score |
+| `Error::with_span` | `SpanError` already carries the span |
+| `darling::util::path_to_string` | match `AttrPath` segments, or `SharedStr::to_string` |
+| `darling::ast::Data` | `derive::Data` |
+| `darling::ast::Fields` | `derive::Fields` |
+
+`multiple` collects what `with(f)` parses: there is no `FromMeta` for `Vec`,
+so with `field: Vec<T>`, `[multiple]` alone does not compile. `meta-derive`
+provides the error type with field locations and "did you mean", `Flag`, and
+the `macro_rules!` that generates the `FromMeta` impls (a proc-macro crate
+cannot use its own derive).
+
 ## No counterpart yet
 
-Each port has its own copy of these. Copy one, and note it for the library:
-
-- A string literal that keeps its token (`Lit::Str` has its span and suffix),
-  tuple `Index` and `Member` compared by name or position: miette-native's and
-  thiserror-native's `src/tokens.rs`.
-- `parse_args` for `#[name[...]]` and `#[name{...}]`: read `MetaKind::List(group)`.
-- An error at the end of the input in the derive's own words: check `input.is_empty()` first.
-- `Visit`, `Fold`, `parse_quote!` for whole items, `syn::File`.
+- `syn::File`: parse the items with `item::parse_items`, and handle a shebang
+  and inner attributes yourself.
+- `Attribute::parse_args` for `#[name[...]]` and `#[name{...}]`: read
+  `MetaKind::List(group)` and parse the group.
+- An error at the end of the input in the derive's own words: `SpanError::at_end()`
+  says whether the input ended, and `input.is_empty()` checks it before parsing.

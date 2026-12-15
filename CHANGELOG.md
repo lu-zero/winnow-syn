@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `Visit`, `VisitMut` and `Fold` over the native AST, with one default method
+  per node and syn's pruning semantics.
+- `meta-derive`: `FromAttributes`, `Flag`, `ConfigError`, `impl_from_meta!`
+  and `FromMeta` impls for standard types and AST nodes, outside `full`.
+- `attrs::parse_attribute`, `attrs::doc_attribute`,
+  `derive::visibility_from_tokens`, `item::validate_fn_bodies` and
+  `FnItem::validate_body`.
+- Invisible (`Delimiter::None`) groups are transparent to the syntax parsers,
+  and `SpanError::at_end` says when an error is at the end of the input.
+- Recovering parsers: `parse_block_recovering` keeps a statement that does
+  not parse as an `OpaqueStmt`, and `parse_nested_meta_recovering` keeps a
+  meta entry that does not parse.
+- `ErrorKind`, `SpanError::kind`, `SpanError::is_unsupported` and
+  `SpanError::unsupported`, so a parser can tell invalid syntax from valid
+  syntax that it does not parse.
+- `SpanError::combine`, `extend_errors`, `combined`, `messages` and
+  `related`, and `render` emits every combined diagnostic.
+- `derive::Visibility` and `VisibilityKind`, with the restricted path and the
+  `in` span, and `TryFrom<TokenStream>`.
+- `Signature` accessors for the `fn`, `const`, `async`, `unsafe` and `safe`
+  keywords, and `Safety::span` and `Safety::is_unsafe`.
+- `Generics` parameter helpers (`params`, `lifetimes`, `type_params`,
+  `const_params`, and their `_mut` forms, and `make_where_clause`), and
+  `WhereClause`'s `new`, `is_empty`, `len`, `iter` and `push`.
+- `Path::get_ident` and `Path::is_ident`, and `format_ident!`.
+- `LitStr` keeps its token, suffix and span, and `Lit` re-emits it.
+- `parse-quote`: `parse_quote!` builds native AST nodes from a token stream.
+- `punctuated::Punctuated`, `member::Member` and `const_arg::ConstArg`.
+- A fifth port, `bon-native` against bon-macros 3.10.3, with `darling` and
+  `prettyplease` replaced by `meta-derive` and the native emitter.
+
+### Changed
+
+- `ty::BareFnArg` keeps a named fn-pointer parameter (`x: u8`) instead of
+  dropping the name, as syn 3's `NamedArg` does.
+- `Member::Unnamed` now holds an `Index` (its value and span) instead of the
+  `{ index: Literal, span: Span }` shape of 0.1.0. This breaks code that
+  matches the old variant, so the next release cannot be a patch; its
+  version is not decided yet.
+
+### Fixed
+
+- Invisible groups are spliced at every parser entry point, including brace
+  bodies parsed on their own, generics, where clauses, match arms, meta lists
+  and `cfg` predicates. An attribute's argument group stays opaque.
+- A lone `box` or `builtin` is a missing expression, not unsupported syntax.
+- `impl_from_meta!` keeps a renamed field's name and the errors reported
+  before it.
+- The `Visit`, `VisitMut` and `Fold` walks reach impl method attributes,
+  labels, every enum variant and named fn-pointer parameters.
+- `Punctuated`'s `Extend<Pair>` inserts a separator instead of panicking.
+- A lifetime parameter rejects trailing tokens.
+- An unknown item keeps its terminating `;` or body, a type named `de`
+  parses, and the `_` placeholder and C string literals are kept.
+- Diagnostics keep every message, span, error kind and note.
+
 ## 0.1.0 (2026-12-12)
 
 The first release.
@@ -19,14 +79,17 @@ The first release.
 - `winnow-syn-compat`, a syn 3 facade for migrating an existing derive, and
   `winnow-syn-compat/compiler-check`, which compares it with syn inside rustc.
 - Four derives ported in `ports/`, against winnow-args 0.6.5, deser 0.10.2,
-  thiserror 2.0.21 and miette 7.6.0, with the suites that check them.
-- A benchmark comparing each port with the released derive on syn, in three
-  profiles, with its results and figures in the README.
+  thiserror 2.0.21 and miette 7.6.0, with checking suites for thiserror and
+  miette.
+- A benchmark comparing each port with the released derive on syn, and
+  `probe-syn` with `probe-compat` and `probe-native`, in three profiles, with
+  its results and figures in the README.
 
 ### Notes
 
 - The minimum supported Rust version is 1.71.
 - `bench/RESULTS.md` records where winnow-syn is behind as well as ahead; the
-  syn-compatibility facade is the one case that is slower to build than syn.
+  syn-compatibility facade is slower to build than syn, and the deser,
+  thiserror and miette ports are behind in some rows.
 - Not represented yet: `Expr::Group`, `Type::Group`, `Pat::Type` and
   `Pat::Guard`. [docs/CHECKLIST.md](docs/CHECKLIST.md) has the open work.

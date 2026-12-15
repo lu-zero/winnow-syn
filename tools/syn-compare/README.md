@@ -45,6 +45,6 @@ innermost rejected node whose own expressions, patterns and types all parse:
 the `culprit` column, with the shortest examples of each. A statement is parsed
 alone in a block, and a `let` in an `if` condition.
 
-Optional trailing commas, a trailing `+` in a bound list and the spelling of string literals are ignored. So are the two decisions in `docs/CHECKLIST.md` that change the
-output: fn-pointer parameter names, and `'b: 'a` moving to the `where` clause.
-Neither applies to an item inside a block, which winnow-syn emits as written.
+Optional trailing commas, a trailing `+` in a bound list and the spelling of
+string literals are ignored. An item inside a block is compared as written,
+because winnow-syn emits it as written.

@@ -15,9 +15,11 @@
 //! | `derive` | [`derive`](mod@derive) | [`derive::DeriveInput`]: structs, enums and unions, with fields and variants |
 //! | `diagnostics` | [`error`] | `compile_error!` output, [`error::Spanned`] and span comparisons |
 //! | `meta` | [`meta`] | `cfg_attr`, doc comments and the older nested-meta API |
+//! | `meta-derive` | [`meta`] | a darling-style config layer: `FromAttributes`, `Flag`, `ConfigError` and `impl_from_meta!` (not in `full`) |
 //! | `attr-values` | [`attrs::expr`] | where an expression in an attribute ends, without parsing it |
 //! | `expr`, `pat`, `item` | [`expr`], [`pat`], [`item`] | expressions, patterns and items |
-//! | `full` (default) | | all of them |
+//! | `parse-quote` | [`parse_quote`](mod@parse_quote) | [`parse_quote!`] and [`ParseQuote`](parse_quote::ParseQuote) |
+//! | `full` (default) | | all except `meta-derive` |
 //!
 //! A derive usually needs `derive` and `diagnostics`.
 //!
@@ -787,6 +789,7 @@ pub(crate) mod test_support {
         TokenTree::Group(Group::new(Delimiter::None, source.parse().unwrap())).into()
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
