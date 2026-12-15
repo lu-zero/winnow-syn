@@ -35,6 +35,8 @@ pub struct Attribute {
     args: Option<Vec<TokenTree>>,
     /// The closing `)`, or the `]` without a list: where errors at the end point.
     close: Span,
+    /// The path parsed, with the spans of its segments.
+    path_ast: AttrPath,
 }
 
 impl Attribute {
@@ -56,6 +58,37 @@ impl Attribute {
     /// The closing `)`, or the `]` of an attribute without a list.
     pub fn close_span(&self) -> Span {
         self.close
+    }
+
+    /// The attribute itself as one meta item: its path and its flag, value or
+    /// list.
+    ///
+    /// Unlike [`Attribute::meta`], which holds the entries inside
+    /// `#[path(...)]`, this is the whole attribute, so `#[a(b = 1)]` gives
+    /// `a(b = 1)`.
+    pub fn meta_item(&self) -> Result<MetaItem> {
+        let kind = self.kind()?;
+        let span = match &kind {
+            MetaKind::Flag => self.path_ast.span,
+            MetaKind::Value(value) => {
+                let end = value
+                    .clone()
+                    .into_iter()
+                    .next()
+                    .map_or(self.path_ast.span, |token| token.span());
+                self.path_ast.span.join(end).unwrap_or(self.path_ast.span)
+            }
+            MetaKind::List(group) => self
+                .path_ast
+                .span
+                .join(group.span_close())
+                .unwrap_or(self.path_ast.span),
+        };
+        Ok(MetaItem {
+            path: self.path_ast.clone(),
+            kind,
+            span,
+        })
     }
 }
 
@@ -537,11 +570,12 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
         span: hash.span(),
         args,
         close,
+        path_ast: path,
     })
 }
 
 /// What is inside `#[...]`: a path, then `= value`, `(entries)` or entries.
-fn body(input: &mut Tokens<'_>) -> Result<(SharedStr, Vec<MetaItem>)> {
+fn body(input: &mut Tokens<'_>) -> Result<(AttrPath, Vec<MetaItem>)> {
     let start = input.peek_finish();
     let path = name(input)?;
     // `#[doc = "..."]` or a qualified helper `#[serde::rename = "..."]`: the
@@ -561,7 +595,7 @@ fn body(input: &mut Tokens<'_>) -> Result<(SharedStr, Vec<MetaItem>)> {
         _ => entries,
     }
     .parse_next(input)?;
-    Ok((path_text(&path), meta))
+    Ok((path, meta))
 }
 
 fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
@@ -573,12 +607,13 @@ fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
     let (path, meta) = parse_inside(&tokens, group.span_close(), "end of attribute", body)?;
     let (args, close) = arguments(&tokens, group.span_close());
     Ok(Attribute {
-        path,
+        path: path_text(&path),
         meta,
         tokens: start[..start.len() - input.len()].iter().cloned().collect(),
         span: hash.span(),
         args,
         close,
+        path_ast: path,
     })
 }
 
@@ -792,6 +827,27 @@ mod tests {
         let attr = &attrs[1];
         assert!(attr.args().is_none());
         assert_eq!(attr.close_span().source_text().as_deref(), Some("]"));
+    }
+
+    #[test]
+    fn an_attribute_is_its_own_meta_item() {
+        let all = token_vec("#[a::b(x = 1)]".parse().unwrap());
+        let attrs = attributes(&mut all.as_slice()).unwrap();
+        let item = attrs[0].meta_item().unwrap();
+        assert_eq!(item.path.to_string(), "a::b");
+        assert!(matches!(item.kind, MetaKind::List(_)));
+        assert_eq!(item.path.span.source_text().as_deref(), Some("a"));
+        // `Attribute::meta` is the entries inside, not the attribute.
+        assert_eq!(attrs[0].meta.len(), 1);
+        assert_eq!(attrs[0].meta[0].path.to_string(), "x");
+
+        let all = token_vec("#[a = 1] #[flag]".parse().unwrap());
+        let attrs = attributes(&mut all.as_slice()).unwrap();
+        assert!(matches!(
+            attrs[0].meta_item().unwrap().kind,
+            MetaKind::Value(_)
+        ));
+        assert!(matches!(attrs[1].meta_item().unwrap().kind, MetaKind::Flag));
     }
 
     #[test]
