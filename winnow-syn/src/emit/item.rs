@@ -194,21 +194,26 @@ fn signature_tokens(sig: &Signature, span: Span) -> TokenStream {
     });
     let (fn_kw, ident) = (Ident::new("fn", span), &sig.ident);
     let (params, where_clause) = generics_tokens(&sig.generics);
-    let inputs = sig.inputs.iter().map(|arg| match arg {
-        FnArg::Receiver(r) => r.to_token_stream(),
-        FnArg::Typed(arg) => {
-            let (attrs, pat, ty) = (&arg.attrs, &arg.pat_tokens, type_tokens(&arg.ty));
-            quote! { #(#attrs)* #pat : #ty }
-        }
-        FnArg::Variadic(span) => {
-            let dots = (0..3).map(|_| {
-                let mut p = Punct::new('.', Spacing::Joint);
-                p.set_span(*span);
-                p
-            });
-            quote! { #(#dots)* }
-        }
-    });
+    let mut inputs: Vec<TokenStream> = sig
+        .inputs
+        .iter()
+        .map(|arg| match arg {
+            FnArg::Receiver(r) => r.to_token_stream(),
+            FnArg::Typed(arg) => {
+                let (attrs, pat, ty) = (&arg.attrs, &arg.pat_tokens, type_tokens(&arg.ty));
+                quote! { #(#attrs)* #pat : #ty }
+            }
+        })
+        .collect();
+    if let Some(variadic) = &sig.variadic {
+        let attrs = &variadic.attrs;
+        let dots = (0..3).map(|_| {
+            let mut p = Punct::new('.', Spacing::Joint);
+            p.set_span(variadic.span);
+            p
+        });
+        inputs.push(quote! { #(#attrs)* #(#dots)* });
+    }
     let output = sig.output.as_ref().map(|ty| {
         let ty = type_tokens(ty);
         quote! { -> #ty }
@@ -400,6 +405,7 @@ mod tests {
             "pub (crate) unsafe extern \"C\" fn f < 'a , T : ? Sized + 'a = u8 > (# [cfg (x)] & 'a mut self , a : T , ...) -> u8 where T : Clone ;",
             "const fn g () { }",
             "unsafe extern \"C\" { safe_or_not ! { } static mut X : u8 ; }",
+            "extern \"C\" { fn f (x : u8 , # [cfg (y)] ...) ; }",
             "macro_rules ! m { () => { } }",
             "m ! [a] ;",
             "type A < T > : Clone = T where T : Copy ;",

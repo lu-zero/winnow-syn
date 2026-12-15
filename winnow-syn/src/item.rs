@@ -167,7 +167,8 @@ pub struct Signature {
     pub ident: Ident,
     pub generics: Generics,
     pub inputs: Vec<FnArg>,
-    pub variadic: bool,
+    /// A C-variadic `...`, with its attributes; it is not in `inputs`.
+    pub variadic: Option<Variadic>,
     pub output: Option<Type>,
 }
 
@@ -185,6 +186,11 @@ impl Signature {
     /// The `async` keyword, if written.
     pub fn async_token(&self) -> Option<Span> {
         self.asyncness
+    }
+
+    /// Whether the signature ends in `...`.
+    pub fn is_variadic(&self) -> bool {
+        self.variadic.is_some()
     }
 
     /// The `unsafe` or `safe` keyword, if written.
@@ -315,8 +321,15 @@ pub enum FnArg {
     Receiver(Receiver),
     /// `pat: Type`, with the pattern parsed by `crate::pat`.
     Typed(TypedArg),
-    /// `...` in a foreign function.
-    Variadic(Span),
+}
+
+/// A C-variadic `...`, with the attributes before it.
+#[derive(Debug, Clone)]
+pub struct Variadic {
+    /// `#[cfg(...)]` and any other attributes on the dots.
+    pub attrs: Vec<Attribute>,
+    /// The span of the first `.`.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -1193,7 +1206,7 @@ fn parse_fn(input: &mut Input<'_>) -> Result<FnItem> {
     let fn_token = fn_ident.span();
     let ident = crate::ident(input)?;
     let mut generics = angle_generics(input)?;
-    let mut variadic = false;
+    let mut variadic = None;
     let inputs = crate::group_with(Delimiter::Parenthesis, |sub: &mut Input<'_>| {
         parse_params(sub, &mut variadic)
     })(input)?;
@@ -1233,7 +1246,7 @@ fn parse_fn(input: &mut Input<'_>) -> Result<FnItem> {
     })
 }
 
-fn parse_params(input: &mut Input<'_>, variadic: &mut bool) -> Result<Vec<FnArg>> {
+fn parse_params(input: &mut Input<'_>, variadic: &mut Option<Variadic>) -> Result<Vec<FnArg>> {
     let parts = split_commas(input);
     let mut out = Vec::new();
     for part in parts {
@@ -1248,8 +1261,10 @@ fn parse_params(input: &mut Input<'_>, variadic: &mut bool) -> Result<Vec<FnArg>
             && is_punct(part.get(1), '.')
             && is_punct(part.get(2), '.')
         {
-            *variadic = true;
-            out.push(FnArg::Variadic(first_span(&part)));
+            *variadic = Some(Variadic {
+                attrs,
+                span: first_span(&part),
+            });
             continue;
         }
         let span = first_span(&part);
@@ -1987,8 +2002,26 @@ mod tests {
         let ForeignItemKind::Fn(f) = &fm.items[0].kind else {
             panic!()
         };
-        assert!(f.sig.variadic);
+        assert!(f.sig.is_variadic());
+        assert_eq!(f.sig.inputs.len(), 1);
+        assert!(f.sig.variadic.as_ref().unwrap().attrs.is_empty());
         assert!(matches!(f.body, FnBody::Semicolon));
+
+        let attributed = parse_item_stream(
+            "extern \"C\" { fn f(x: u8, #[cfg(y)] ...); }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let ItemKind::ForeignMod(fm) = attributed.kind else {
+            panic!()
+        };
+        let ForeignItemKind::Fn(f) = &fm.items[0].kind else {
+            panic!()
+        };
+        let variadic = f.sig.variadic.as_ref().unwrap();
+        assert_eq!(variadic.attrs.len(), 1);
+        assert_eq!(variadic.attrs[0].path, "cfg");
 
         let c = parse_item_stream("const fn zero() -> u8 { 0 }".parse().unwrap()).unwrap();
         let ItemKind::Fn(f) = c.kind else { panic!() };
@@ -2356,7 +2389,7 @@ mod tests {
         let ForeignItemKind::Fn(f) = &fm.items[2].kind else {
             panic!()
         };
-        assert!(f.sig.variadic);
+        assert!(f.sig.is_variadic());
     }
 
     #[test]
