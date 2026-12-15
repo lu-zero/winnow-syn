@@ -200,7 +200,7 @@ impl<T, P> Punctuated<T, P> {
 
     /// Parses values until the input is empty.  A trailing `P` is allowed.
     ///
-    /// Any token stream works: [`Tokens`](crate::Tokens) and
+    /// Any token stream works: [`Tokens`] and
     /// [`Input`](crate::Input).
     #[cfg(feature = "grammar")]
     pub fn parse_terminated<I, V, S>(mut value: V, mut punct: S) -> impl Parser<I, Self, SpanError>
@@ -225,7 +225,7 @@ impl<T, P> Punctuated<T, P> {
     /// Parses one or more values.  A trailing `P` is not allowed, and the list
     /// ends at the first token that is not a `P`.
     ///
-    /// Any token stream works: [`Tokens`](crate::Tokens) and
+    /// Any token stream works: [`Tokens`] and
     /// [`Input`](crate::Input).
     #[cfg(feature = "grammar")]
     pub fn parse_separated_nonempty<I, V, S>(
