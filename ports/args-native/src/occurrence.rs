@@ -63,7 +63,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let (mut longs, mut visible): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         let mut positional = false;
         let (mut two_dashes, mut prefix, mut value_name) = (false, false, None);
-        let (mut hyphen_values, mut negative_numbers) = (enum_hyphen_values, false);
+        let (mut hyphen_values, mut negative_numbers, mut numeric_numbers) =
+            (enum_hyphen_values, false, false);
         let (mut require_equals, mut default_missing) = (false, None);
         let mut keep_equals = enum_keep_equals;
         let mut detached_only = false;
@@ -74,6 +75,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             match item.key.to_string().as_str() {
                 "allow_hyphen_values" => hyphen_values = true,
                 "allow_negative_numbers" => negative_numbers = true,
+                "numeric" => numeric_numbers = true,
                 "require_equals" => require_equals = true,
                 "keep_equals" => keep_equals = true,
                 "detached_only" => detached_only = true,
@@ -130,7 +132,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     return Err(meta_error(
                             item,
                             "expected `short`, `plus`, `long`, `alias`, `visible_alias`, `positional`, `two_dashes`, `prefix`, \
-                             `value_name`, `verbatim_doc_comment`, `allow_hyphen_values`, `allow_negative_numbers`, \
+                             `value_name`, `verbatim_doc_comment`, `allow_hyphen_values`, `allow_negative_numbers`, `numeric`, \
                              `require_equals`, `keep_equals`, `detached_only`, `default_missing`, `skip`, `unknown` or `bundle`",
                         ));
                 }
@@ -320,6 +322,19 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                         detached_only: #detached_only,
                     }
                 };
+                let (read_opt, read_or, read) = if numeric_numbers {
+                    (
+                        quote!(read_value_signed_opt_with),
+                        quote!(read_value_signed_or_with),
+                        quote!(read_value_signed_with),
+                    )
+                } else {
+                    (
+                        quote!(read_value_opt_with),
+                        quote!(read_value_or_with),
+                        quote!(read_value_with),
+                    )
+                };
                 let attached = spanned
                     .is_some()
                     .then(|| quote!(let __attached = __arg.has_attached_value(__input);));
@@ -334,7 +349,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     let none = build(quote!(::core::option::Option::None));
                     quote! {
                         if let ::core::option::Option::Some(__value) =
-                            __arg.read_value_opt_with(__input, #options)
+                            __arg.#read_opt(__input, #options)
                         {
                             #some
                         } else {
@@ -346,14 +361,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                         Some(missing) => {
                             let bytes = Literal::byte_string(missing.as_bytes());
                             quote! {
-                                __arg.read_value_or_with(
+                                __arg.#read_or(
                                     __input,
                                     #options,
                                     ::winnow_args::__private::BStr::new(#bytes),
                                 )
                             }
                         }
-                        None => quote!(__arg.read_value_with(__input, #options)?),
+                        None => quote!(__arg.#read(__input, #options)?),
                     };
                     let built = build(value);
                     quote! {{
@@ -581,6 +596,8 @@ fn occurrence_item(
         complete: ::core::option::Option::None,
         admonitions: &[],
         warning: "",
+        no_flag: false,
+        env_names: &[],
     }))
 }
 

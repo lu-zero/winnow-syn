@@ -175,7 +175,7 @@ fn doc_text(stream: &TokenStream, fallback: Span) -> Result<Option<String>> {
 }
 
 /// Short and long doc comments of an item.
-fn docs(attrs: &[Attribute], verbatim: bool) -> Result<(String, String)> {
+pub(crate) fn docs(attrs: &[Attribute], verbatim: bool) -> Result<(String, String)> {
     let mut lines = Vec::new();
     for attr in attrs.iter().filter(|a| a.is_doc()) {
         let value = match attr.kind() {
@@ -477,6 +477,8 @@ impl DeprecationDoc {
 /// The value object a field's attributes describe.
 struct Field {
     ident: Ident,
+    /// `no_flag`: read from `env` only, no word sets it.
+    no_flag: bool,
     kind: Kind,
     role: Role,
     delimiter: Option<u8>,
@@ -503,6 +505,9 @@ struct Field {
     requires_ifs: Vec<(String, String)>,
     exclusive: bool,
     group: Option<String>,
+    /// `#[arg(arg_group)]`: the field holds an enum deriving `ArgGroup`, whose
+    /// variants are this group's member flags; the type is the enum's.
+    arg_group: Option<Type>,
     default_missing: Option<String>,
     help: String,
     long_help: String,
@@ -518,6 +523,8 @@ struct Field {
     from_str: bool,
     parse_with: Option<TokenStream2>,
     negative_numbers: bool,
+    /// A signed number is a value: a flag's detached value, or a positional's word.
+    numeric_numbers: bool,
     hyphen_values: bool,
     require_equals: bool,
     keep_equals: bool,
@@ -638,6 +645,10 @@ impl Field {
             Role::Flag { short: Some(c), .. } => format!("-{c}"),
             Role::Flag { .. } => match self.plus {
                 Some(c) => format!("+{c}"),
+                None if self.arg_group.is_some() => {
+                    common::Case::Kebab.apply(&self.ident.to_string())
+                }
+                None if self.no_flag => format!("${}", self.env.as_deref().unwrap_or_default()),
                 None => unreachable!("every flag has a name"),
             },
             Role::Positional { name, .. } => name.clone(),
@@ -666,17 +677,28 @@ impl Field {
 
     fn read(&self) -> TokenStream2 {
         let plain = !self.negative_numbers
+            && !self.numeric_numbers
             && !self.hyphen_values
             && !self.require_equals
             && !self.keep_equals
             && !self.detached_only;
         let options = self.value_options();
+        let read = if self.numeric_numbers {
+            quote!(read_value_signed_with)
+        } else {
+            quote!(read_value_with)
+        };
+        let read_or = if self.numeric_numbers {
+            quote!(read_value_signed_or_with)
+        } else {
+            quote!(read_value_or_with)
+        };
         match &self.default_missing {
             None if plain => quote!(__arg.read_value(__input)?),
-            None => quote!(__arg.read_value_with(__input, #options)?),
+            None => quote!(__arg.#read(__input, #options)?),
             Some(missing) => {
                 let bytes = lit_bytes(missing);
-                quote!(__arg.read_value_or_with(__input, #options, __wa::BStr::new(#bytes)))
+                quote!(__arg.#read_or(__input, #options, __wa::BStr::new(#bytes)))
             }
         }
     }
@@ -852,8 +874,13 @@ impl Field {
     fn optional_read(&self, ty: &Type) -> TokenStream2 {
         let value = self.flag_value(ty, quote!(__value));
         let options = self.value_options();
+        let read_opt = if self.numeric_numbers {
+            quote!(read_value_signed_opt_with)
+        } else {
+            quote!(read_value_opt_with)
+        };
         quote! {
-            match __arg.read_value_opt_with(__input, #options) {
+            match __arg.#read_opt(__input, #options) {
                 ::core::option::Option::Some(__value) => ::core::option::Option::Some(#value),
                 ::core::option::Option::None => ::core::option::Option::None,
             }
@@ -976,8 +1003,8 @@ impl Field {
         }
         let has = self.has();
         let not_displaced = displaced.then(|| {
-            let displaced = displaced_flag(&self.ident);
-            quote!(&& !#displaced)
+            let state = state_flag(&self.ident);
+            quote!(&& !#state.displaced())
         });
         quote!(!#has #not_displaced)
     }
@@ -1195,6 +1222,13 @@ impl Field {
         let hide_choices = self.hide_choices;
         let choices_open = self.choices_open;
         let deprecated = DeprecationDoc::tokens(self.deprecation.as_ref());
+        let no_flag = self.no_flag;
+        let env_names = self
+            .env
+            .iter()
+            .chain(&self.env_fallback)
+            .chain(&self.deprecated_env)
+            .map(|name| lit_str(name));
         quote! {
             ::winnow_args::help::Item {
                 short: #short,
@@ -1231,17 +1265,25 @@ impl Field {
                 complete: #complete,
                 admonitions: &[#(#admonitions),*],
                 warning: "",
+                no_flag: #no_flag,
+                env_names: &[#(#env_names),*],
             }
         }
     }
 }
 
-fn seen_flag(ident: &Ident) -> Ident {
-    format_ident!("__seen_{}", ident)
+/// A flag's occurrence state: given, and displaced by an `overrides` winner.
+fn state_flag(ident: &Ident) -> Ident {
+    format_ident!("__state_{}", ident)
 }
 
-fn displaced_flag(ident: &Ident) -> Ident {
-    format_ident!("__displaced_{}", ident)
+/// An `arg_group` field's seen-member bitmask slot, so a flattened struct's
+/// `bind` can detect a conflicting second member too.
+fn seen_flag(ident: &Ident) -> Ident {
+    format_ident!(
+        "__seen_{}",
+        slot(ident).to_string().trim_start_matches("__slot_")
+    )
 }
 
 fn slot(ident: &Ident) -> Ident {
@@ -1292,6 +1334,21 @@ struct Group {
     message: Option<String>,
 }
 
+/// A documented environment variable: `env("NAME", …)` on a command.
+#[derive(Default)]
+struct EnvDoc {
+    name: String,
+    help: String,
+    long_help: String,
+    default_note: String,
+    deprecated: Option<(String, Option<String>, Option<String>)>,
+    hide: bool,
+    in_short_help: bool,
+    choices: Vec<String>,
+    choice_help: Vec<String>,
+    hide_choices: bool,
+}
+
 #[derive(Default)]
 struct StructOptions {
     override_self: Option<OverrideSelf>,
@@ -1312,6 +1369,8 @@ struct StructOptions {
     surface: Option<String>,
     available_if: Vec<String>,
     examples: Vec<[String; 3]>,
+    /// Each an environment variable the command documents but no flag reads.
+    env_vars: Vec<EnvDoc>,
     effect: Option<String>,
     validate: Option<TokenStream2>,
     name: String,
@@ -1335,6 +1394,8 @@ struct StructOptions {
     long_only: bool,
     plus_options: bool,
     multicall: bool,
+    /// `unknown_env(prefix = "…", check = …)`: the prefix and the check.
+    unknown_env: Option<(String, Option<TokenStream2>)>,
 }
 
 fn struct_options(input: &DeriveInput) -> Result<StructOptions> {
@@ -1353,11 +1414,11 @@ fn is_bool_word(word: &str) -> bool {
 
 const UNKNOWN_OPTION: &str = "unknown `arg` option; expected one of `short`, `long`, `alias`, `visible_alias`, `global`, `count`, \
      `positional`, `value_name`, `double_dash`, `subcommand`, `flatten`, `sequence`, `unknown`, `skip`, \
-     `delimiter`, `choices`, `choices_strict`, `hide_choices`, `env`, `env_fallback`, `deprecated_env`, `default`, `default_missing`, `allow_negative_numbers`, \
+     `delimiter`, `choices`, `choices_strict`, `hide_choices`, `env`, `env_fallback`, `deprecated_env`, `no_flag`, `default`, `default_missing`, `allow_negative_numbers`, `numeric`, \
      `allow_hyphen_values`, `require_equals`, `keep_equals`, `detached_only`, `negate`, `bool_value`, `two_dashes`, `prefix`, `values`, `value_names`, \
      `value_terminator`, `default_fn`, `default_from`, `default_note`, `default_if`, `from_str`, `parse_with`, \
      `stop_flags`, `plus`, `keywords`, `conflicts`, `overrides`, `override_self`, `requires`, `required`, `required_unless`, `required_unless_all`, `required_if`, `required_if_all`, `requires_if`, `exclusive`, \
-     `group`, `help`, `long_help`, `verbatim_doc_comment`, `help_heading`, `surface`, `available_if`, `note`, `warning`, `effect`, `hide`, `hide_default_value`, `hide_env`, `display_order`, `deprecated`, `deprecated_warn_at`, `deprecated_remove_at`, `hint`, `complete`";
+     `group`, `arg_group`, `help`, `long_help`, `verbatim_doc_comment`, `help_heading`, `surface`, `available_if`, `note`, `warning`, `effect`, `hide`, `hide_default_value`, `hide_env`, `display_order`, `deprecated`, `deprecated_warn_at`, `deprecated_remove_at`, `hint`, `complete`";
 
 // ---- field options ---------------------------------------------------------
 
@@ -1387,6 +1448,7 @@ struct FieldOpts {
     double_dash: Option<DoubleDash>,
     default_missing: Option<String>,
     negative_numbers: bool,
+    numeric_numbers: bool,
     hyphen_values: bool,
     require_equals: bool,
     keep_equals: bool,
@@ -1436,6 +1498,10 @@ struct FieldOpts {
     value_name: Option<String>,
     hint: Option<String>,
     complete: Option<TokenStream>,
+    /// `arg_group`: the field holds an enum whose variants are the flags.
+    arg_group: bool,
+    /// `no_flag`: read from `env` only, no word sets it.
+    no_flag: bool,
 }
 
 /// `= "text"`, `= env!(...)`, or any other expression only the running program can read: its
@@ -1561,6 +1627,74 @@ fn output_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
     .parse_next(input)
 }
 
+const ENV_OPTIONS: &str = "expected `help`, `long_help`, `default_note`, `deprecated`, \
+     `choices(…)`, `hide`, `in_short_help` or `hide_choices`";
+
+fn unknown_env_option(name: &str) -> String {
+    format!("unknown `env` option `{name}`; {ENV_OPTIONS}")
+}
+
+/// `env("NAME", help = "…", …)`: a variable the command documents but no flag
+/// reads. Nothing is read at run time; the entry is help and pages data only.
+fn env_doc(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<EnvDoc> {
+    needs_group(input, key, "expected `env(\"NAME\", ...)`")?;
+    parens(move |input: &mut Tokens<'_>| {
+        if input.is_empty() {
+            return grammar::fail(key, TEXT_EXPECTED);
+        }
+        let mut doc = EnvDoc {
+            name: grammar::string.map(|(name, _)| name).parse_next(input)?,
+            ..EnvDoc::default()
+        };
+        while P(',').parse_next(input).is_ok() && !input.is_empty() {
+            let at = input[0].span();
+            let name = grammar::ident
+                .parse_next(input)
+                .or_else(|_| grammar::fail(at, ENV_OPTIONS))?;
+            let which = name.to_string();
+            if grammar::has_eq(input) {
+                let _ = P('=').parse_next(input)?;
+                let value = || item_or(TEXT_EXPECTED, text_only);
+                match which.as_str() {
+                    "help" => doc.help = value().parse_next(input)?,
+                    "long_help" => doc.long_help = value().parse_next(input)?,
+                    "default_note" => doc.default_note = value().parse_next(input)?,
+                    "deprecated" => doc.deprecated = Some((value().parse_next(input)?, None, None)),
+                    other => return grammar::fail(name.span(), unknown_env_option(other)),
+                }
+            } else if grammar::is_parens(input) {
+                if which != "choices" {
+                    if matches!(
+                        which.as_str(),
+                        "help" | "long_help" | "default_note" | "deprecated"
+                    ) {
+                        return grammar::fail(
+                            name.span(),
+                            format!("`{which}` takes text: `{which} = \"…\"`"),
+                        );
+                    }
+                    return grammar::fail(name.span(), unknown_env_option(&which));
+                }
+                let choices = parens_list(TEXT_EXPECTED, choice).parse_next(input)?;
+                let (names, helps): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+                doc.choices = names;
+                if helps.iter().any(|help| !help.is_empty()) {
+                    doc.choice_help = helps;
+                }
+            } else {
+                match which.as_str() {
+                    "hide" => doc.hide = true,
+                    "in_short_help" => doc.in_short_help = true,
+                    "hide_choices" => doc.hide_choices = true,
+                    other => return grammar::fail(name.span(), unknown_env_option(other)),
+                }
+            }
+        }
+        Ok(doc)
+    })
+    .parse_next(input)
+}
+
 /// `exit_code(n, "meaning")`: checked, and read only by documentation builds.
 fn exit_code_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
     needs_group(input, key, "expected `exit_code(n, \"meaning\")`")?;
@@ -1577,9 +1711,52 @@ fn exit_code_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
     .parse_next(input)
 }
 
+/// `unknown_env(prefix = "MOQ_", check = judge)`: the prefix, and the check
+/// when one is given. An empty prefix is refused at its literal.
+fn unknown_env_policy(
+    input: &mut Tokens<'_>,
+    key: Span,
+) -> grammar::Parsed<(Option<(String, Span)>, Option<TokenStream2>)> {
+    needs_group(
+        input,
+        key,
+        "expected `unknown_env(prefix = \"…\", check = …)`",
+    )?;
+    parens(move |input: &mut Tokens<'_>| {
+        let mut prefix: Option<(String, Span)> = None;
+        let mut check: Option<TokenStream2> = None;
+        while !input.is_empty() {
+            let at = input.first().map_or(key, TokenTree::span);
+            let name = grammar::ident
+                .parse_next(input)
+                .or_else(|_| grammar::fail(at, "expected `prefix = \"…\"` or `check = …`"))?;
+            match name.to_string().as_str() {
+                "prefix" => {
+                    if P('=').parse_next(input).is_err() {
+                        return grammar::fail(at, "expected `prefix = \"…\"`");
+                    }
+                    prefix = Some(grammar::text.parse_next(input)?);
+                }
+                "check" => check = Some(grammar::expression(key).parse_next(input)?),
+                _ => return grammar::fail(at, "expected `prefix = \"…\"` or `check = …`"),
+            }
+            if P(',').parse_next(input).is_err() || input.is_empty() {
+                break;
+            }
+        }
+        if let Some((prefix, span)) = &prefix {
+            if prefix.is_empty() {
+                return grammar::fail(*span, "an empty prefix would refuse every variable");
+            }
+        }
+        Ok((prefix, check))
+    })
+    .parse_next(input)
+}
+
 const STRUCT_OPTIONS: &str = "expected `group(\"name\", ...)`, `restart_token`, `default_subcommand`, \
      `default_subcommand_flags`, `default_subcommand_help`, `default_subcommand_on_empty`, `arg_required_else_help`, `override_self`, `subcommand_negates_reqs`, `args_conflicts_with_subcommands`, `subcommand_precedence_over_arg`, `dont_delimit_trailing_values`, `unknown_flags`, `long_only`, \
-     `plus_options`, `multicall`, `validate`, `name`, `version`, `author`, `about`, `long_about`, `verbatim_doc_comment`, `after_help`, `after_long_help`, `before_help`, `before_long_help`, `usage`, \
+     `plus_options`, `multicall`, `unknown_env`, `validate`, `name`, `version`, `author`, `about`, `long_about`, `verbatim_doc_comment`, `after_help`, `after_long_help`, `before_help`, `before_long_help`, `usage`, \
      `long_version`, `brief_help`, `example`, \
      `heading(\"title\", help = ...)`, `next_help_heading`, `flatten_help`, `surface`, `available_if`, \
      `effect`, `output(\"name\", ...)`, `exit_code(n, \"meaning\")` or a `disable_*` option";
@@ -1680,6 +1857,18 @@ fn struct_option(input: &mut Tokens<'_>, o: &mut StructOptions) -> grammar::Pars
         exit_code_option(input, k)?;
     } else if is("group") {
         o.groups.push(group_option(input, k)?);
+    } else if is("env") {
+        o.env_vars.push(env_doc(input, k)?);
+    } else if is("unknown_env") {
+        let (prefix, check) = unknown_env_policy(input, k)?;
+        let Some(prefix) = prefix else {
+            let used = &start[..start.len() - input.len()];
+            let (first, last) = (used[0].span(), used[used.len() - 1].span());
+            return Err(
+                SpanError::ranged(first, last, "`unknown_env` needs a `prefix = \"…\"`").cut(),
+            );
+        };
+        o.unknown_env = Some((prefix.0, check));
     } else {
         let flag = match () {
             _ if is("default_subcommand_flags") => &mut o.default_subcommand_flags,
@@ -1717,6 +1906,16 @@ enum Related {
 }
 
 fn related_part(input: &mut Tokens<'_>) -> grammar::Parsed<Related> {
+    // `global("--flag")`: an ancestor's global flag, marked for the rules.
+    if let [TokenTree::Ident(key), TokenTree::Group(group), ..] = &input[..] {
+        if winnow_syn::ident_is(key, "global") && group.delimiter() == Delimiter::Parenthesis {
+            let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+            let spelling = terminated(text_only, eof).parse_next(&mut Tokens::new(&inner))?;
+            let _ = any::<_, SpanError>.parse_next(input)?;
+            let _ = any::<_, SpanError>.parse_next(input)?;
+            return Ok(Related::Name(format!("{GLOBAL_MARK}{spelling}")));
+        }
+    }
     if let [TokenTree::Ident(key), TokenTree::Punct(eq), ..] = &input[..] {
         if eq.as_char() == '=' {
             if !winnow_syn::ident_is(key, "message") {
@@ -2091,6 +2290,9 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
             _ if is("detached_only") => &mut o.detached_only,
             _ if is("allow_hyphen_values") => &mut o.hyphen_values,
             _ if is("allow_negative_numbers") => &mut o.negative_numbers,
+            _ if is("numeric") => &mut o.numeric_numbers,
+            _ if is("arg_group") => &mut o.arg_group,
+            _ if is("no_flag") => &mut o.no_flag,
             _ if is("bool_value") => &mut o.bool_value,
             _ if is("exclusive") => &mut o.exclusive,
             _ if is("required") => &mut o.required,
@@ -2105,7 +2307,8 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
     Ok(())
 }
 
-/// What a field is for, read once: `skip`, `flatten`, `sequence` and `unknown` come alone.
+/// What a field is for, read once: `skip`, `flatten`, `sequence`, `unknown`
+/// and `unknown_env` come alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FieldRole {
     Option,
@@ -2113,6 +2316,7 @@ enum FieldRole {
     Flatten,
     Sequence { unknown: bool },
     Unknown,
+    UnknownEnv,
 }
 
 /// A field's role, and whether its doc comment is kept `verbatim_doc_comment`.
@@ -2122,7 +2326,7 @@ fn role(f: &SynField) -> Result<(FieldRole, bool)> {
         .collect();
     let has = |name| given.iter().any(|raw| raw.key.is(name));
     let verbatim = has("verbatim_doc_comment");
-    let Some(role) = ["skip", "flatten", "sequence", "unknown"]
+    let Some(role) = ["skip", "flatten", "sequence", "unknown", "unknown_env"]
         .into_iter()
         .find(|role| has(role))
     else {
@@ -2144,6 +2348,7 @@ fn role(f: &SynField) -> Result<(FieldRole, bool)> {
         "sequence" => FieldRole::Sequence {
             unknown: has("unknown"),
         },
+        "unknown_env" => FieldRole::UnknownEnv,
         _ => FieldRole::Unknown,
     };
     Ok((role, verbatim))
@@ -2190,6 +2395,7 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         double_dash,
         default_missing,
         negative_numbers,
+        numeric_numbers,
         hyphen_values,
         require_equals,
         keep_equals,
@@ -2213,6 +2419,9 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         long_help,
         heading,
         hide,
+        surface,
+        available_if,
+        effect,
         admonitions,
         hide_default_value,
         hide_env,
@@ -2236,6 +2445,8 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         value_name,
         hint,
         complete,
+        arg_group,
+        no_flag,
         ..
     } = o;
 
@@ -2328,6 +2539,20 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
     }
     if negative_numbers && (subcommand || matches!(kind, Kind::Switch | Kind::Count(_))) {
         return error("`allow_negative_numbers` is for fields that take a value".into());
+    }
+    if numeric_numbers && (subcommand || matches!(kind, Kind::Switch | Kind::Count(_))) {
+        return error("`numeric` is for fields that take a value".into());
+    }
+    if numeric_numbers && negative_numbers {
+        return error(
+            "`numeric` takes negative numbers too: not with `allow_negative_numbers`".into(),
+        );
+    }
+    if numeric_numbers && double_dash == Some(DoubleDash::Required) {
+        return error(
+            "`numeric` is for words before `--`: not on a `double_dash = \"required\"` positional"
+                .into(),
+        );
     }
     let tristate = plus.is_some()
         && plus == short
@@ -2449,7 +2674,121 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
     let flag_value_name =
         (!positional && !subcommand && !matches!(kind, Kind::Switch | Kind::Count(_)))
             .then(|| value_name.clone().unwrap_or_else(|| bare.to_uppercase()));
-    let role = if subcommand {
+    // `#[arg(arg_group)]`: the field holds an enum whose variants are the
+    // group's member flags; the field itself names no flag.
+    let arg_group_ty = if arg_group {
+        if positional
+            || subcommand
+            || count
+            || global
+            || negate.is_some()
+            || short.is_some()
+            || long.is_some()
+            || !alias.is_empty()
+            || !visible.is_empty()
+            || exclusive
+            || override_self.is_some()
+            || !overrides.is_empty()
+            || group.is_some()
+            || env.is_some()
+            || !env_fallback.is_empty()
+            || !deprecated_env.is_empty()
+            || !defaults.is_empty()
+            || default_missing.is_some()
+            || default_fn.is_some()
+            || default_from.is_some()
+            || !default_ifs.is_empty()
+            || choices.is_some()
+            || delimiter.is_some()
+            || keywords
+            || parse_with.is_some()
+            || from_str
+            || value_name.is_some()
+            || !value_names.is_empty()
+            || plus.is_some()
+            || two_dashes
+            || prefix
+            || stop_flags
+            || bool_value
+            || help.is_some()
+            || long_help.is_some()
+            || heading.is_some()
+            || hide
+            || !admonitions.is_empty()
+            || deprecation.is_some()
+            || surface.is_some()
+            || !available_if.is_empty()
+            || effect.is_some()
+            || hint.is_some()
+            || complete.is_some()
+            || !required_unless.is_empty()
+            || !required_unless_all.is_empty()
+            || !required_ifs.is_empty()
+            || !required_if_all.is_empty()
+            || !requires_ifs.is_empty()
+        {
+            return error(
+                "`arg_group` is alone on its field: the enum's variants are the flags, \
+                 and what they say goes on them"
+                    .into(),
+            );
+        }
+        match (&kind, shape) {
+            (Kind::Optional(ty) | Kind::Required(ty) | Kind::Many(ty), Shape::Plain)
+            | (Kind::Many(ty), Shape::OptionalVec) => Some(ty.clone()),
+            _ => {
+                return error(
+                    "an `arg_group` field holds the enum, `Option<enum>` or `Vec<enum>`".into(),
+                );
+            }
+        }
+    } else {
+        None
+    };
+    if no_flag
+        && (positional
+            || subcommand
+            || arg_group
+            || global
+            || short.is_some()
+            || long.is_some()
+            || !alias.is_empty()
+            || !visible.is_empty()
+            || !short_aliases.is_empty()
+            || negate.is_some()
+            || plus.is_some()
+            || default_missing.is_some()
+            || negative_numbers
+            || numeric_numbers
+            || hyphen_values
+            || require_equals
+            || keep_equals
+            || detached_only
+            || two_dashes
+            || prefix
+            || values != 1
+            || values_max.is_some()
+            || value_terminator.is_some()
+            || stop_flags
+            || keywords
+            || count
+            || hide_env)
+    {
+        return error(
+            "a `no_flag` field is read from `env` only: not a positional or a subcommand, \
+             no name, no `count`, no `global`, `negate`, `plus` or `hide_env`, and nothing \
+             about how a word is read"
+                .into(),
+        );
+    }
+    let role = if arg_group {
+        Role::Flag {
+            short: None,
+            long: None,
+            aliases: Vec::new(),
+            global: false,
+        }
+    } else if subcommand {
         if positional
             || count
             || global
@@ -2479,7 +2818,7 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
             name: value_name.clone().unwrap_or_else(|| bare.to_uppercase()),
         }
     } else {
-        if short.is_none() && long.is_none() && plus.is_none() {
+        if short.is_none() && long.is_none() && plus.is_none() && !no_flag {
             long = Some(bare.replace('_', "-"));
         }
         let mut seen_longs = Vec::new();
@@ -2608,11 +2947,15 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
             "`deprecated_env` names the old names of `env`, which this field has none of".into(),
         );
     }
+    if no_flag && env.is_none() {
+        return error("a `no_flag` field is read from `env`: name the variable".into());
+    }
     if deprecation.is_some() && matches!(role, Role::Subcommand) {
         return error("`deprecated` is for a flag, a positional or a subcommand variant".into());
     }
     Ok(Field {
         ident,
+        no_flag,
         kind,
         role,
         delimiter,
@@ -2639,6 +2982,7 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         requires_ifs,
         exclusive,
         group,
+        arg_group: arg_group_ty,
         default_missing,
         long_help: long_help.or_else(|| help.clone()).unwrap_or(doc_long_help),
         help: help.unwrap_or(doc_help),
@@ -2654,6 +2998,7 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         from_str,
         parse_with,
         negative_numbers,
+        numeric_numbers,
         hyphen_values,
         require_equals,
         keep_equals,
@@ -2686,6 +3031,18 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
 enum Cross {
     Long(String),
     Short(char),
+}
+
+/// Marks a selector written `global("--flag")`: it names an ancestor's global
+/// flag, resolved at runtime, not a field of this struct.
+const GLOBAL_MARK: char = '\u{0}';
+
+/// The selector as written, for an error message.
+fn cross_spelling(cross: &Cross) -> String {
+    match cross {
+        Cross::Long(long) => format!("--{long}"),
+        Cross::Short(short) => format!("-{short}"),
+    }
 }
 
 fn cross(selector: &str) -> Option<Cross> {
@@ -2731,11 +3088,15 @@ fn cross_query(flattens: &[(Ident, Type)]) -> TokenStream2 {
     }
 }
 
+/// The `Flatten::supplied` method of a derived struct, or with `global_only`
+/// its `Flatten::global_supplied`: find a flag by its spelling and report what
+/// its slot holds, then ask each flatten in turn.
 fn flatten_supplied(
     fields: &[Field],
     flattens: &[(Ident, Type)],
     slots_name: &Ident,
     rules: &Rules,
+    global_only: bool,
 ) -> TokenStream2 {
     let names = fields.iter().map(|f| slot(&f.ident));
     let flat_names = flattens
@@ -2744,11 +3105,12 @@ fn flatten_supplied(
     let displaced_names: Vec<_> = fields
         .iter()
         .filter(|f| rules.is_displaced(fields, f))
-        .map(|f| displaced_flag(&f.ident))
+        .map(|f| state_flag(&f.ident))
         .collect();
     let checks = fields
         .iter()
         .filter(|f| matches!(f.role, Role::Flag { .. }))
+        .filter(|f| !global_only || f.is_global())
         .filter_map(|f| {
             let longs: Vec<_> = f.every_long().into_iter().map(|l| lit_str(l)).collect();
             let shorts: Vec<_> = f.shorts().into_iter().map(lit_char).collect();
@@ -2782,8 +3144,8 @@ fn flatten_supplied(
                 });
                 let env = quote!(::core::option::Option::<bool>::None #(#steps)* .unwrap_or(false));
                 if rules.is_displaced(fields, f) {
-                    let displaced = displaced_flag(&f.ident);
-                    quote!((#env && !#displaced))
+                    let state = state_flag(&f.ident);
+                    quote!((#env && !#state.displaced()))
                 } else {
                     env
                 }
@@ -2806,17 +3168,22 @@ fn flatten_supplied(
                 }
             })
         });
+    let method = if global_only {
+        quote!(global_supplied)
+    } else {
+        quote!(supplied)
+    };
     let nested = flattens.iter().map(|(ident, ty)| {
         let slot = format_ident!("__flat_{}", ident);
         quote! {
-            let child = <#ty as __wa::Flatten>::supplied(&#slot, __long, __short);
+            let child = <#ty as __wa::Flatten>::#method(&#slot, __long, __short);
             if child.given || child.satisfied {
                 return child;
             }
         }
     });
     quote! {
-        fn supplied(
+        fn #method(
             __slots: &Self::Slots,
             __long: Option<&str>,
             __short: Option<char>,
@@ -2840,6 +3207,9 @@ enum Need {
     Field(usize),
     Group(usize),
     Flattened(Cross),
+    /// A flag of an ancestor, declared `global` there: resolved at runtime
+    /// through the `Globals` the parent hands down.
+    Global(Cross),
 }
 
 type Condition = (usize, Option<String>);
@@ -2849,6 +3219,9 @@ struct Rules {
     beats: Vec<Vec<usize>>,
     requires: Vec<(usize, Need, Option<String>)>,
     cross_conflicts: Vec<(usize, Cross, Option<String>)>,
+    /// `(field, an ancestor's global flag, message)`: `field` conflicts with
+    /// that flag, asked of the globals at runtime.
+    global_conflicts: Vec<(usize, Cross, Option<String>)>,
     required_unless: Vec<(usize, Vec<usize>)>,
     required_unless_all: Vec<(usize, Vec<usize>)>,
     required_ifs: Vec<(usize, usize, Option<String>)>,
@@ -2910,6 +3283,7 @@ impl Rules {
             beats: vec![Vec::new(); fields.len()],
             requires: Vec::new(),
             cross_conflicts: Vec::new(),
+            global_conflicts: Vec::new(),
             required_unless: Vec::new(),
             required_unless_all: Vec::new(),
             required_ifs: Vec::new(),
@@ -2921,6 +3295,19 @@ impl Rules {
         };
         for (i, f) in fields.iter().enumerate() {
             for (selector, message) in &f.conflicts {
+                if let Some(spelling) = selector.strip_prefix(GLOBAL_MARK) {
+                    let Some(c) = cross(spelling) else {
+                        return Err(err(
+                            f.ident.span(),
+                            format!(
+                                "`global({spelling})` names a `--long` or `-s` spelling \
+                                 of an ancestor's global flag"
+                            ),
+                        ));
+                    };
+                    rules.global_conflicts.push((i, c, message.clone()));
+                    continue;
+                }
                 match resolve(f, selector) {
                     Ok(j) => {
                         let same =
@@ -2952,6 +3339,19 @@ impl Rules {
                 }
             }
             for (selector, message) in &f.requires {
+                if let Some(spelling) = selector.strip_prefix(GLOBAL_MARK) {
+                    let Some(c) = cross(spelling) else {
+                        return Err(err(
+                            f.ident.span(),
+                            format!(
+                                "`global({spelling})` names a `--long` or `-s` spelling \
+                                 of an ancestor's global flag"
+                            ),
+                        ));
+                    };
+                    rules.requires.push((i, Need::Global(c), message.clone()));
+                    continue;
+                }
                 let need = match resolve(f, selector) {
                     Ok(j) => Need::Field(j),
                     Err(error) => match groups.iter().position(|g| &g.name == selector) {
@@ -3096,28 +3496,16 @@ impl Rules {
         !self.beats[index_of(fields, f)].is_empty()
     }
 
-    fn displaced_slots(&self, fields: &[Field]) -> Vec<TokenStream2> {
-        fields
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !self.beats[*i].is_empty())
-            .map(|(_, f)| {
-                let displaced = displaced_flag(&f.ident);
-                quote!(let mut #displaced = false;)
-            })
-            .collect()
-    }
-
     fn displace(&self, fields: &[Field], f: &Field) -> TokenStream2 {
         let i = index_of(fields, f);
         if self.beats[i].is_empty() {
             return quote!();
         }
-        let standing = displaced_flag(&f.ident);
+        let standing = state_flag(&f.ident);
         let clears = self.beats[i].iter().map(|&j| {
             let other = &fields[j];
             let slot = slot(&other.ident);
-            let displaced = displaced_flag(&other.ident);
+            let state = state_flag(&other.ident);
             let clear = match &other.kind {
                 _ if other.keywords => quote!(#slot.clear();),
                 Kind::Switch if other.negate.is_some() => {
@@ -3130,9 +3518,9 @@ impl Rules {
                 }
                 Kind::Many(_) => other.clear(),
             };
-            quote!(#clear #displaced = true;)
+            quote!(#clear #state.displace();)
         });
-        quote!(#standing = false; #(#clears)*)
+        quote!(#standing.clear_displaced(); #(#clears)*)
     }
 
     fn exclusive(
@@ -3195,7 +3583,31 @@ impl Rules {
                 }
             }}
         });
-        quote!(#(#pairs)* #(#cross)* #(#at_most_one)*)
+        let global = self.global_conflicts.iter().map(|(i, selector, message)| {
+            let f = &fields[*i];
+            let has = f.has();
+            let name = lit_str(&f.display());
+            let (long, short) = cross_tokens(selector);
+            let unknown = format!(
+                "`{}` names no flag or positional of this struct, nor a global flag of an ancestor",
+                cross_spelling(selector)
+            );
+            let error = worded(
+                quote!(__wa::Error::conflict(__input.offset(), #name, __g.name)),
+                message.as_deref(),
+            );
+            quote! {{
+                let (__long, __short) = (#long, #short);
+                let __g = __globals.supplied(__long, __short);
+                if __g.name.is_empty() {
+                    return ::core::result::Result::Err(__wa::Error::invalid(#unknown));
+                }
+                if #has && __g.given {
+                    return ::core::result::Result::Err(#error);
+                }
+            }}
+        });
+        quote!(#(#pairs)* #(#cross)* #(#global)* #(#at_most_one)*)
     }
 
     fn default_ifs(&self, fields: &[Field]) -> TokenStream2 {
@@ -3287,6 +3699,16 @@ impl Rules {
         };
         let missing = |f: &Field| {
             let name = lit_str(&f.display());
+            if let Some(ety) = &f.arg_group {
+                let ety = type_tokens(ety);
+                return quote!(
+                    __wa::Error::missing_one_of(
+                        __input.offset(),
+                        <#ety as ::winnow_args::ArgGroup>::NAME,
+                        <#ety as ::winnow_args::ArgGroup>::DISPLAYS,
+                    )
+                );
+            }
             match f.role {
                 Role::Positional { .. } => {
                     quote!(__wa::Error::missing_argument(__input.offset(), #name))
@@ -3296,8 +3718,8 @@ impl Rules {
         };
         let displaced = |f: &Field| {
             self.is_displaced(fields, f).then(|| {
-                let flag = displaced_flag(&f.ident);
-                quote!(&& !#flag)
+                let state = state_flag(&f.ident);
+                quote!(&& !#state.displaced())
             })
         };
         let conditional = |i: usize| {
@@ -3395,6 +3817,27 @@ impl Rules {
                         let (__long, __short) = (#long, #short);
                         #query
                         if #supplied && !__cross.satisfied {
+                            return ::core::result::Result::Err(#error);
+                        }
+                    }}
+                }
+                Need::Global(selector) => {
+                    let (long, short) = cross_tokens(selector);
+                    let unknown = format!(
+                        "`{}` names no flag or positional of this struct, nor a global flag of an ancestor",
+                        cross_spelling(selector)
+                    );
+                    let error = worded(
+                        quote!(__wa::Error::required_by(__input.offset(), __g.name, #by)),
+                        message.as_deref(),
+                    );
+                    quote! {{
+                        let (__long, __short) = (#long, #short);
+                        let __g = __globals.supplied(__long, __short);
+                        if __g.name.is_empty() {
+                            return ::core::result::Result::Err(__wa::Error::invalid(#unknown));
+                        }
+                        if #supplied && !__g.satisfied {
                             return ::core::result::Result::Err(#error);
                         }
                     }}
@@ -3640,6 +4083,30 @@ fn default_froms(fields: &[Field], rules: &Rules, generic: bool) -> Result<Token
     Ok(quote!(#(#out)*))
 }
 
+/// `own`, a `&'static [elem]` of the help data, then `field` of each
+/// flattened struct's help, joined at compile time by the `concat` helper.
+fn with_flattened(
+    own: TokenStream2,
+    flattens: &[(Ident, Type)],
+    field: TokenStream2,
+    elem: TokenStream2,
+    concat: TokenStream2,
+) -> TokenStream2 {
+    if flattens.is_empty() {
+        return own;
+    }
+    let more = flattens
+        .iter()
+        .map(|(_, ty)| quote!(<#ty as ::winnow_args::Args>::HELP.#field));
+    let more: Vec<TokenStream2> = more.collect();
+    quote!({
+        const __OWN: &[#elem] = #own;
+        const __N: usize = __OWN.len() #(+ #more.len())*;
+        const __ALL: [#elem; __N] = ::winnow_args::__private::#concat::<__N>(&[__OWN, #(#more),*]);
+        &__ALL
+    })
+}
+
 fn in_help_order(fields: &[Field]) -> Vec<&Field> {
     let mut ordered: Vec<((usize, bool), &Field)> = fields
         .iter()
@@ -3756,9 +4223,10 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         field.heading.clone_from(&options.next_help_heading);
     }
     let fields = fields;
-    let skipped: Vec<&Ident> = with_role(|role| role == FieldRole::Skip)
-        .filter_map(|f| f.ident.as_ref())
-        .collect();
+    let skipped: Vec<&Ident> =
+        with_role(|role| matches!(role, FieldRole::Skip | FieldRole::UnknownEnv))
+            .filter_map(|f| f.ident.as_ref())
+            .collect();
     let sequences: Vec<&SynField> =
         with_role(|role| matches!(role, FieldRole::Sequence { .. })).collect();
     if let Some(extra) = sequences.get(1) {
@@ -3787,6 +4255,16 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         unknowns.first().copied(),
         "an `unknown` field is a `Vec<T>`",
     )?;
+    let unknown_envs: Vec<&SynField> = with_role(|role| role == FieldRole::UnknownEnv).collect();
+    if let Some(extra) = unknown_envs.get(1) {
+        return Err(err(
+            field_span(extra),
+            "a struct has at most one `unknown_env` field",
+        ));
+    }
+    let unknown_env_field: Option<(Ident, Type)> = unknown_envs
+        .first()
+        .and_then(|f| Some((f.ident.clone()?, f.ty.clone())));
     let flattens: Vec<(Ident, Type)> = with_role(|role| role == FieldRole::Flatten)
         .map(|f| (f.ident.clone().expect("named field"), f.ty.clone()))
         .collect();
@@ -3794,6 +4272,16 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         return Err(err(
             input.ident.span(),
             "`flatten` in a generic struct is not supported yet",
+        ));
+    }
+    if let (Some((ident, _)), None, true) = (
+        &unknown_env_field,
+        &options.unknown_env,
+        flattens.is_empty(),
+    ) {
+        return Err(err(
+            ident.span(),
+            "an `unknown_env` field needs `#[arg(unknown_env(prefix = \"…\"))]` on the struct",
         ));
     }
     check_duplicates(&fields)?;
@@ -3841,6 +4329,57 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         .unwrap_or_else(|| lit_str(&usage_text));
     let rules = Rules::new(&fields, &options.groups, &flattens)?;
     let mut cross_checks = Vec::new();
+    // This struct's own global flags, as a table a subcommand's rules can ask
+    // about, and the record of which were given on this command line.
+    let has_globals = fields.iter().any(Field::is_global);
+    // The given bits are a u128: one per `global` field of this struct.
+    let global_cap = has_globals.then(|| {
+        let n = Literal::usize_unsuffixed(fields.iter().filter(|f| f.is_global()).count());
+        quote!(
+            const _: () = assert!(#n <= 128, "a struct cannot have more than 128 `global` flags");
+        )
+    });
+    let specs_const = (has_globals || !flattens.is_empty()).then(|| {
+        let specs = fields.iter().filter(|f| f.is_global()).map(|f| {
+            let longs = f.every_long().into_iter().map(lit_str);
+            let shorts = f.shorts().into_iter().map(lit_char);
+            let name = lit_str(&f.display());
+            let envs = f
+                .env
+                .iter()
+                .chain(&f.env_fallback)
+                .chain(&f.deprecated_env)
+                .map(|n| lit_str(n));
+            let env_truthy = matches!(f.kind, Kind::Switch);
+            let has_default =
+                !f.defaults.is_empty() || f.default_fn.is_some() || f.default_from.is_some();
+            quote! {
+                __wa::GlobalSpec {
+                    longs: &[#(#longs),*],
+                    shorts: &[#(#shorts),*],
+                    name: #name,
+                    env: &[#(#envs),*],
+                    env_truthy: #env_truthy,
+                    has_default: #has_default,
+                }
+            }
+        });
+        quote!(const __SPECS: &[__wa::GlobalSpec] = &[#(#specs),*];)
+    });
+    let given_decl = (has_globals || !flattens.is_empty())
+        .then(|| quote!(let __given = ::core::cell::Cell::new(0u128);));
+    // A global flag given sets the bit of its place in `__SPECS`: no heap.
+    let record_given = |f: &Field| -> TokenStream2 {
+        let Some(bit) = fields
+            .iter()
+            .filter(|f| f.is_global())
+            .position(|g| g.ident == f.ident)
+        else {
+            return quote!();
+        };
+        let bit = Literal::usize_unsuffixed(bit);
+        quote!(__given.set(__given.get() | (1u128 << #bit));)
+    };
     let mut check_cross = |selector: &Cross| {
         let (long, short) = cross_tokens(selector);
         let targets = flattens.iter().map(|(_, ty)| {
@@ -3902,6 +4441,34 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             let none = quote!(::core::option::Option::None);
             let new = quote!(::std::vec::Vec::new());
             let (ty, init) = match &f.kind {
+                // An `arg_group` field's slot: the member index and its value
+                // word and its offset, owned; the last occurrence, or every one
+                // for a `Vec`.
+                _ if f.arg_group.is_some() => {
+                    if matches!(f.kind, Kind::Many(_)) {
+                        (
+                            quote!(
+                                ::std::vec::Vec<(
+                                    usize,
+                                    usize,
+                                    ::core::option::Option<::std::boxed::Box<[u8]>>,
+                                )>
+                            ),
+                            new,
+                        )
+                    } else {
+                        (
+                            quote!(
+                                ::core::option::Option<(
+                                    usize,
+                                    usize,
+                                    ::core::option::Option<::std::boxed::Box<[u8]>>,
+                                )>
+                            ),
+                            none,
+                        )
+                    }
+                }
                 _ if f.keywords => (quote!(::std::vec::Vec<&__wa::BStr>), new),
                 Kind::Switch if f.negate.is_some() => (quote!(::core::option::Option<bool>), none),
                 Kind::Switch => (quote!(bool), quote!(false)),
@@ -3923,8 +4490,22 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     slot_parts.extend(
         fields
             .iter()
-            .filter(|f| remembers(f))
-            .map(|f| (seen_flag(&f.ident), quote!(bool), quote!(false))),
+            .filter(|f| remembers(f) || rules.is_displaced(&fields, f))
+            .map(|f| {
+                (
+                    state_flag(&f.ident),
+                    quote!(::winnow_args::__private::FlagState),
+                    quote!(::winnow_args::__private::FlagState::NOT_GIVEN),
+                )
+            }),
+    );
+    // An `arg_group` field's seen-member bitmask, a slot like the rest so a
+    // flattened struct's `bind` can detect a conflicting second member.
+    slot_parts.extend(
+        fields
+            .iter()
+            .filter(|f| f.arg_group.is_some() && !matches!(f.kind, Kind::Many(_)))
+            .map(|f| (seen_flag(&f.ident), quote!(u128), quote!(0))),
     );
     let slots = slot_parts
         .iter()
@@ -3932,25 +4513,28 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
 
     let guard = |f: &Field, stored: TokenStream2| {
         let ident = slot(&f.ident);
-        let seen = seen_flag(&f.ident);
+        let state = state_flag(&f.ident);
         match repeat_of(f) {
-            OverrideSelf::Last if remembers(f) => quote!(#seen = true; #stored),
+            OverrideSelf::Last if remembers(f) => quote!(#state.set_given(); #stored),
             OverrideSelf::Last => stored,
             OverrideSelf::Error => quote! {
-                if #seen {
+                if #state.given() {
                     return ::core::result::Result::Err(
                         __wa::Error::repeated(__arg.offset(), __arg.spelling()),
                     );
                 }
-                #seen = true;
+                #state.set_given();
                 #stored
             },
+            // Read and checked as any occurrence, then put back — unless an
+            // `overrides` winner displaced it, which cleared the value: the
+            // re-given occurrence then stands.
             OverrideSelf::First => quote! {
-                let __given = #seen;
-                #seen = true;
+                let __given = #state.given();
+                #state.set_given();
                 let __first = ::core::mem::take(&mut #ident);
                 #stored
-                if __given {
+                if __given && !#state.displaced() {
                     #ident = __first;
                 }
             },
@@ -4014,9 +4598,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     }
                     None if f.require_equals => {
                         let value_options = f.value_options();
+                        let read_opt = if f.numeric_numbers {
+                            quote!(read_value_signed_opt_with)
+                        } else {
+                            quote!(read_value_opt_with)
+                        };
                         quote! {
                             if let ::core::option::Option::Some(__value) =
-                                __arg.read_value_opt_with(__input, #value_options)
+                                __arg.#read_opt(__input, #value_options)
                             {
                                 #ident = ::core::option::Option::Some(#value);
                             }
@@ -4083,12 +4672,17 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                                 }
                                 None => quote!(::core::option::Option::None),
                             };
+                            let (more, more_unless) = if f.numeric_numbers {
+                                (quote!(read_more_signed), quote!(read_more_signed_unless))
+                            } else {
+                                (quote!(read_more), quote!(read_more_unless))
+                            };
                             let read_more = match sub_type_tokens.as_ref() {
                                 Some(ty)
                                     if options.subcommand_precedence_over_arg && !f.is_global() =>
                                 {
                                     quote! {
-                                        __arg.read_more_unless(
+                                        __arg.#more_unless(
                                             __input,
                                             #value_options,
                                             #terminator,
@@ -4096,7 +4690,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                                         )
                                     }
                                 }
-                                _ => quote!(__arg.read_more(__input, #value_options, #terminator)),
+                                _ => quote!(__arg.#more(__input, #value_options, #terminator)),
                             };
                             Some(quote! {
                                 let mut __taken = 1usize;
@@ -4163,7 +4757,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         Some((quote!(#letter), body))
     };
     type Part<'a> = &'a dyn Fn(&Field) -> Option<(TokenStream2, TokenStream2)>;
-    let arms = |keep: &dyn Fn(&Field) -> bool, tail: TokenStream2| {
+    let arms = |keep: &dyn Fn(&Field) -> bool, tail: &dyn Fn(&Field) -> TokenStream2| {
         let of = |part: Part<'_>| -> Vec<TokenStream2> {
             fields
                 .iter()
@@ -4172,6 +4766,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     let (pattern, body) = part(f)?;
                     let record =
                         DeprecationDoc::record_argument(f.deprecation.as_ref(), &f.display());
+                    let tail = tail(f);
                     Some(quote!(#pattern => { #record #body #tail }))
                 })
                 .collect()
@@ -4181,7 +4776,73 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let short = of(&|f| Some((f.short_pattern()?, store(f))));
         (long, short, of(&plus))
     };
-    let (long_arms, short_arms, plus_arms) = arms(&|_| true, quote!());
+    let (long_arms, short_arms, plus_arms) = arms(&|_| true, &record_given);
+
+    // An `arg_group` field's members are this struct's flags too: tried in the
+    // `_` arms before the sequence, the flattens and the ancestors' globals.
+    let group_bind = |long: bool, ret: TokenStream2| -> Vec<TokenStream2> {
+        fields
+            .iter()
+            .filter(|f| f.arg_group.is_some())
+            .map(|f| {
+                let ety = f.arg_group.as_ref().expect("checked in `field`");
+                let slot = slot(&f.ident);
+                let seen = seen_flag(&f.ident);
+                let many = matches!(f.kind, Kind::Many(_));
+                let lookup = if long {
+                    quote!(<#ety as ::winnow_args::ArgGroup>::member_by_long(__flag.name))
+                } else {
+                    quote!(<#ety as ::winnow_args::ArgGroup>::member_by_short(__flag.letter))
+                };
+                let conflict = (!many).then(|| {
+                    quote! {
+                        let __bits = #seen & !(1u128 << __i);
+                        if __bits != 0 {
+                            return ::core::result::Result::Err(__wa::Error::conflict(
+                                __input.offset(),
+                                __m.display,
+                                <#ety as ::winnow_args::ArgGroup>::MEMBERS[__bits.trailing_zeros() as usize].display,
+                            ));
+                        }
+                    }
+                });
+                let store = |value: TokenStream2| {
+                    if many {
+                        quote!(#slot.push((__i, __arg.offset(), #value));)
+                    } else {
+                        quote!(#slot = ::core::option::Option::Some((__i, __arg.offset(), #value));)
+                    }
+                };
+                let store_value = store(quote!(
+                    ::core::option::Option::Some(::std::boxed::Box::<[u8]>::from(&**__v))
+                ));
+                let store_switch = store(quote!(::core::option::Option::None));
+                let record_seen = (!many).then(|| quote!(#seen |= 1u128 << __i;));
+                quote! {
+                    if let ::core::option::Option::Some(__i) = #lookup {
+                        let __m = &<#ety as ::winnow_args::ArgGroup>::MEMBERS[__i];
+                        if __m.takes_value {
+                            let __v = __arg.read_value(__input)?;
+                            #conflict
+                            #store_value
+                        } else {
+                            __arg.check_switch()?;
+                            #conflict
+                            #store_switch
+                        }
+                        #record_seen
+                        #ret
+                    } else
+                }
+            })
+            .collect()
+    };
+    let group_long_binds = group_bind(true, quote!());
+    let group_short_binds = group_bind(false, quote!());
+    // In a flattened struct's `bind` the match yields `bool`, so a bound
+    // member ends its arm with `true`.
+    let flat_group_long_binds = group_bind(true, quote!(true));
+    let flat_group_short_binds = group_bind(false, quote!(true));
 
     let unexpected = quote!(return ::core::result::Result::Err(__arg.unexpected()));
     let subcommands: Vec<&Field> = fields
@@ -4198,7 +4859,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let track_filled = subcommand.is_some() && !positionals.is_empty();
     let filled = track_filled.then(|| quote!(__filled = true;));
 
-    let overflow = match trailing {
+    let overflow = match trailing.filter(|t| !t.hide) {
         Some(t) => {
             let display = lit_str(&t.display());
             quote! {
@@ -4256,11 +4917,24 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     }
                 }
             });
+            // A numeric positional claims only signed words. A plain word is
+            // left to the next positional, even when it looks like digits.
+            let decline = f.numeric_numbers.then(|| {
+                quote! {
+                    if !__wa::flag_like(&__word.value)
+                        && !__word.value.first().is_some_and(|__c| *__c == b'+')
+                    {
+                        __position += 1;
+                        continue;
+                    }
+                }
+            });
             let arm = match &f.kind {
                 Kind::Optional(ty) | Kind::Required(ty) => {
                     let value = f.word_value(ty, quote!(__word), &display);
                     quote! {
                         #i => {
+                            #decline
                             #record
                             #ident = ::core::option::Option::Some(#value);
                             __position += 1;
@@ -4306,6 +4980,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     };
                     quote! {
                         #i => {
+                            #decline
                             #record
                             #push
                             #filled
@@ -4320,9 +4995,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             quote!(#separator #arm)
         });
         quote! {
-            match __position {
-                #(#arms)*
-                _ => { #overflow; }
+            loop {
+                match __position {
+                    #(#arms)*
+                    _ => { #overflow; }
+                }
+                break;
             }
         }
     };
@@ -4367,8 +5045,10 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             }
         }
     };
-    let track_number =
-        options.default_subcommand.is_some() && positionals.iter().any(|f| f.negative_numbers);
+    let track_number = options.default_subcommand.is_some()
+        && positionals
+            .iter()
+            .any(|f| f.negative_numbers || f.numeric_numbers);
     let negative_lookup =
         subcommand
             .zip(options.default_subcommand.as_ref())
@@ -4387,21 +5067,48 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let not_filled = track_filled.then(|| quote!(!__filled &&));
         quote!((#not_filled const { #lookup }))
     });
+    // The same, for a default subcommand whose first positional takes a sign.
+    let signed_lookup = subcommand
+        .zip(options.default_subcommand.as_ref())
+        .map(|(f, name)| {
+            let ty = subcommand_type(f);
+            let ty = type_tokens(&ty);
+            let name = lit_bytes(name);
+            quote! {
+                ::winnow_args::__private::signed_first(
+                    <#ty as ::winnow_args::Subcommand>::SIGNED_FIRST,
+                    #name,
+                )
+            }
+        });
+    let default_signed = signed_lookup.as_ref().map(|lookup| {
+        let not_filled = track_filled.then(|| quote!(!__filled &&));
+        quote!((#not_filled const { #lookup }))
+    });
     let routes = subcommand.map(|f| {
         let ident = slot(&f.ident);
         let ty = subcommand_type(f);
         let ty = type_tokens(&ty);
         let not_filled = track_filled.then(|| quote!(!__filled &&));
-        let (global_longs, global_shorts, global_plus) = arms(
-            &Field::is_global,
-            quote!(return ::core::result::Result::Ok(true);),
-        );
+        let (global_longs, global_shorts, global_plus) = arms(&Field::is_global, &|f| {
+            let record = record_given(f);
+            quote!(#record return ::core::result::Result::Ok(__wa::GlobalAns::Bound(true));)
+        });
         let flat_globals = flattens.iter().map(|(ident, ty)| {
             let ty = type_tokens(ty);
             let slot = format_ident!("__flat_{}", ident);
             quote! {
                 if <#ty as __wa::Flatten>::bind_global(&mut #slot, __arg, __input)? {
-                    return ::core::result::Result::Ok(true);
+                    return ::core::result::Result::Ok(__wa::GlobalAns::Bound(true));
+                }
+            }
+        });
+        let flat_lookups = flattens.iter().map(|(ident, ty)| {
+            let slot = format_ident!("__flat_{}", ident);
+            quote! {
+                let __found = <#ty as __wa::Flatten>::global_supplied(&#slot, __long, __short);
+                if !__found.name.is_empty() {
+                    return ::core::result::Result::Ok(__wa::GlobalAns::Found(__found));
                 }
             }
         });
@@ -4417,30 +5124,48 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     quote!((#c, #takes_value))
                 })
             });
+            // One closure owns the `&mut` to the flattened slots: it binds
+            // forwarded flags and answers rule lookups, so the two never
+            // borrow a slot at once.
             let setup = quote! {
                 let mut __inherit = __wa::inherit(
                     &[#(#shorts),*],
                     |__c| ::core::option::Option::<bool>::None #(#flat_shorts)*,
                     __globals,
-                    |__arg, __input, __parent| {
-                    match __arg {
-                        __wa::Arg::Long(__flag) => match __flag.name {
-                            #(#global_longs)*
-                            _ => {}
-                        },
-                        __wa::Arg::Short(__flag) if __flag.plus => match __flag.letter {
-                            #(#global_plus)*
-                            _ => {}
-                        },
-                        __wa::Arg::Short(__flag) => match __flag.letter {
-                            #(#global_shorts)*
-                            _ => {}
-                        },
-                        _ => {}
-                    }
-                    #(#flat_globals)*
-                    __parent.bind(__arg, __input)
-                });
+                    |__req, __parent| {
+                        match __req {
+                            __wa::GlobalReq::Bind(__arg, __input) => {
+                                match __arg {
+                                    __wa::Arg::Long(__flag) => match __flag.name {
+                                        #(#global_longs)*
+                                        _ => {}
+                                    },
+                                    __wa::Arg::Short(__flag) if __flag.plus => match __flag.letter {
+                                        #(#global_plus)*
+                                        _ => {}
+                                    },
+                                    __wa::Arg::Short(__flag) => match __flag.letter {
+                                        #(#global_shorts)*
+                                        _ => {}
+                                    },
+                                    _ => {}
+                                }
+                                #(#flat_globals)*
+                                ::core::result::Result::Ok(
+                                    __wa::GlobalAns::Bound(__parent.bind(__arg, __input)?),
+                                )
+                            }
+                            __wa::GlobalReq::Lookup(__long, __short) => {
+                                #(#flat_lookups)*
+                                ::core::result::Result::Ok(
+                                    __wa::GlobalAns::Found(__wa::Supplied::default()),
+                                )
+                            }
+                        }
+                    },
+                    __SPECS,
+                    &__given,
+                );
             };
             (setup, quote!(&mut __inherit))
         } else {
@@ -4462,8 +5187,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 .filter(|f| matches!(f.role, Role::Flag { .. } | Role::Positional { .. }))
                 .map(|f| {
                     let given = if remembers(f) {
-                        let seen = seen_flag(&f.ident);
-                        quote!(#seen)
+                        let state = state_flag(&f.ident);
+                        quote!(#state.given())
                     } else {
                         f.has()
                     };
@@ -4514,14 +5239,24 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     false => quote!(#conflicts #fallback),
                 }
             });
-        let route_fallback = match &negative_lookup {
-            Some(lookup) if track_number => quote! {
-                if !__number || const { #lookup } {
-                    #fallback
-                }
-            },
-            _ => quote!(#fallback),
+        // A negative or signed number read for this struct's own positional
+        // stays here.
+        let number_lookup = match (&negative_lookup, &signed_lookup) {
+            (Some(negative), Some(signed)) => quote!(const { #negative || #signed }),
+            (Some(negative), None) => quote!(const { #negative }),
+            (None, Some(signed)) => quote!(const { #signed }),
+            (None, None) => quote!(false),
         };
+        let route_fallback =
+            if track_number && (negative_lookup.is_some() || signed_lookup.is_some()) {
+                quote! {
+                    if !__number || #number_lookup {
+                        #fallback
+                    }
+                }
+            } else {
+                quote!(#fallback)
+            };
         let named = quote! {
             if <#ty as __wa::Subcommand>::has(&**__word.value) {
                 #conflicts
@@ -4648,6 +5383,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         .filter(|(_, f)| f.negative_numbers)
         .map(|(i, _)| i)
         .collect();
+    let signed_opted: Vec<usize> = positionals
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.numeric_numbers)
+        .map(|(i, _)| i)
+        .collect();
     let (unknown_slot, unknown_build) = match &unknown {
         Some((ident, ty)) => {
             let ty = type_tokens(ty);
@@ -4706,7 +5447,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let flat_slot = |ident: &Ident| format_ident!("__flat_{}", ident);
     let flatten_slots = flattens.iter().map(|(ident, ty)| {
         let slot = flat_slot(ident);
+        let guard = quote::quote_spanned! {ty.span()=>
+            const _: fn() = ::winnow_args::__private::no_unknown_env::<#ty>;
+        };
         quote! {
+            #guard
             let mut #slot = <<#ty as __wa::Flatten>::Slots as ::core::default::Default>::default();
         }
     });
@@ -4719,7 +5464,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         .collect();
     let flatten_build = flattens.iter().map(|(ident, ty)| {
         let slot = flat_slot(ident);
-        quote!(#ident: <#ty as __wa::Flatten>::finish(#slot, __input)?,)
+        quote!(#ident: <#ty as __wa::Flatten>::finish(#slot, __input, __globals)?,)
     });
     let flatten_shorts: Vec<TokenStream2> = flattens
         .iter()
@@ -4782,27 +5527,60 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         }
     });
     let own = (!opted.is_empty()).then(|| quote!(matches!(__position, #(#opted)|*)));
-    let opts: Vec<TokenStream2> = own.into_iter().chain(default_number).collect();
+    let own_signed =
+        (!signed_opted.is_empty()).then(|| quote!(matches!(__position, #(#signed_opted)|*)));
+    let use_signed = match (&own_signed, &default_signed) {
+        (Some(own), Some(child)) => quote!(#own || #child),
+        (Some(own), None) => quote!(#own),
+        (None, Some(child)) => quote!(#child),
+        (None, None) => quote!(false),
+    };
+    let opts: Vec<TokenStream2> = own
+        .into_iter()
+        .chain(default_number)
+        .chain(default_signed)
+        .chain(own_signed)
+        .collect();
     let lex = if opts.is_empty() {
         quote!(#lexer(__input)?)
     } else {
+        // Unless it spells a declared short exactly (`-0` for fd's
+        // `--print0`): this struct's, a flattened one's or an ancestor's
+        // global. A declared `+` digit short wins the same way.
         let digits: Vec<TokenStream2> = fields
             .iter()
             .filter_map(|f| f.short().filter(char::is_ascii_digit))
             .map(lit_char)
             .collect();
+        let plus_digits: Vec<TokenStream2> = fields
+            .iter()
+            .filter_map(|f| f.plus.filter(char::is_ascii_digit))
+            .map(lit_char)
+            .collect();
         let own_digit = (!digits.is_empty()).then(|| quote!(matches!(__digit, #(#digits)|*) ||));
+        let own_plus_digit =
+            (!plus_digits.is_empty()).then(|| quote!(matches!(__digit, #(#plus_digits)|*) ||));
         let flattened = flattens
             .iter()
             .map(|(_, ty)| quote!(<#ty as __wa::Flatten>::short(__digit).is_some() ||));
+        // `__number`: the word was read as a number here, not routed to a
+        // default subcommand.
         let found = track_number.then(|| quote!(__number = true;));
         quote! {
             match (#(#opts)||*)
                 && !__wa::digit_short(__input.front()).is_some_and(|__digit| {
                     #own_digit #(#flattened)* __globals.short(__digit).is_some()
                 })
+                && (!(#use_signed)
+                    || !__wa::plus_short(__input.front()).is_some_and(|__digit| {
+                        #own_plus_digit false
+                    }))
             {
-                true => match __wa::number(__input) {
+                true => match (if #use_signed {
+                    __wa::signed_number(__input)
+                } else {
+                    __wa::number(__input)
+                }) {
                     ::core::result::Result::Ok(__word) => {
                         #found
                         __wa::Arg::Word(__word)
@@ -5117,7 +5895,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     };
     let help_items = in_help_order(&fields)
         .into_iter()
-        .filter(|f| !matches!(f.role, Role::Subcommand))
+        .filter(|f| !matches!(f.role, Role::Subcommand) && f.arg_group.is_none())
         .map(|f| f.help_item());
     let (help_subcommands, subcommand_required, help_external) = match subcommand {
         Some(f) => {
@@ -5131,7 +5909,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         }
         None => (quote!(&[]), false, quote!(false)),
     };
-    let displaced = rules.displaced_slots(&fields);
     let env_fallbacks: Vec<TokenStream2> = fields
         .iter()
         .map(|f| f.fallback(true, rules.is_displaced(&fields, f)))
@@ -5153,6 +5930,56 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let build = fields.iter().map(|f| {
         let ident = &f.ident;
         let slot = slot(ident);
+        if let Some(ety) = &f.arg_group {
+            let ety = type_tokens(ety);
+            let build_one = quote! {
+                {
+                    let __w: ::core::option::Option<&[u8]> = __v.as_deref();
+                    <#ety as ::winnow_args::ArgGroup>::from_member(__i, __w).map_err(|__e| {
+                        __wa::Error::invalid_value(
+                            __o,
+                            <#ety as ::winnow_args::ArgGroup>::MEMBERS[__i].display,
+                            __w.unwrap_or(b""),
+                            __e,
+                        )
+                    })?
+                }
+            };
+            return match &f.kind {
+                Kind::Many(_) => quote! {
+                    #ident: #slot
+                        .into_iter()
+                        .map(|(__i, __o, __v)| -> ::core::result::Result<_, __wa::Error> {
+                            ::core::result::Result::Ok(#build_one)
+                        })
+                        .collect::<::core::result::Result<::std::vec::Vec<_>, _>>()?
+                },
+                Kind::Required(_) => {
+                    quote! {
+                        #ident: match #slot {
+                            ::core::option::Option::Some((__i, __o, __v)) => #build_one,
+                            ::core::option::Option::None => {
+                                return ::core::result::Result::Err(
+                                    __wa::Error::missing_one_of(
+                                        __input.offset(),
+                                        <#ety as ::winnow_args::ArgGroup>::NAME,
+                                        <#ety as ::winnow_args::ArgGroup>::DISPLAYS,
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => quote! {
+                    #ident: match #slot {
+                        ::core::option::Option::Some((__i, __o, __v)) => {
+                            ::core::option::Option::Some(#build_one)
+                        }
+                        ::core::option::Option::None => ::core::option::Option::None,
+                    }
+                },
+            };
+        }
         match &f.kind {
             Kind::Required(ty) if f.keywords => {
                 let display = lit_str(&f.display());
@@ -5205,13 +6032,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         && input.generics.params.is_empty()
         && !fields.iter().any(|f| f.keywords);
     let flatten_impl = flattenable.then(|| {
+        let no_unknown_env_impl = unknown_env_field.is_none().then(|| {
+            quote! {
+                #[automatically_derived]
+                impl ::winnow_args::__private::NoUnknownEnv for #name {}
+            }
+        });
         let vis = &input.vis;
         let slots_name = format_ident!("__{}WinnowArgsSlots", name);
-        let displaced_idents: Vec<Ident> = fields
-            .iter()
-            .filter(|f| rules.is_displaced(&fields, f))
-            .map(|f| displaced_flag(&f.ident))
-            .collect();
         let nested: Vec<(Ident, TokenStream2)> = flattens
             .iter()
             .map(|(ident, ty)| (flat_slot(ident), type_tokens(ty)))
@@ -5221,21 +6049,19 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let all: Vec<&Ident> = slot_parts
             .iter()
             .map(|(ident, _, _)| ident)
-            .chain(&displaced_idents)
             .chain(nested.iter().map(|(n, _)| n))
             .collect();
         let names: Vec<TokenStream2> = all.iter().map(|ident| quote!(#ident,)).collect();
         let mutable: Vec<TokenStream2> = all.iter().map(|ident| quote!(mut #ident,)).collect();
-        let displaced_decls = displaced_idents.iter().map(|d| quote!(#d: bool,));
-        let displaced_inits = displaced_idents.iter().map(|d| quote!(#d: false,));
         let nested_decls = nested
             .iter()
             .map(|(n, ty)| quote!(#n: <#ty as ::winnow_args::__private::Flatten>::Slots,));
         let nested_inits = nested
             .iter()
             .map(|(n, _)| quote!(#n: ::core::default::Default::default(),));
-        let (bind_long, bind_short, bind_plus) = arms(&|_| true, quote!(true));
-        let (global_long, global_short, global_plus) = arms(&Field::is_global, quote!(true));
+        let (bind_long, bind_short, bind_plus) = arms(&|_| true, &|_| quote!(true));
+        let (global_long, global_short, global_plus) =
+            arms(&Field::is_global, &|_| quote!(true));
         let global_nested: TokenStream2 = nested
             .iter()
             .map(|(n, ty)| {
@@ -5276,14 +6102,15 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let nested_prefixes = nested
             .iter()
             .map(|(_, ty)| quote!(|| <#ty as __wa::Flatten>::is_prefix(__c)));
-        let supplied_method = flatten_supplied(&fields, &flattens, &slots_name, &rules);
+        let supplied_method = flatten_supplied(&fields, &flattens, &slots_name, &rules, false);
+        let global_supplied_method = (has_globals || !flattens.is_empty())
+            .then(|| flatten_supplied(&fields, &flattens, &slots_name, &rules, true));
         quote! {
             #[doc(hidden)]
             #[allow(non_camel_case_types)]
             #[allow(clippy::all, clippy::pedantic, clippy::nursery, clippy::restriction)]
             #vis struct #slots_name {
                 #(#decls)*
-                #(#displaced_decls)*
                 #(#nested_decls)*
             }
 
@@ -5292,7 +6119,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 fn default() -> Self {
                     Self {
                         #(#inits)*
-                        #(#displaced_inits)*
                         #(#nested_inits)*
                     }
                 }
@@ -5307,11 +6133,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 clippy::nursery,
                 clippy::restriction
             )]
+            #no_unknown_env_impl
+
             #[automatically_derived]
             impl ::winnow_args::__private::Flatten for #name {
                 type Slots = #slots_name;
 
                 #supplied_method
+                #global_supplied_method
 
                 fn bind<'__i>(
                     __slots: &mut #slots_name,
@@ -5324,12 +6153,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     let __bound = match __arg {
                         __wa::Arg::Long(__flag) => match __flag.name {
                             #(#bind_long)*
-                            _ => #bind_nested { false }
+                            _ => #(#flat_group_long_binds)* #bind_nested { false }
                         },
                         #plus
                         __wa::Arg::Short(__flag) => match __flag.letter {
                             #(#bind_short)*
-                            _ => #bind_nested { false }
+                            _ => #(#flat_group_short_binds)* #bind_nested { false }
                         },
                         _ => false,
                     };
@@ -5395,6 +6224,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 fn finish(
                     __slots: #slots_name,
                     __input: &::winnow_args::Argv<'_>,
+                    __globals: &mut dyn ::winnow_args::Globals,
                 ) -> ::core::result::Result<Self, ::winnow_args::Error> {
                     use ::winnow_args::__private as __wa;
                     let #slots_name { #(#mutable)* } = __slots;
@@ -5445,6 +6275,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 .iter()
                 .map(|ty| quote!(<#ty as ::winnow_args::Occurrence>::ITEMS)),
         )
+        .chain(fields.iter().filter_map(|f| {
+            f.arg_group.as_ref().map(|ety| {
+                let ety = type_tokens(ety);
+                quote!(<#ety as ::winnow_args::ArgGroup>::ITEMS)
+            })
+        }))
         .collect();
     let items = if more.is_empty() {
         own_items
@@ -5453,7 +6289,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             const __OWN: &[::winnow_args::help::Item] = #own_items;
             const _: () = assert!(
                 !::winnow_args::help::items_clash(&[__OWN, #(#more),*]),
-                "a flattened struct or the sequence enum declares a flag that this struct, or another of them, also declares",
+                "a flattened struct, the sequence enum or an `arg_group` member declares a flag that this struct, or another of them, also declares",
             );
             #positional_clash
             #plus_needed
@@ -5475,6 +6311,85 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         quote!(::winnow_args::help::Heading { title: #title, help: #help })
     });
     let own_headings = quote!(&[#(#own_headings),*]);
+    let help_env_vars: Vec<TokenStream2> = options
+        .env_vars
+        .iter()
+        .map(|env| {
+            // The name and the choices are not prose: `env_var!` finds and
+            // checks a variable by them, with or without `help-text`.
+            let name = &env.name;
+            let help = text(&env.help);
+            let long_help = text(&env.long_help);
+            let default_note = text(&env.default_note);
+            let deprecated = match &env.deprecated {
+                None => quote!(::core::option::Option::None),
+                Some((message, warn_at, remove_at)) => {
+                    let message = text(message);
+                    let warn_at = opt_str(warn_at.as_deref());
+                    let remove_at = opt_str(remove_at.as_deref());
+                    quote! {
+                        ::core::option::Option::Some({
+                            const __DEPRECATION: ::winnow_args::warn::Deprecation =
+                                ::winnow_args::warn::Deprecation::new(#message, #warn_at, #remove_at);
+                            &__DEPRECATION
+                        })
+                    }
+                }
+            };
+            let hide = env.hide;
+            let in_short_help = env.in_short_help;
+            let choices = env.choices.iter().map(|c| lit_str(c));
+            let choice_help: Vec<TokenStream2> = env.choice_help.iter().map(|h| text(h)).collect();
+            let hide_choices = env.hide_choices;
+            quote! {
+                ::winnow_args::help::EnvVar {
+                    name: #name,
+                    help: #help,
+                    long_help: #long_help,
+                    default_note: #default_note,
+                    deprecated: #deprecated,
+                    hide: #hide,
+                    in_short_help: #in_short_help,
+                    choices: &[#(#choices),*],
+                    choice_help: &[#(#choice_help),*],
+                    hide_choices: #hide_choices,
+                }
+            }
+        })
+        .collect();
+    let help_env_vars = with_flattened(
+        quote!(&[#(#help_env_vars),*]),
+        &flattens,
+        quote!(env_vars),
+        quote!(::winnow_args::help::EnvVar),
+        quote!(concat_env_vars),
+    );
+    let help_unknown_env = match &options.unknown_env {
+        Some((prefix, check)) => {
+            let prefix = lit_str(prefix);
+            // A closure becomes a `fn` only where the type is stated.
+            let check = match check {
+                Some(check) => quote!(::core::option::Option::Some({
+                    const __CHECK: fn(&str, &::std::ffi::OsStr) -> ::winnow_args::env::Verdict = #check;
+                    __CHECK
+                })),
+                None => quote!(::core::option::Option::None),
+            };
+            quote!(&[::winnow_args::help::UnknownEnv {
+                prefix: #prefix,
+                check: #check,
+            }])
+        }
+        None => quote!(&[]),
+    };
+    // Ours first: of two policies with one prefix, the first judges.
+    let help_unknown_env = with_flattened(
+        help_unknown_env,
+        &flattens,
+        quote!(unknown_env),
+        quote!(::winnow_args::help::UnknownEnv),
+        quote!(concat_unknown_env),
+    );
     let help_headings = if flattens.is_empty() {
         own_headings
     } else {
@@ -5529,12 +6444,55 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 })
             }),
     );
+    // The default `parse_words` judges the variables, decided at compile
+    // time. Only a struct with an `unknown_env` field writes its own, to fill
+    // it; a policy, its own or a flattened struct's, must give it something.
+    let judge_unknown = unknown_env_field.as_ref().map(|(ident, ty)| {
+        let kept = quote::quote_spanned! {ty.span()=>
+            ::core::iter::FromIterator::from_iter(
+                ::winnow_args::__private::unknown_env(<Self as ::winnow_args::Args>::help_data())?,
+            )
+        };
+        let assert_policy = options.unknown_env.is_none().then(|| {
+            quote::quote_spanned! {ident.span()=>
+                const {
+                    ::core::assert!(
+                        !<Self as ::winnow_args::Args>::HELP.unknown_env.is_empty(),
+                        "an `unknown_env` field needs `#[arg(unknown_env(prefix = \"…\"))]` on the struct or a struct it flattens",
+                    )
+                };
+            }
+        });
+        quote! {
+            fn parse_words(
+                words: &[&::winnow_args::BStr],
+            ) -> ::core::result::Result<Self, ::winnow_args::Error> {
+                #assert_policy
+                let mut parsed = <Self as ::winnow_args::Args>::parse_argv(
+                    &mut ::winnow_args::Argv::new(words),
+                )
+                .map_err(|error| {
+                    error.suggested(<Self as ::winnow_args::Args>::help_data())
+                })?;
+                parsed.#ident = #kept;
+                ::core::result::Result::Ok(parsed)
+            }
+        }
+    });
     let own_negative = positionals.first().is_some_and(|f| f.negative_numbers);
     let negative_first = match (own_negative, negative_lookup) {
         (true, _) => Some(quote!(
             const NEGATIVE_FIRST: bool = true;
         )),
         (false, Some(default)) => Some(quote!(const NEGATIVE_FIRST: bool = #default;)),
+        (false, None) => None,
+    };
+    let own_signed = positionals.first().is_some_and(|f| f.numeric_numbers);
+    let signed_first = match (own_signed, signed_lookup) {
+        (true, _) => Some(quote!(
+            const SIGNED_FIRST: bool = true;
+        )),
+        (false, Some(default)) => Some(quote!(const SIGNED_FIRST: bool = #default;)),
         (false, None) => None,
     };
     let identity = filed(input);
@@ -5551,6 +6509,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         impl #impl_generics ::winnow_args::Args for #name #ty_generics #where_clause {
             const SPEC: &'static str = #identity;
             #negative_first
+            #signed_first
 
             #[inline(never)]
             fn help_data() -> &'static ::winnow_args::help::Command {
@@ -5579,21 +6538,27 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 flatten_help: #options_flatten_help,
                 examples: &[#(#help_examples),*],
                 headings: #help_headings,
+                env_vars: #help_env_vars,
                 multicall: #options_multicall,
                 external_subcommands: #help_external,
                 brief_help: #options_brief_help,
+                unknown_env: #help_unknown_env,
             };
+
+            #judge_unknown
 
             fn parse_argv_with(
                 __input: &mut ::winnow_args::Argv<'_>,
                 __globals: &mut dyn ::winnow_args::Globals,
             ) -> ::core::result::Result<Self, ::winnow_args::Error> {
                 use ::winnow_args::__private as __wa;
+                #specs_const
+                #global_cap
+                #given_decl
                 #(#slots)*
                 #sequence_slot
                 #unknown_slot
                 #(#flatten_slots)*
-                #(#displaced)*
                 #position
                 #filled_slot
                 #help_on_empty
@@ -5609,14 +6574,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                             #(#long_arms)*
                             #help_long
                             #version_long
-                            _ => #sequence_arg #flatten_arg #late_long if !__globals.bind(&__arg, __input)? { #unknown_flag_tokens },
+                            _ => #(#group_long_binds)* #sequence_arg #flatten_arg #late_long if !__globals.bind(&__arg, __input)? { #unknown_flag_tokens },
                         },
                         #plus_match
                         __wa::Arg::Short(__flag) => match __flag.letter {
                             #(#short_arms)*
                             #help_short
                             #version_short
-                            _ => #sequence_arg #flatten_arg #late_short if !__globals.bind(&__arg, __input)? { #unknown_flag_tokens },
+                            _ => #(#group_short_binds)* #sequence_arg #flatten_arg #late_short if !__globals.bind(&__arg, __input)? { #unknown_flag_tokens },
                         },
                         #separator_arm
                         #word_arm

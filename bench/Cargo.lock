@@ -747,9 +747,9 @@ dependencies = [
 
 [[package]]
 name = "winnow-args"
-version = "0.6.5"
+version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "674352a7b69728a972ee0f2b5b451560f457253f6faf5791f18a6f5ff9309368"
+checksum = "dd901df62b62acb2c97c90a45f7d1e8871b8d61d88befe170ba135c7b00ba71a"
 dependencies = [
  "winnow",
  "winnow-args-derive",
@@ -757,13 +757,13 @@ dependencies = [
 
 [[package]]
 name = "winnow-args-derive"
-version = "0.6.5"
+version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc452e508e552c3637ecf7aaced6c2fc1c1eda97e465a12a327dea110e042099"
+checksum = "0039c046d226ada2407b073db584bad25b38ea968325abeb568e14d6364b711f"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.6",
 ]
 
 [[package]]

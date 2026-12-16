@@ -4,11 +4,12 @@
 //! read from `winnow_syn::{attrs, derive, ty, expr}` and emitted through
 //! `winnow_syn::emit`.
 
-use proc_macro2::{Literal, Span, TokenStream as TokenStream2};
+use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{quote, quote_spanned};
 use winnow_syn::attrs::Attribute;
 use winnow_syn::derive::DeriveInput;
 use winnow_syn::emit::apply_variant_style;
+use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::ty::Type;
 use winnow_syn::SharedStr;
 
@@ -213,4 +214,42 @@ pub fn is_type(ty: &Type, name: &str) -> bool {
 
 pub fn is_bool(ty: &Type) -> bool {
     is_type(ty, "bool")
+}
+
+// ---- unknown_env -----------------------------------------------------------
+
+/// A compile error when `ty` sets `unknown_env`: only the parsed struct's
+/// policies run, its own and its flattened structs', so a subcommand's would
+/// be dropped.
+/// A `const _` is checked by `cargo check` too, but cannot name `generics`:
+/// a type that does is checked when the parse is built.
+pub fn no_unknown_env(ty: &Type, role: &str, generics: &Generics) -> TokenStream2 {
+    let message = format!(
+        "{role} sets `unknown_env`, which only the struct that is parsed may: \
+         move it to that struct"
+    );
+    let check = quote_spanned! {ty.span()=>
+        ::core::assert!(
+            <#ty as ::winnow_args::Args>::HELP.unknown_env.is_empty(),
+            #message,
+        )
+    };
+    if mentions_generics(winnow_syn::emit::type_tokens(ty), generics) {
+        quote!(const { #check };)
+    } else {
+        quote!(const _: () = #check;)
+    }
+}
+
+/// Whether `tokens` name one of `generics`' parameters.
+fn mentions_generics(tokens: TokenStream2, generics: &Generics) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(ident) => generics.params.iter().any(|param| match param {
+            GenericParam::Type { ident: name, .. } => *name == ident,
+            GenericParam::Const { ident: name, .. } => *name == ident,
+            GenericParam::Lifetime { .. } => false,
+        }),
+        TokenTree::Group(group) => mentions_generics(group.stream(), generics),
+        _ => false,
+    })
 }

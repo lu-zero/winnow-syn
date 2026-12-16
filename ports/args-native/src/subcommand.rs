@@ -326,7 +326,7 @@ fn variant_names(
                 key.span,
                 "expected `name`, `alias`, `alias_hidden`, `hide`, `help`, `long_help`, \
                  `surface`, `available_if` or `deprecated`; a command's options, such as \
-                 `validate`, go on a variant with fields or on the struct it holds",
+                 `validate` or `env(…)`, go on a variant with fields or on the struct it holds",
             ));
         }
     }
@@ -433,6 +433,11 @@ fn variant_struct(
         .iter()
         .any(|name| key.is(name))
         {
+        } else if key.is("unknown_env") {
+            return Err(error(
+                key.span,
+                "a subcommand cannot set `unknown_env`: only the struct that is parsed runs it",
+            ));
         } else if key.is("validate") && !raw.value.is_empty() {
             let [TokenTree::Punct(eq), given @ ..] = raw.value else {
                 return Err(item_error(&raw, "expected `=`"));
@@ -594,6 +599,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let mut arms = Vec::new();
     let mut patterns = Vec::new();
     let mut negatives = Vec::new();
+    let mut signeds = Vec::new();
     let mut subs = Vec::new();
     let mut held: Vec<(Ident, Type, bool)> = Vec::new();
     let mut structs = Vec::new();
@@ -636,6 +642,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
                 let name = Literal::byte_string(name.as_bytes());
                 let ty = type_tokens(&inner);
                 negatives.push(quote!((#name, <#ty as ::winnow_args::Args>::NEGATIVE_FIRST)));
+                signeds.push(quote!((#name, <#ty as ::winnow_args::Args>::SIGNED_FIRST)));
             }
         }
         let mut validate = None;
@@ -744,17 +751,23 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
                 match boxed(ty) {
                     Some(inner) => {
                         let inner_tokens = type_tokens(inner);
-                        quote! {
+                        let guard = common::no_unknown_env(inner, "a subcommand", &input.generics);
+                        quote! {{
+                            #guard
                             <#inner_tokens as ::winnow_args::Args>::parse_argv_with(__input, __globals)
                                 .map(|v| Self::#ident(::std::boxed::Box::new(v)))
                                 .inspect(#read_payload)
-                        }
+                        }}
                     }
-                    None => quote! {
-                        <#ty_tokens as ::winnow_args::Args>::parse_argv_with(__input, __globals)
-                            .map(Self::#ident)
-                            .inspect(#read_payload)
-                    },
+                    None => {
+                        let guard = common::no_unknown_env(ty, "a subcommand", &input.generics);
+                        quote! {{
+                            #guard
+                            <#ty_tokens as ::winnow_args::Args>::parse_argv_with(__input, __globals)
+                                .map(Self::#ident)
+                                .inspect(#read_payload)
+                        }}
+                    }
                 }
             }
             Fields::Named(named) => {
@@ -835,6 +848,11 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
             const NEGATIVE_FIRST: &'static [(&'static [u8], bool)] = &[#(#negatives),*];
         }
     });
+    let signed_first = (!signeds.is_empty()).then(|| {
+        quote! {
+            const SIGNED_FIRST: &'static [(&'static [u8], bool)] = &[#(#signeds),*];
+        }
+    });
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = common::split_for_impl(&input.generics);
     let run_impl = runs.map(|runs| run_impl(input, runs, &held));
@@ -856,6 +874,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
             }
 
             #negative_first
+            #signed_first
 
             fn parse_subcommand(
                 __name: &[u8],

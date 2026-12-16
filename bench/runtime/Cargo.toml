@@ -13,4 +13,4 @@ deser = { version = "=0.10.2", features = ["derive", "open-enums"] }
 deser-json = "=0.10.2"
 miette = { version = "=7.6.0", default-features = false, features = ["derive"] }
 thiserror = "=2.0.21"
-winnow-args = { version = "=0.6.5", features = ["derive", "help-text"] }
+winnow-args = { version = "=0.6.8", features = ["derive", "help-text"] }

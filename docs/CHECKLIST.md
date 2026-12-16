@@ -41,7 +41,8 @@ partial, `[ ]` not done. Size and speed against syn are in
 Each is in `ports/`, has every feature of the released derive, and is compared
 with it by `just bench`.
 
-- [x] `args-native`, winnow-args-derive 0.6.5: 437/437 of the derive's copied tests.
+- [x] `args-native`, winnow-args-derive 0.6.8: 505/506 of the derive's copied tests,
+      spec fragments and doctests (one `ArgGroup` UI underline is narrower than syn's).
 - [x] `deser-native`, deser-derive 0.10.2: 397/397 of deser's derive tests, and its
       own tests in `ports/deser-native/tests/`.
 - [x] `thiserror-native`, thiserror-impl 2.0.21: thiserror's tests, and the same

@@ -24,7 +24,7 @@ Cases in a family export the same macros and are built as one proc-macro crate.
 
 | family | syn | port, from `ports/` |
 |---|---|---|
-| winnow-args 0.6.5 derive | `args-syn`: the released derive with a patch for syn 3, and syn's `full` feature | `args-native` |
+| winnow-args 0.6.8 derive | `args-syn`: the released derive, and syn's `full` feature | `args-native` |
 | deser 0.10.2 derive | `deser-syn`: the released derive | `deser-native` |
 | thiserror 2.0.21 derive | `thiserror-syn`: the released derive, with syn's default features | `thiserror-native` |
 | miette 7.6.0 derive | `miette-syn`: the released derive, with syn's default features | `miette-native` |
@@ -71,8 +71,8 @@ results do not compare with that smaller build, because it does less.
 replaces both, so its parser crates include them. Its generated code refers to
 the `bon` runtime crate, which `bench/runtime` depends on for the checks.
 
-The winnow-args cases stay on 0.6.5 until `args-native` has the
-features added since 0.6.5. Comparing different features would not be fair.
+The winnow-args cases are both 0.6.8: `args-native` ports the released derive,
+feature for feature, so the comparison is like for like.
 
 `bon-native` matches the released derive's runtime behavior, but its
 compile-fail UI diagnostics are not yet identical. Its numbers therefore

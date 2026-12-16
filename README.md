@@ -58,8 +58,9 @@ derive.
 [`ports/`](ports/Cargo.toml) has five derives ported from syn, each compared
 with the released derive by `just bench`:
 
-- **`args-native`** - winnow-args-derive 0.6.5. All 437 of the derive's copied
-  tests pass. It stays on 0.6.5: later versions added features the port lacks.
+- **`args-native`** - winnow-args-derive 0.6.8. 505 of the derive's 506 copied
+  tests pass, and so do its spec-fragment tests and doctests; the one failure is
+  an `ArgGroup` UI case whose underline is narrower than syn's.
 - **`deser-native`** - deser-derive 0.10.2. Its 397 derive tests pass, and so
   do the port's own in [`ports/deser-native/tests/`](ports/deser-native/tests).
   The conformance walk needs a deser checkout at `DESER_SRC` and skips without

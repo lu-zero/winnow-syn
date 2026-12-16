@@ -67,7 +67,7 @@ BON_LIBRARY = dict(
 )
 
 CASES = [
-    Case("args-syn", "args", released="winnow-args-derive-0.6.5", **SYN),
+    Case("args-syn", "args", released="winnow-args-derive-0.6.8", **SYN),
     Case("args-native", "args", **LIBRARY),
     Case("deser-syn", "deser", released="deser-derive-0.10.2", **SYN),
     Case("deser-native", "deser", **LIBRARY),
