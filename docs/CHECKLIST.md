@@ -30,7 +30,8 @@ partial, `[ ]` not done. Size and speed against syn are in
 - [ ] `a..b..c`, which syn rejects, is accepted, and so are let chains in
       any edition: rustc wants edition 2024.
 - [ ] Boundaries in generics, meta values and match-arm heads come from token
-      scans; conditions end where the expression grammar ends. In a meta value, `X << 2, next` is ambiguous with a generic list.
+      scans; conditions end where the expression grammar ends. In a meta value,
+      `X << 2, next` is ambiguous with a generic list.
 - [ ] Literal spelling: raw byte strings are emitted escaped, and a C string
       with an interior NUL emits a `compile_error!`.
 - [ ] The generics parser accepts bounds after a const parameter.
@@ -118,8 +119,8 @@ measure it with `just bench`.
 - [x] `flatten_invisible_groups` and `flatten_invisible_slice` splice
       `Delimiter::None` groups, tested through the parsers and in `lib`.
 - [~] Each feature builds alone (the library), checked by hand with
-      `cargo check` per feature; no test does it. Testing some also needs
-      `diagnostics`, for example `meta-derive`.
+      `cargo check` per feature; no test does it. Some features also need
+      `diagnostics` to test, for example `meta-derive`.
 - [ ] One attribute API: `MetaItem`, `meta::NestedMeta` and `meta::Attr` overlap
       with the attribute grammars. A helper name given to
       `derive_input_with_helpers` is read as a meta list before the grammar.
@@ -193,8 +194,8 @@ owned-token closures, no needless stream copies). What is left:
 - [~] Optimized bon expansion is not below syn yet; [bench/RESULTS.md](../bench/RESULTS.md)
       has the numbers. A spike of syn's flat token buffer (2026-12-16) removed
       nothing measurable: 3,317.31M vs 3,317.50M instructions for the
-      attribute prefix, and converting every attribute was +29.6M. The profile
-      puts the residual in emission (`quote` -> `Group::new` ->
+      attribute prefix, and converting every attribute was +29.6M. The residual
+      is in emission (`quote` -> `Group::new` ->
       `DeferredTokenStream::evaluate_now` -> `ts_concat_trees`), not input
       decoding. A full flat migration (197 signatures, 234 `&mut Tokens`, 51
-      `.stream()` sites, a breaking `Attribute::args`) is not worth it for that.
+      `.stream()` sites, a breaking `Attribute::args`) is not worth it.

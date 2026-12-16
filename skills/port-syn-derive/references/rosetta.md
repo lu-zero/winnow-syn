@@ -72,18 +72,18 @@ the older `attr.meta` API needs the names.
 | content of `#[name(...)]` in parentheses | `attrs::parens(inner)` |
 | `Ident::unraw` | `emit::unraw(&ident.to_string())` |
 | `generics.split_for_impl()` | `emit::generics_for_impl(&generics)` → three `TokenStream`s |
-| `generics.make_where_clause().predicates.push(..)` | add `, pred` to the `where_clause` tokens, or `where pred` when they are empty |
-| `generics.type_params()` | `generics.params` filtered on `GenericParam::Type { ident, bounds }` |
-| `parse_quote!(T: Clone)` | `parse_stream(quote!(T: Clone), generics::where_predicates)`, `ty::parse_type(quote!(..))`, `path::parse_path(quote!(..))` |
+| `generics.make_where_clause().predicates.push(..)` | `generics.make_where_clause().push(pred)` |
+| `generics.type_params()` | `generics.type_params()`, then match `GenericParam::Type { ident, bounds }` |
+| `parse_quote!(T: Clone)` | `parse_quote!(T: Clone)` (feature `parse-quote`), or `parse_stream(quote!(T: Clone), generics::where_predicates)`, `ty::parse_type(quote!(..))`, `path::parse_path(quote!(..))` |
 | `syn::parse2::<Type>(tokens)` | `ty::parse_type(tokens)` |
 | `syn::parse2::<Path>(tokens)` | `path::parse_path(tokens)` |
 | `syn::Error::new(span, msg)` | `SpanError::new_owned(span, msg)` |
 | `syn::Error::new_spanned(node, msg)` | `SpanError::ranged(first, last, msg)`, or `error::compile_error_ranged(first, last, msg, None)` |
 | `err.to_compile_error()` | `error::render(&err).to_compile_error()` |
-| `err.combine(other)` | a `Vec` of errors in the port, each rendered and concatenated; see [errors](#errors) |
+| `err.combine(other)` | `SpanError::combine`; a port that needs ranged spans keeps a `Vec` of errors and renders each; see [errors](#errors) |
 | `use syn::spanned::Spanned; node.span()` | `use winnow_syn::error::Spanned;` see [spans](#spans) for how they differ |
 | `LitStr`, `LitInt`, `LitChar` | `grammar::lit_str`, `grammar::lit_int`, `grammar::lit_char`, or `grammar::lit` for any |
-| `Index`, `Member` | none yet: see [No counterpart yet](#no-counterpart-yet) |
+| `Index`, `Member` | `member::Index`, `member::Member` |
 | `Token![,]`, `Token![..=]`, `custom_keyword!` | `winnow_syn::P(',')`, `grammar::punct("..=")`, `grammar::keyword("pub")` or `attrs::key(input)?.is("word")` |
 | `input.peek(Token![=])` | `input.first()` and a `match`, or `dispatch!` on a peeked token |
 
@@ -120,7 +120,7 @@ fn opt(input: &mut Tokens<'_>) -> Result<Opt> {
 
 - `attrs::value_or(key.span, "expected a string", lit_str)` and
   `attrs::item_or` put the derive's own message where a value is missing or
-  wrong, which is what derives that do not repeat syn's messages want.
+  wrong, for a derive that wants its own message instead of syn's.
 - In `parse_args`, input that ends too early is reported at the closing `)`, as
   syn does; tokens left over get "expected end of arguments" at the first one.
 - `Attribute::parse_args` only reads `#[name(...)]`. For `#[name = ...]` and
@@ -142,9 +142,9 @@ Check that nothing is left after it, as `parse_args` does.
 
 ### Errors
 
-`SpanError` holds one message. A derive that reports several errors at once, as
-syn's `combine` allows, keeps its own error type, a few lines long. This is
-miette-native's:
+`SpanError` holds a main message and, through `combine`, any related
+diagnostics. A derive that needs a range for each error, as syn's `combine`
+allows, keeps its own error type, a few lines long. This is miette-native's:
 
 ```rust
 pub struct Error(Vec<(Span, Span, String)>);

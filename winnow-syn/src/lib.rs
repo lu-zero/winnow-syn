@@ -26,7 +26,7 @@
 //! # Writing a derive
 //!
 //! 1. Parse the input with [`derive::derive_input_with_helpers`].  Give it no helper names when
-//!    the derive reads its attributes with grammars: it reads a named one as
+//!    the derive reads its attributes with grammars: a named helper is read as
 //!    [`attrs::MetaItem`]s first, and its errors would come before the grammar's.
 //! 2. Read each helper attribute with [`attrs::Attribute::parse_args`] and a
 //!    grammar made of [`attrs::key`], [`attrs::eq`], [`attrs::list`],
@@ -138,8 +138,8 @@
 //! [`Tokens`] is the input of every parser inside this crate: a `TokenSlice`
 //! that lends its tokens.  [`Input`] is the older `&[TokenTree]` input, which
 //! clones each token it reads.  It stays as a compatibility layer for callers
-//! outside the crate, such as ports of syn's API: the public entry points
-//! accept it, and `tokens::borrowed`, `tokens::with_tokens` and
+//! outside the crate, such as ports written against syn's API: the public entry
+//! points accept it, and `tokens::borrowed`, `tokens::with_tokens` and
 //! `tokens::from_input` adapt between the two.
 
 #![warn(missing_docs)]

@@ -8,15 +8,15 @@ pins rustc 1.100.0 for its numbers.
 ## Why
 
 A derive built on winnow-syn should be smaller and faster to build than the
-same derive on syn, with the same features and output, and the same error
-messages apart from the differences [docs/CHECKLIST.md](docs/CHECKLIST.md)
-records. [bench/RESULTS.md](bench/RESULTS.md) says where we are, including
-where we are behind, and [bench/README.md](bench/README.md) how the
-comparison is kept fair.
+same derive on syn, with the same features and output. Its error messages
+should match too, apart from the differences
+[docs/CHECKLIST.md](docs/CHECKLIST.md) records. [bench/RESULTS.md](bench/RESULTS.md)
+says where we are, including where we are behind;
+[bench/README.md](bench/README.md) explains how the comparison stays fair.
 
 ![How the derives compare with syn](docs/performance.svg)
 
-The biggest win, not building syn at all, only comes when every proc macro in
+The biggest win, not building syn at all, comes only when every proc macro in
 a build avoids it. Each derive still gets smaller and builds faster on its own.
 
 ## What it parses
