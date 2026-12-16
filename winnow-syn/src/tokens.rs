@@ -201,6 +201,36 @@ pub fn borrowed<'t, T>(
     with_tokens(input, |tokens| parser.parse_next(tokens))
 }
 
+/// One position of the [`rewrite`]/[`fold`] scan.
+enum Step<'t, O> {
+    /// The rule matched and advanced; the cursor is past it.
+    Matched(O, Tokens<'t>),
+    /// The rule did not match here: backtrack.
+    NoMatch,
+}
+
+/// Tries `rule` on a copy of `input`, so only a match that consumed tokens is
+/// committed.  `stalled` is the message for a match that consumed none.
+fn scan_step<'t, O>(
+    input: &Tokens<'t>,
+    rule: &mut impl Parser<Tokens<'t>, O, SpanError>,
+    stalled: &'static str,
+) -> Result<Step<'t, O>> {
+    let mut probe = input.clone();
+    let before = probe.eof_offset();
+    match rule.parse_next(&mut probe) {
+        Ok(value) if probe.eof_offset() < before => Ok(Step::Matched(value, probe)),
+        Ok(_) => {
+            let span = input
+                .peek_token()
+                .map_or_else(Span::call_site, |t| t.span());
+            Err(SpanError::new_owned(span, stalled).cut())
+        }
+        Err(error) if error.is_cut() => Err(error),
+        Err(_) => Ok(Step::NoMatch),
+    }
+}
+
 /// Rewrites every match of `rule`, copying the tokens it does not match.
 ///
 /// The rule is tried at each position of a [`Tokens`] stream.  When it succeeds
@@ -231,25 +261,16 @@ pub fn rewrite<'t, O>(
     move |input: &mut Tokens<'t>| {
         let mut out = TokenStream::new();
         while input.eof_offset() > 0 {
-            let mut probe = input.clone();
-            let before = probe.eof_offset();
-            match rule.parse_next(&mut probe) {
-                Ok(value) => {
-                    if probe.eof_offset() == before {
-                        let span = input
-                            .peek_token()
-                            .map_or_else(Span::call_site, |t| t.span());
-                        return Err(SpanError::new_owned(
-                            span,
-                            "rewrite rule matched without consuming tokens",
-                        )
-                        .cut());
-                    }
+            match scan_step(
+                input,
+                &mut rule,
+                "rewrite rule matched without consuming tokens",
+            )? {
+                Step::Matched(value, rest) => {
                     out.extend(replacement(value));
-                    *input = probe;
+                    *input = rest;
                 }
-                Err(error) if error.is_cut() => return Err(error),
-                Err(_) => {
+                Step::NoMatch => {
                     let token = input.next_token().expect("not at the end");
                     out.extend(std::iter::once(token.clone()));
                 }
@@ -311,25 +332,16 @@ where
     move |input: &mut Tokens<'t>| {
         let mut acc = init.clone();
         while input.eof_offset() > 0 {
-            let mut probe = input.clone();
-            let before = probe.eof_offset();
-            match rule.parse_next(&mut probe) {
-                Ok(value) => {
-                    if probe.eof_offset() == before {
-                        let span = input
-                            .peek_token()
-                            .map_or_else(Span::call_site, |t| t.span());
-                        return Err(SpanError::new_owned(
-                            span,
-                            "fold rule matched without consuming tokens",
-                        )
-                        .cut());
-                    }
+            match scan_step(
+                input,
+                &mut rule,
+                "fold rule matched without consuming tokens",
+            )? {
+                Step::Matched(value, rest) => {
                     f(&mut acc, value);
-                    *input = probe;
+                    *input = rest;
                 }
-                Err(error) if error.is_cut() => return Err(error),
-                Err(_) => {
+                Step::NoMatch => {
                     input.next_token();
                 }
             }
@@ -392,6 +404,20 @@ mod tests {
             .parse_next(&mut input)
             .unwrap_err();
         assert!(error.is_cut());
+    }
+
+    #[test]
+    fn a_fold_rule_that_does_not_consume_is_an_error() {
+        let all = token_vec(quote::quote! { a });
+        let mut input = Tokens::new(&all);
+        let error = fold(opt(P('+')), Vec::new(), |acc, _| acc.push(()))
+            .parse_next(&mut input)
+            .unwrap_err();
+        assert!(error.is_cut());
+        assert_eq!(
+            error.message(),
+            "fold rule matched without consuming tokens"
+        );
     }
 
     #[test]
