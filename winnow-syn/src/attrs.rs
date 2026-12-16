@@ -10,7 +10,7 @@ use crate::grammar::{name, segments};
 pub use crate::lit::{unescape, unquote};
 use crate::tokens::{at, borrowed, eat, group, inside, next, parse_inside, Next, Tokens, P};
 use crate::{
-    token_vec, Angles, Delimiter, Group, Input, Literal, Result, SharedStr, Span, SpanError,
+    token_vec, Angles, Delimiter, Group, Ident, Input, Literal, Result, SharedStr, Span, SpanError,
     TokenStream, TokenTree,
 };
 use quote::ToTokens;
@@ -692,8 +692,35 @@ pub fn parse_attribute(tokens: TokenStream) -> Result<Attribute> {
 /// attribute grammar.
 pub fn doc_attribute(text: &str) -> Attribute {
     let literal = Literal::string(text);
-    parse_attribute(quote::quote!(#[doc = #literal]))
-        .expect("BUG: a generated doc attribute is valid")
+    let tokens = quote::quote!(#[doc = #literal]);
+    let doc = Ident::new("doc", Span::call_site());
+    let path_ast = AttrPath::from(doc.clone());
+    let meta = MetaItem {
+        path: path_ast.clone(),
+        kind: MetaKind::Value(std::iter::once(TokenTree::Literal(literal.clone())).collect()),
+        span: doc
+            .span()
+            .join(literal.span())
+            .unwrap_or_else(|| doc.span()),
+    };
+    let span = tokens
+        .clone()
+        .into_iter()
+        .next()
+        .map_or_else(Span::call_site, |token| token.span());
+    let close = match tokens.clone().into_iter().last() {
+        Some(TokenTree::Group(group)) => group.span_close(),
+        _ => Span::call_site(),
+    };
+    Attribute {
+        path: path_text(&path_ast),
+        meta: vec![meta],
+        tokens,
+        span,
+        args: None,
+        close,
+        path_ast,
+    }
 }
 
 /// Leading attributes as Rust allows them: one whose arguments are not meta entries, such as
