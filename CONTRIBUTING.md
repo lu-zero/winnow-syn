@@ -14,15 +14,14 @@ winnow-args derives. For each one, that means:
 - a smaller stripped dylib
 
 It has to hold in `dev`, `release` and fully optimized builds, against syn 3
-with only the features that the derive needs. An API that is easier to use is
-how people are persuaded to switch, but it does not excuse being bigger or
-slower.
+with only the features that the derive needs. An easier API helps people
+switch, but does not excuse being bigger or slower.
 
 We reimplement derives with winnow-syn for three reasons:
 
 - to find the syn features that winnow-syn does not have yet
 - to see how winnow-syn does in real use
-- to see how good its API is to use, and what it lacks
+- to see how good its API is, and what it lacks
 
 deser and winnow-args are only examples. When a port has to work around
 winnow-syn, first find out what winnow-syn lacks, and fix it there for every
