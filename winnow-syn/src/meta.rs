@@ -1064,43 +1064,32 @@ pub(crate) fn cfg_predicate_tokens(input: &mut Tokens<'_>) -> Result<CfgPredicat
     let span = span_of(input);
     if let Some(TokenTree::Ident(i)) = input.first() {
         let keyword = i.to_string();
-        if matches!(keyword.as_str(), "all" | "any" | "not") {
-            let mut probe = input.clone();
-            probe.next_token();
-            if let Some(TokenTree::Group(g)) = probe.first() {
-                if g.delimiter() == Delimiter::Parenthesis {
-                    let group = g.clone();
-                    let inner = token_vec(group.stream());
-                    let mut predicates = Vec::new();
-                    for range in comma_ranges(&inner) {
-                        let part = &inner[range];
-                        if part.is_empty() {
-                            continue;
-                        }
-                        let mut sub = Tokens::new(part);
-                        let pred = cfg_predicate_tokens(&mut sub)?;
-                        if !sub.is_empty() {
-                            return Err(SpanError::at(&sub, "end of cfg predicate"));
-                        }
-                        predicates.push(pred);
-                    }
-                    if keyword == "not" && predicates.len() != 1 {
-                        return Err(SpanError::at(&inner, "one predicate in `not(...)`"));
-                    }
-                    probe.next_token();
-                    *input = probe;
-                    let kind = match keyword.as_str() {
-                        "all" => CfgPredicateKind::All(predicates),
-                        "any" => CfgPredicateKind::Any(predicates),
-                        _ => CfgPredicateKind::Not(Box::new(predicates.remove(0))),
-                    };
-                    return Ok(CfgPredicate {
-                        kind,
-                        raw: consumed_tokens(start, input.peek_finish()),
-                        span,
-                    });
-                }
+        if matches!(keyword.as_str(), "all" | "any" | "not")
+            && matches!(input.get(1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis)
+        {
+            let Some(TokenTree::Group(group)) = input.get(1) else {
+                unreachable!()
+            };
+            let inner = token_vec(group.stream());
+            let mut sub = Tokens::new(&inner);
+            let predicates = cfg_predicate_list_tokens(&mut sub)?;
+            if keyword == "not" && predicates.len() != 1 {
+                return Err(SpanError::at(&inner, "one predicate in `not(...)`"));
             }
+            input.next_token();
+            input.next_token();
+            let kind = match keyword.as_str() {
+                "all" => CfgPredicateKind::All(predicates),
+                "any" => CfgPredicateKind::Any(predicates),
+                _ => CfgPredicateKind::Not(Box::new(
+                    predicates.into_iter().next().expect("one predicate"),
+                )),
+            };
+            return Ok(CfgPredicate {
+                kind,
+                raw: consumed_tokens(start, input.peek_finish()),
+                span,
+            });
         }
         let key = i.clone();
         let mut probe = input.clone();
@@ -1131,6 +1120,30 @@ pub(crate) fn cfg_predicate_tokens(input: &mut Tokens<'_>) -> Result<CfgPredicat
         raw,
         span,
     })
+}
+
+/// The predicates of an `all(...)` / `any(...)` / `not(...)`, separated by
+/// commas; empty entries are skipped as the old split left them.
+fn cfg_predicate_list_tokens(input: &mut Tokens<'_>) -> Result<Vec<CfgPredicate>> {
+    let mut predicates = Vec::new();
+    loop {
+        while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
+            input.next_token();
+        }
+        if input.is_empty() {
+            break;
+        }
+        predicates.push(cfg_predicate_tokens(input)?);
+        if input.is_empty() {
+            break;
+        }
+        if matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
+            input.next_token();
+        } else {
+            return Err(SpanError::at(input, "end of cfg predicate"));
+        }
+    }
+    Ok(predicates)
 }
 
 /// Parse a standalone predicate token stream, falling back to `Opaque` rather
@@ -1873,6 +1886,40 @@ mod tests {
         let values = cursor.parse_terminated(MetaValueCursor::next_str).unwrap();
         assert_eq!(values, ["first", "second"]);
         assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn cfg_lists_parse_in_place() {
+        let pred = parse_cfg_predicate("all(1 + 2, any(unix,), not(windows))".parse().unwrap());
+        let CfgPredicateKind::All(parts) = &pred.kind else {
+            panic!("expected all(...), got {:?}", pred.kind)
+        };
+        assert_eq!(parts.len(), 3);
+        assert!(matches!(parts[0].kind, CfgPredicateKind::Opaque));
+        assert_eq!(parts[0].raw.to_string(), "1 + 2");
+        assert!(matches!(&parts[1].kind, CfgPredicateKind::Any(inner) if inner.len() == 1));
+        assert!(matches!(&parts[2].kind, CfgPredicateKind::Not(_)));
+
+        let pred = parse_cfg_predicate("all(a,,b,)".parse().unwrap());
+        assert!(matches!(&pred.kind, CfgPredicateKind::All(parts) if parts.len() == 2));
+    }
+
+    #[test]
+    fn not_takes_exactly_one_predicate() {
+        let all = token_vec("not(a, b)".parse().unwrap());
+        let err = cfg_predicate_tokens(&mut Tokens::new(&all)).unwrap_err();
+        assert_eq!(err.expected, "one predicate in `not(...)`");
+        let Some(TokenTree::Group(group)) = all.get(1) else {
+            panic!("expected the argument group")
+        };
+        let first = group.stream().into_iter().next().unwrap();
+        assert!(crate::error::same_span(err.span, first.span()));
+
+        let all = token_vec("not()".parse().unwrap());
+        let err = cfg_predicate_tokens(&mut Tokens::new(&all)).unwrap_err();
+        assert_eq!(err.expected, "one predicate in `not(...)`");
+        assert!(err.at_end());
+        assert!(crate::error::same_span(err.span, Span::call_site()));
     }
 
     #[test]
