@@ -275,19 +275,33 @@ pub(crate) fn angle_inner_tokens<'t>(input: &mut Tokens<'t>) -> Result<(&'t [Tok
 
 /// The `<…>` at the head of `input`, `turbofish` if a `::` came before it.
 fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> {
-    let (inner, open_span) = angle_inner_tokens(input)?;
+    let open_span = match input.first() {
+        Some(tt) if is_punct(tt, '<') => tt.span(),
+        _ => return Err(SpanError::at(input, "`<`")),
+    };
+    input.next_token();
     let mut args = Vec::new();
-    let parts = comma_ranges(inner);
-    let last = parts.len().saturating_sub(1);
-    for (n, range) in parts.iter().enumerate() {
-        let part = &inner[range.clone()];
-        if part.is_empty() {
-            if n == last {
+    loop {
+        match input.first() {
+            Some(tt) if is_punct(tt, '>') => {
+                input.next_token();
                 break;
             }
-            return Err(SpanError::at(part, "generic argument"));
+            Some(tt) if is_punct(tt, ',') => {
+                return Err(SpanError::at(input, "generic argument"));
+            }
+            Some(_) => {}
+            None => return Err(SpanError::at(input, "`>`")),
         }
-        args.push(generic_arg(&Tokens::new(part))?);
+        args.push(generic_arg_tokens(input, true)?);
+        match input.first() {
+            Some(tt) if is_punct(tt, ',') => {
+                input.next_token();
+            }
+            Some(tt) if is_punct(tt, '>') => {}
+            None => return Err(SpanError::at(input, "`>`")),
+            _ => return Err(SpanError::at(input, "`,` or `>`")),
+        }
     }
     Ok(GenericArgs {
         args,
@@ -316,64 +330,158 @@ pub(crate) fn turbofish_tokens(input: &mut Tokens<'_>) -> Result<GenericArgs> {
 }
 
 fn generic_arg(part: &Tokens<'_>) -> Result<GenericArg> {
-    let tokens = &**part;
-    match tokens {
-        [TokenTree::Punct(q), TokenTree::Ident(name)] if q.as_char() == '\'' => {
-            return Ok(GenericArg::Lifetime(name.clone()));
-        }
-        // proc-macro2 lexes `_` as an identifier.
-        [TokenTree::Ident(i)] if i == "_" => return Ok(GenericArg::Infer(i.span())),
-        _ => {}
+    parse_all(part, |input| generic_arg_tokens(input, false))
+}
+
+fn generic_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Result<GenericArg> {
+    if matches!(&**input, [TokenTree::Punct(q), TokenTree::Ident(_), ..] if q.as_char() == '\'') {
+        input.next_token();
+        return Ok(GenericArg::Lifetime(crate::tokens::ident(input)?.clone()));
     }
-    if let Some(arg) = assoc_arg(part)? {
+    // proc-macro2 lexes `_` as an identifier.
+    if matches!(&**input, [TokenTree::Ident(i), rest @ ..] if i == "_" && ends_arg(rest, in_angle))
+    {
+        let Some(TokenTree::Ident(ident)) = input.next_token() else {
+            unreachable!()
+        };
+        return Ok(GenericArg::Infer(ident.span()));
+    }
+    if let Some(arg) = assoc_arg_tokens(input, in_angle)? {
         return Ok(arg);
     }
-    if let Some(c) = crate::const_arg::const_arg(tokens) {
-        return Ok(GenericArg::Const(c));
+    if let Some(arg) = const_arg_tokens(input, in_angle) {
+        return Ok(GenericArg::Const(arg));
     }
-    parse_all(tokens, ty_tokens).map(GenericArg::Type)
+    ty_tokens(input).map(GenericArg::Type)
+}
+
+/// Whether the argument ends here: at the end of the input, or before a
+/// separator when the caller is inside `<…>`.
+fn ends_arg(tokens: &[TokenTree], in_angle: bool) -> bool {
+    match tokens.first() {
+        None => true,
+        Some(tt) if in_angle => is_punct(tt, ',') || is_punct(tt, '>'),
+        Some(_) => false,
+    }
+}
+
+/// The tokens after a balanced `<…>` at the start of `tokens`.
+fn skip_angle(tokens: &[TokenTree]) -> Option<&[TokenTree]> {
+    let mut angles = crate::Angles::default();
+    for (index, tt) in tokens.iter().enumerate() {
+        angles.step(tt);
+        if index > 0 && angles.depth == 0 {
+            return Some(&tokens[index + 1..]);
+        }
+    }
+    None
 }
 
 /// `Item = u8` or `Item: Clone`, each with optional arguments of its own: `Assoc<T> = U`.
-fn assoc_arg(part: &Tokens<'_>) -> Result<Option<GenericArg>> {
-    let [TokenTree::Ident(ident), after @ ..] = &**part else {
+fn assoc_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Result<Option<GenericArg>> {
+    let Some(TokenTree::Ident(ident)) = input.first() else {
         return Ok(None);
     };
+    let ident = ident.clone();
     // Look past the `<…>` before parsing it: parsing it here and again as a type doubles the work at each level of nesting.
-    let mut past = Tokens::new(after);
-    if at_angle(&past) && crate::tokens::angle_args(&mut past).is_err() {
+    let rest = if at_angle(&input[1..]) {
+        match skip_angle(&input[1..]) {
+            Some(rest) => rest,
+            None => return Ok(None),
+        }
+    } else {
+        &input[1..]
+    };
+    let sep = match rest.first() {
+        Some(TokenTree::Punct(p)) if p.as_char() == '=' => '=',
+        // `Item::A` is a path.
+        Some(TokenTree::Punct(p))
+            if p.as_char() == ':' && !rest[1..].first().is_some_and(|tt| is_punct(tt, ':')) =>
+        {
+            ':'
+        }
+        _ => return Ok(None),
+    };
+    // An empty value is left to the type parser, which reports the `=`.
+    if sep == '=' && ends_arg(&rest[1..], in_angle) {
         return Ok(None);
     }
-    if !matches!(past.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=' || p.as_char() == ':')
-    {
-        return Ok(None);
-    }
-    let mut rest = Tokens::new(after);
-    let args = if at_angle(&rest) {
-        generic_args(&mut rest, false)?
+    input.next_token();
+    let args = if at_angle(input) {
+        generic_args(input, false)?
     } else {
         GenericArgs::default()
     };
-    match &*rest {
-        [TokenTree::Punct(eq), value @ ..] if eq.as_char() == '=' && !value.is_empty() => {
+    match input.first() {
+        Some(TokenTree::Punct(eq)) if eq.as_char() == '=' => {
+            let eq_span = eq.span();
+            input.next_token();
             Ok(Some(GenericArg::Binding(Binding {
-                ident: ident.clone(),
+                ident,
                 args,
-                eq_span: eq.span(),
-                value: parse_all(value, ty_tokens)?,
+                eq_span,
+                value: ty_tokens(input)?,
             })))
         }
         // `Item::A` is a path.
-        [TokenTree::Punct(colon), list @ ..]
-            if colon.as_char() == ':' && !list.first().is_some_and(|tt| is_punct(tt, ':')) =>
-        {
+        Some(TokenTree::Punct(colon)) if colon.as_char() == ':' => {
+            input.next_token();
             Ok(Some(GenericArg::Bound(AssocBound {
-                ident: ident.clone(),
+                ident,
                 args,
-                bounds: parse_all(list, bounds_after_colon_tokens)?,
+                bounds: bounds_after_colon_tokens(input)?,
             })))
         }
-        _ => Ok(None),
+        _ => unreachable!("the separator was looked ahead"),
+    }
+}
+
+/// A literal, `-` and a literal, `true`, `false` or a `{ … }` block that fills the argument.
+fn const_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Option<ConstArg> {
+    let tokens = &**input;
+    match tokens {
+        [TokenTree::Group(g), rest @ ..] if g.delimiter() == Delimiter::Brace => {
+            if !ends_arg(rest, in_angle) {
+                return None;
+            }
+            let arg = ConstArg::Block {
+                tokens: g.stream(),
+                span: g.span(),
+            };
+            input.next_token();
+            Some(arg)
+        }
+        [TokenTree::Literal(l), rest @ ..] => {
+            if !ends_arg(rest, in_angle) {
+                return None;
+            }
+            let arg = ConstArg::Lit(l.clone());
+            input.next_token();
+            Some(arg)
+        }
+        [TokenTree::Ident(i), rest @ ..] if i == "true" || i == "false" => {
+            if !ends_arg(rest, in_angle) {
+                return None;
+            }
+            let arg = ConstArg::Expr {
+                tokens: std::iter::once(TokenTree::Ident(i.clone())).collect(),
+                span: i.span(),
+            };
+            input.next_token();
+            Some(arg)
+        }
+        [TokenTree::Punct(p), TokenTree::Literal(_), rest @ ..] if p.as_char() == '-' => {
+            if !ends_arg(rest, in_angle) {
+                return None;
+            }
+            let arg = ConstArg::Expr {
+                tokens: tokens[..2].iter().cloned().collect(),
+                span: p.span(),
+            };
+            input.next_slice(2);
+            Some(arg)
+        }
+        _ => None,
     }
 }
 
@@ -622,6 +730,18 @@ mod tests {
         ] {
             assert!(parse_path(bad.parse().unwrap()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_braced_const_argument_ends_at_its_own_brace() {
+        let path = p("UInt<{ 1 > 0 }, u8,>");
+        assert!(matches!(
+            &path.segments[0].args.args[..],
+            [
+                GenericArg::Const(ConstArg::Block { .. }),
+                GenericArg::Type(_)
+            ]
+        ));
     }
 
     #[test]
