@@ -192,12 +192,11 @@ owned-token closures, no needless stream copies). What is left:
       clones are `Rc` bumps of tokens kept for the fallback, and the typed
       views (`pattern()`, `default_type()`, ...) parse on demand. The pattern
       view copied its slice a second time; it now parses it in place.
-- [ ] Optimized bon expansion is not below syn yet; [bench/RESULTS.md](../bench/RESULTS.md)
-      has the numbers. Splicing invisible groups lazily while parsing does not
-      remove the residual: `Tokens` is a slice over materialized
-      `TokenTree`s, and proc-macro2 gives a group's contents only as an owned
-      `TokenStream`. Iterating it copies the `Rc`-backed vector while the
-      group still holds a reference, so every boundary materializes once.
-      Splicing during parsing would move that copy, not remove it, and
-      attribute groups must stay opaque, so no single helper can own the
-      invariant.
+- [~] Optimized bon expansion is not below syn yet; [bench/RESULTS.md](../bench/RESULTS.md)
+      has the numbers. A spike of syn's flat token buffer (2026-12-16) removed
+      nothing measurable: 3,317.31M vs 3,317.50M instructions for the
+      attribute prefix, and converting every attribute was +29.6M. The profile
+      puts the residual in emission (`quote` -> `Group::new` ->
+      `DeferredTokenStream::evaluate_now` -> `ts_concat_trees`), not input
+      decoding. A full flat migration (197 signatures, 234 `&mut Tokens`, 51
+      `.stream()` sites, a breaking `Attribute::args`) is not worth it for that.
