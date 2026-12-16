@@ -436,12 +436,33 @@ fn tokens_of(parts: &[TokenTree]) -> TokenStream {
     out
 }
 
+/// Depth of `<…>`, where the `>` of `->` closes nothing.
+#[derive(Default)]
+struct AngleDepth {
+    depth: isize,
+    prev_dash: bool,
+}
+
+impl AngleDepth {
+    fn step(&mut self, tt: &TokenTree) {
+        if let TokenTree::Punct(p) = tt {
+            match p.as_char() {
+                '<' => self.depth += 1,
+                '>' if !self.prev_dash && self.depth > 0 => self.depth -= 1,
+                _ => {}
+            }
+            self.prev_dash = p.as_char() == '-';
+        } else {
+            self.prev_dash = false;
+        }
+    }
+}
+
 /// Consume tokens until one of `stops` appears at top level (outside groups
 /// and angle brackets).  The `>` in `->` does not close an angle.
 fn take_until(input: &mut Tokens<'_>, stops: &[char]) -> TokenStream {
     let mut out = TokenStream::new();
-    let mut angles = 0isize;
-    let mut prev_dash = false;
+    let mut angles = AngleDepth::default();
     while let Some(tt) = input.peek_token() {
         if let TokenTree::Punct(p) = tt {
             let c = p.as_char();
@@ -454,18 +475,11 @@ fn take_until(input: &mut Tokens<'_>, stops: &[char]) -> TokenStream {
                 input.next_slice(2);
                 continue;
             }
-            if angles == 0 && stops.contains(&c) {
+            if angles.depth == 0 && stops.contains(&c) {
                 break;
             }
-            match c {
-                '<' => angles += 1,
-                '>' if !prev_dash && angles > 0 => angles -= 1,
-                _ => {}
-            }
-            prev_dash = c == '-';
-        } else {
-            prev_dash = false;
         }
+        angles.step(tt);
         out.extend(std::iter::once(input[0].clone()));
         input.next_token();
     }
@@ -475,16 +489,15 @@ fn take_until(input: &mut Tokens<'_>, stops: &[char]) -> TokenStream {
 /// Find a top-level single `:` (skipping `::` and angle-bracketed colons),
 /// before the next top-level comma.
 fn find_colon(tokens: &[TokenTree]) -> Option<usize> {
-    let mut angles = 0isize;
-    let mut prev_dash = false;
+    let mut angles = AngleDepth::default();
     let mut i = 0;
     while i < tokens.len() {
         if let TokenTree::Punct(p) = &tokens[i] {
             let c = p.as_char();
-            if angles == 0 && c == ',' {
+            if angles.depth == 0 && c == ',' {
                 return None;
             }
-            if c == ':' && angles == 0 {
+            if c == ':' && angles.depth == 0 {
                 // A `::` starts with a joint `:`; in `S: ::a::B` the lone `:` comes first.
                 if p.spacing() == proc_macro2::Spacing::Joint
                     && tokens.get(i + 1).is_some_and(|tt| is_punct(tt, ':'))
@@ -494,15 +507,8 @@ fn find_colon(tokens: &[TokenTree]) -> Option<usize> {
                 }
                 return Some(i);
             }
-            match c {
-                '<' => angles += 1,
-                '>' if !prev_dash && angles > 0 => angles -= 1,
-                _ => {}
-            }
-            prev_dash = c == '-';
-        } else {
-            prev_dash = false;
         }
+        angles.step(&tokens[i]);
         i += 1;
     }
     None
@@ -750,23 +756,14 @@ fn where_predicates_ext_tokens(input: &mut Tokens<'_>) -> Result<Vec<PredicateEx
 
 /// Skips to the next top-level comma, leaving it in the input.
 fn skip_to_comma(input: &mut Tokens<'_>) {
-    let mut angles = 0isize;
-    let mut prev_dash = false;
+    let mut angles = AngleDepth::default();
     while let Some(tt) = input.first() {
         if let TokenTree::Punct(p) = tt {
-            let c = p.as_char();
-            if angles == 0 && c == ',' {
+            if angles.depth == 0 && p.as_char() == ',' {
                 break;
             }
-            match c {
-                '<' => angles += 1,
-                '>' if !prev_dash && angles > 0 => angles -= 1,
-                _ => {}
-            }
-            prev_dash = c == '-';
-        } else {
-            prev_dash = false;
         }
+        angles.step(tt);
         input.next_token();
     }
 }
@@ -1254,5 +1251,44 @@ mod tests {
         let clause =
             parse_where_clause(crate::test_support::invisible("where T: Clone, U: Send")).unwrap();
         assert_eq!(clause.predicates.len(), 2);
+    }
+
+    #[test]
+    fn angle_depth_is_shared_by_the_scans() {
+        let depth = |source: &str| {
+            let mut angles = AngleDepth::default();
+            for tt in token_vec(source.parse().unwrap()) {
+                angles.step(&tt);
+            }
+            angles.depth
+        };
+        assert_eq!(depth("Fn() -> u8"), 0);
+        assert_eq!(depth("Vec<Fn() -> u8>"), 0);
+        assert_eq!(depth("Vec<T"), 1);
+        // Every `<` opens, even after a literal: this scan is no comparison.
+        assert_eq!(depth("a < b"), 1);
+
+        let stop = |source: &str, stops: &[char]| {
+            take_until(&mut Tokens::new(&token_vec(source.parse().unwrap())), stops).to_string()
+        };
+        assert_eq!(stop("Fn() -> u8, T", &[',']), "Fn () -> u8");
+        assert_eq!(stop("Vec<Fn() -> u8>, T", &[',']), "Vec < Fn () -> u8 >");
+        // An unbalanced `<` keeps the comma inside the angle.
+        assert_eq!(stop("Vec<T, U", &[',']), "Vec < T , U");
+
+        let colon = |source: &str| find_colon(&token_vec(source.parse().unwrap()));
+        assert_eq!(colon("T: Fn() -> u8"), Some(1));
+        assert_eq!(colon("T<A, B>: C"), Some(6));
+        assert_eq!(colon("T, U: V"), None);
+
+        let skip = |source: &str| {
+            let all = token_vec(source.parse().unwrap());
+            let mut input = Tokens::new(&all);
+            skip_to_comma(&mut input);
+            input.peek_finish().len()
+        };
+        assert_eq!(skip("Fn() -> u8, T"), 2);
+        assert_eq!(skip("A<B, C>, D"), 2);
+        assert_eq!(skip("Vec<T, U"), 0);
     }
 }
