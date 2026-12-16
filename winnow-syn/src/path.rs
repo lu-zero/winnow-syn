@@ -42,6 +42,8 @@ pub struct PathSegment {
 }
 
 /// The `<...>` of a segment, an associated binding or a bound.
+///
+/// `bracketed == open_span.is_some()`, and `turbofish` implies `bracketed`.
 #[derive(Debug, Clone, Default)]
 pub struct GenericArgs {
     /// The arguments, in order.
@@ -631,6 +633,26 @@ mod tests {
         assert!(args.bracketed && args.turbofish && args.args.len() == 1);
         let args = &p("f::<>").segments[0].args;
         assert!(args.bracketed && args.turbofish && args.is_empty());
+    }
+
+    #[test]
+    fn generic_args_flags_round_trip() {
+        use quote::ToTokens;
+
+        for (src, emitted, bracketed, turbofish) in [
+            ("Vec", "Vec", false, false),
+            ("Vec<>", "Vec < >", true, false),
+            ("Vec::<>", "Vec :: < >", true, true),
+            ("Vec<T>", "Vec < T >", true, false),
+            ("Vec::<T>", "Vec :: < T >", true, true),
+        ] {
+            let path = p(src);
+            let args = &path.segments[0].args;
+            assert_eq!(args.bracketed, bracketed, "{src}");
+            assert_eq!(args.turbofish, turbofish, "{src}");
+            assert_eq!(args.open_span.is_some(), bracketed, "{src}");
+            assert_eq!(path.to_token_stream().to_string(), emitted, "{src}");
+        }
     }
 
     #[test]
