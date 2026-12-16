@@ -768,24 +768,22 @@ pub(crate) fn nested_meta_tokens(input: &mut Tokens<'_>) -> Result<NestedMeta> {
         let group = group.clone();
         input.next_token();
         let inner = token_vec(group.stream());
+        // The cascade: a bound predicate wins over a meta list, and a meta
+        // list that is not consumed fully falls back to an opaque group.
         #[cfg(feature = "generics")]
-        let mut bound_predicates = None;
-        #[cfg(feature = "generics")]
-        {
+        let bound_predicates =
             if path.is("bound") || path.is("serialize_bound") || path.is("deserialize_bound") {
                 let mut sub = Tokens::new(&inner);
-                if let Ok(predicates) = crate::generics::where_predicates_tokens(&mut sub) {
-                    if sub.is_empty() && !predicates.is_empty() {
-                        bound_predicates = Some(predicates);
-                    }
-                }
-            }
-        }
+                crate::generics::where_predicates_tokens(&mut sub)
+                    .ok()
+                    .filter(|predicates| sub.is_empty() && !predicates.is_empty())
+            } else {
+                None
+            };
         #[cfg(feature = "generics")]
-        let kind = if let Some(predicates) = bound_predicates {
-            NestedMetaKind::WherePredicates(predicates)
-        } else {
-            nested_meta_list_kind(&Tokens::new(&inner), &group)
+        let kind = match bound_predicates {
+            Some(predicates) => NestedMetaKind::WherePredicates(predicates),
+            None => nested_meta_list_kind(&Tokens::new(&inner), &group),
         };
         #[cfg(not(feature = "generics"))]
         let kind = nested_meta_list_kind(&Tokens::new(&inner), &group);
@@ -1723,6 +1721,10 @@ mod tests {
         // but is still inspectable on demand.
         assert!(items[2].where_predicates().is_none());
         assert!(items[2].as_where_predicates().is_none());
+        // A `bound` path that is not a where list falls through to the meta list.
+        let bound_list = list("bound(a, b)").remove(0);
+        assert!(bound_list.where_predicates().is_none());
+        assert!(matches!(bound_list.kind, NestedMetaKind::List(_)));
     }
 
     #[test]
