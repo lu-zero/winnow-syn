@@ -166,7 +166,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         }
     }
     let group_name = group_name.unwrap_or_else(|| Case::Kebab.apply(&ident.to_string()));
-    let identity = common::filed(input);
+    let filed = common::filed(input);
+    let identity = crate::spec::identity(input.ident.span(), &filed);
+    let spec_on = crate::spec::enabled();
+    let mut spec_items = Vec::new();
+    let mut spec_checks = Vec::new();
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut members = Vec::new();
     let mut displays = Vec::new();
@@ -293,6 +297,23 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             }
             None => (quote!(&[]), quote!(::winnow_args::complete::Hint::Nothing)),
         };
+        if spec_on {
+            let value_ty = payload.as_ref();
+            spec_checks.extend(crate::spec::spec_check(&input.generics, value_ty, None));
+            spec_items.push(crate::spec::ItemDoc {
+                short,
+                long: longs.first().cloned(),
+                aliases: alias.clone(),
+                visible_aliases: visible.clone(),
+                value_name: takes_value
+                    .then(|| value_name.clone().unwrap_or_else(|| "VALUE".to_owned())),
+                help: about.clone(),
+                long_help: long_about.clone(),
+                hide,
+                choices_ty: value_ty.and_then(crate::spec::type_path),
+                ..crate::spec::ItemDoc::default()
+            });
+        }
         items.push(quote! {
             ::winnow_args::help::Item {
                 short: #short_lit,
@@ -347,7 +368,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         ));
     }
     let name_lit = lit_str(&group_name);
+    if spec_on {
+        crate::spec::write_group(input.ident.span(), &filed, &spec_items)?;
+    }
     Ok(quote! {
+        #(#spec_checks)*
         impl ::winnow_args::ArgGroup for #ident {
             const NAME: &'static str = #name_lit;
             const SPEC: &'static str = #identity;

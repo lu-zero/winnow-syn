@@ -261,6 +261,13 @@ enum Admonition {
 }
 
 impl Admonition {
+    fn name(self) -> &'static str {
+        match self {
+            Admonition::Note => "note",
+            Admonition::Warning => "warning",
+        }
+    }
+
     fn tokens(self) -> TokenStream2 {
         match self {
             Admonition::Note => quote!(::winnow_args::help::AdmonitionKind::Note),
@@ -512,6 +519,11 @@ struct Field {
     help: String,
     long_help: String,
     heading: Option<String>,
+    surface: Option<String>,
+    available_if: Vec<String>,
+    effect: Option<String>,
+    /// `spec = "Name"`: the name the pages file this type's value under.
+    spec: Option<String>,
     hide: bool,
     value_name: Option<String>,
     hint: Option<String>,
@@ -1327,6 +1339,118 @@ fn filed(input: &DeriveInput) -> String {
     common::filed(input)
 }
 
+/// The name a field's value type is filed under: its `spec`, or the type's own.
+fn choices_name(stated: Option<&String>, ty: &Type) -> Option<String> {
+    stated.cloned().or_else(|| crate::spec::type_path(ty))
+}
+
+/// The name the value type's choices are looked for under.
+fn choices_link(field: &Field) -> Option<String> {
+    choices_name(field.spec.as_ref(), &value_type(field)?)
+}
+
+/// A documentation build fails where the choices stated on a field are not
+/// those of its type, so that a list written twice cannot drift.
+fn spec_check_stated(
+    generics: &winnow_syn::generics::Generics,
+    field: &Field,
+) -> Option<TokenStream2> {
+    let stated = field.choices.as_ref()?;
+    let ty = value_type(field).filter(|_| generics.params.is_empty())?;
+    Some(quote::quote_spanned! {ty.span()=>
+        const _: () = ::core::assert!(
+            ::winnow_args::__private::stated_choices::<#ty>(&[#(#stated),*]),
+            "the choices stated on this field are not those of its type, in number, spelling or order",
+        );
+    })
+}
+
+/// One item of a fragment, from the field's parsed options.
+fn spec_item(field: &Field) -> Result<crate::spec::ItemDoc> {
+    let longs = field.longs();
+    let keywords = if field.keywords {
+        match &field.kind {
+            Kind::Required(ty) => Some(crate::spec::spec_type(field.spec.clone(), ty)?),
+            _ => return Err(err(field.ident.span(), "`keywords` needs a named type")),
+        }
+    } else {
+        None
+    };
+    let required = (matches!(field.kind, Kind::Required(_))
+        && field.defaults.is_empty()
+        && field.default_fn.is_none()
+        && field.env.is_none()
+        && field.default_from.is_none()
+        && !field.keywords)
+        || field.required;
+    Ok(crate::spec::ItemDoc {
+        short: field.short(),
+        more_shorts: field.short_aliases.clone(),
+        plus: field.plus,
+        long: longs.first().map(|name| (*name).to_owned()),
+        aliases: longs
+            .iter()
+            .skip(1)
+            .map(|name| (*name).to_owned())
+            .collect(),
+        visible_aliases: field.visible_aliases.clone(),
+        value_names: field.value_names.clone(),
+        negate: field.negate.clone(),
+        value_name: if field.is_positional() {
+            Some(field.display())
+        } else {
+            field.value_name.clone()
+        },
+        help: field.help.clone(),
+        long_help: field.long_help.clone(),
+        heading: field.heading.clone(),
+        surface: field.surface.clone(),
+        available_if: field.available_if.clone(),
+        hide: field.hide,
+        positional: field.is_positional(),
+        required,
+        multiple: field.multiple(),
+        trailing: field.double_dash() == DoubleDash::Required,
+        default: field.shown_default(),
+        env: field.shown_env().map(str::to_owned),
+        choices: field.choices.clone().unwrap_or_default(),
+        choice_help: field.choice_help.clone(),
+        hide_choices: field.hide_choices,
+        choices_open: field.choices_open,
+        env_fallback: field.env_fallback.clone(),
+        deprecated_env: field.deprecated_env.clone(),
+        deprecated: field.deprecation.as_ref().map(|doc| {
+            (
+                doc.message.text.clone(),
+                doc.warn_at.clone(),
+                doc.remove_at.clone(),
+            )
+        }),
+        no_flag: field.no_flag,
+        choices_ty: if field.arg_group.is_some() {
+            None
+        } else {
+            choices_link(field)
+        },
+        require_equals: field.require_equals,
+        global: field.is_global(),
+        optional_value: field.optional_value(),
+        values: field.values,
+        more_values: field.values_max.is_some(),
+        two_dashes: field.two_dashes,
+        prefix: field.prefix,
+        stop_flags: field.stop_flags,
+        keywords,
+        admonitions: field
+            .admonitions
+            .iter()
+            .map(|(kind, said)| [kind.name().to_owned(), said.page("")])
+            .filter(|[_, text]| !text.is_empty())
+            .collect(),
+        effect: field.effect.clone(),
+    })
+}
+
 struct Group {
     name: String,
     required: bool,
@@ -1369,6 +1493,10 @@ struct StructOptions {
     surface: Option<String>,
     available_if: Vec<String>,
     examples: Vec<[String; 3]>,
+    /// Each a form the command's output takes, for the pages.
+    outputs: Vec<crate::spec::OutputDoc>,
+    /// Each a status and what it means, for the pages.
+    exit_codes: Vec<(u8, String)>,
     /// Each an environment variable the command documents but no flag reads.
     env_vars: Vec<EnvDoc>,
     effect: Option<String>,
@@ -1605,26 +1733,48 @@ fn group_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<Group> {
 
 /// `output("name", default, framing = …, help = …)`: only documentation builds read it, but its
 /// keys are checked.
-fn output_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
+fn output_option(
+    input: &mut Tokens<'_>,
+    key: Span,
+    outputs: &mut Vec<crate::spec::OutputDoc>,
+) -> grammar::Parsed<()> {
     needs_group(input, key, "expected `output(\"name\", ...)`")?;
     let expected = "expected `default`, `framing` or `help`";
-    parens(move |input: &mut Tokens<'_>| {
+    let mut output = crate::spec::OutputDoc {
+        name: String::new(),
+        default: false,
+        framing: String::new(),
+        help: String::new(),
+    };
+    parens(|input: &mut Tokens<'_>| {
         if !input.is_empty() {
-            item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+            output.name = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
         }
         while P(',').parse_next(input).is_ok() && !input.is_empty() {
             let at = input[0].span();
             let name = grammar::ident
                 .parse_next(input)
                 .or_else(|_| grammar::fail(at, expected))?;
-            if !["default", "framing", "help"].iter().any(|k| name == k) {
+            if name == "default" {
+                output.default = true;
+                continue;
+            }
+            if !["framing", "help"].iter().any(|k| name == k) {
                 return grammar::fail(name.span(), expected);
             }
-            skip_value(input)?;
+            P('=').parse_next(input)?;
+            let value = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+            if name == "framing" {
+                output.framing = value;
+            } else {
+                output.help = value;
+            }
         }
         Ok(())
     })
-    .parse_next(input)
+    .parse_next(input)?;
+    outputs.push(output);
+    Ok(())
 }
 
 const ENV_OPTIONS: &str = "expected `help`, `long_help`, `default_note`, `deprecated`, \
@@ -1696,17 +1846,24 @@ fn env_doc(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<EnvDoc> {
 }
 
 /// `exit_code(n, "meaning")`: checked, and read only by documentation builds.
-fn exit_code_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<()> {
+fn exit_code_option(
+    input: &mut Tokens<'_>,
+    key: Span,
+    exit_codes: &mut Vec<(u8, String)>,
+) -> grammar::Parsed<()> {
     needs_group(input, key, "expected `exit_code(n, \"meaning\")`")?;
     parens(move |input: &mut Tokens<'_>| {
         if input.is_empty() {
             return grammar::fail(key, "expected a number");
         }
-        item_or("expected a number", grammar::usize_lit).parse_next(input)?;
+        let code = item_or("expected a number", grammar::usize_lit).parse_next(input)? as u8;
+        let mut help = String::new();
         if P(',').parse_next(input).is_ok() && !input.is_empty() {
-            item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+            help = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
         }
-        grammar::skip_rest(input)
+        grammar::skip_rest(input)?;
+        exit_codes.push((code, help));
+        Ok(())
     })
     .parse_next(input)
 }
@@ -1852,9 +2009,9 @@ fn struct_option(input: &mut Tokens<'_>, o: &mut StructOptions) -> grammar::Pars
     } else if is("usage") {
         o.usage = said(k).parse_next(input)?;
     } else if is("output") {
-        output_option(input, k)?;
+        output_option(input, k, &mut o.outputs)?;
     } else if is("exit_code") {
-        exit_code_option(input, k)?;
+        exit_code_option(input, k, &mut o.exit_codes)?;
     } else if is("group") {
         o.groups.push(group_option(input, k)?);
     } else if is("env") {
@@ -2987,6 +3144,10 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         long_help: long_help.or_else(|| help.clone()).unwrap_or(doc_long_help),
         help: help.unwrap_or(doc_help),
         heading,
+        surface,
+        available_if,
+        effect,
+        spec,
         hide,
         value_name: if tristate { None } else { flag_value_name },
         hint,
@@ -4315,11 +4476,28 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
     let verbatim = common::flag(&input.attrs, "verbatim_doc_comment");
     let (doc_about, doc_long_about) = docs(&input.attrs, verbatim)?;
+    // The pages keep the doc comment where help shows a constant.
+    let about_text = options
+        .about
+        .as_ref()
+        .map_or_else(|| doc_about.clone(), |s| s.page(&doc_about));
+    let long_about_text = options
+        .long_about
+        .as_ref()
+        .map_or_else(|| doc_long_about.clone(), |s| s.page(&doc_long_about));
     let about = options.about.map_or_else(|| text(&doc_about), |s| s.help());
     let long_about = options
         .long_about
         .map_or_else(|| text(&doc_long_about), |s| s.help());
+    let (after_text, after_long_text) = (
+        options.after_help.page(""),
+        options.after_long_help.page(""),
+    );
     let (after_help, after_long_help) = (options.after_help.help(), options.after_long_help.help());
+    let (before_text, before_long_text) = (
+        options.before_help.page(""),
+        options.before_long_help.page(""),
+    );
     let (before_help, before_long_help) =
         (options.before_help.help(), options.before_long_help.help());
     let usage_text = options.usage.page("");
@@ -6495,7 +6673,131 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         (false, Some(default)) => Some(quote!(const SIGNED_FIRST: bool = #default;)),
         (false, None) => None,
     };
-    let identity = filed(input);
+    let filed = filed(input);
+    let identity = crate::spec::identity(input.ident.span(), &filed);
+    if crate::spec::enabled() {
+        spec_checks.extend(
+            fields
+                .iter()
+                .filter(|field| field.arg_group.is_none())
+                .filter_map(|field| {
+                    crate::spec::spec_check(
+                        &input.generics,
+                        value_type(field)
+                            .filter(|_| field.choices.is_none())
+                            .as_ref(),
+                        field.spec.as_ref(),
+                    )
+                    .or_else(|| spec_check_stated(&input.generics, field))
+                }),
+        );
+        // The name stated on a `flatten` or `sequence` field, which `field`
+        // does not read.
+        let stated = |ident: &Ident| -> Result<Option<String>> {
+            let Some(field) = named.iter().find(|f| f.ident.as_ref() == Some(ident)) else {
+                return Ok(None);
+            };
+            spec_name(&field.attrs)
+        };
+        let mut link = |kind: TokenStream2, stated: Option<String>, ty: &Type| -> Result<String> {
+            let name = crate::spec::spec_type(stated, ty)?;
+            spec_checks.extend(crate::spec::spec_filed(&input.generics, kind, ty, &name));
+            Ok(name)
+        };
+        for field in fields.iter().filter(|field| field.keywords) {
+            if let Kind::Required(ty) = &field.kind {
+                link(quote!(Args), field.spec.clone(), ty)?;
+            }
+        }
+        let mut items = Vec::new();
+        let mut groups = Vec::new();
+        for field in in_help_order(&fields) {
+            if matches!(field.role, Role::Subcommand) {
+                continue;
+            }
+            if let Some(ty) = &field.arg_group {
+                // Its members go after the own items, as in help.
+                groups.push(link(quote!(ArgGroup), field.spec.clone(), ty)?);
+                continue;
+            }
+            items.push(spec_item(field)?);
+        }
+        let flatten = flattens
+            .iter()
+            .map(|(ident, ty)| {
+                let stated = stated(ident)?;
+                link(quote!(Args), stated, ty)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let sequence = sequence
+            .as_ref()
+            .map(|(ident, ty)| {
+                let stated = stated(ident)?;
+                link(quote!(Occurrence), stated, ty)
+            })
+            .transpose()?;
+        let subcommand = subcommand
+            .map(|field| {
+                link(
+                    quote!(Subcommand),
+                    field.spec.clone(),
+                    &subcommand_type(field),
+                )
+            })
+            .transpose()?;
+        crate::spec::write_args(
+            input.ident.span(),
+            &crate::spec::ArgsDoc {
+                ident: filed.clone(),
+                name: options.name.clone(),
+                about: about_text,
+                long_about: long_about_text,
+                after_help: after_text,
+                after_long_help: after_long_text,
+                before_help: before_text,
+                before_long_help: before_long_text,
+                usage: usage_text,
+                surface: options.surface.clone(),
+                available_if: options.available_if.clone(),
+                package_version: with_version.then(|| options.version_text.clone()),
+                author: options.author.clone(),
+                items,
+                flatten,
+                groups,
+                sequence,
+                subcommand,
+                subcommand_required,
+                help_flag,
+                help_short: help_short_flag,
+                brief_help: options.brief_help,
+                long_only: options.long_only,
+                unknown_flags_value: options.unknown_flags_value,
+                multicall: options.multicall,
+                default_subcommand: options.default_subcommand.clone(),
+                examples: options.examples.clone(),
+                headings: options.headings.clone(),
+                effect: options.effect.clone(),
+                outputs: options.outputs.clone(),
+                exit_codes: options.exit_codes.clone(),
+                env_vars: options
+                    .env_vars
+                    .iter()
+                    .map(|env| crate::spec::EnvDoc {
+                        name: env.name.clone(),
+                        help: env.help.clone(),
+                        long_help: env.long_help.clone(),
+                        default_note: env.default_note.clone(),
+                        deprecated: env.deprecated.clone(),
+                        hide: env.hide,
+                        in_short_help: env.in_short_help,
+                        choices: env.choices.clone(),
+                        choice_help: env.choice_help.clone(),
+                        hide_choices: env.hide_choices,
+                    })
+                    .collect(),
+            },
+        )?;
+    }
     let options_name = &options.name;
     let options_default_subcommand_flags = options.default_subcommand_flags;
     let options_default_subcommand_help = options.default_subcommand_help;

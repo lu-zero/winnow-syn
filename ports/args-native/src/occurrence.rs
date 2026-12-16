@@ -41,6 +41,9 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let mut seen: HashMap<String, winnow_syn::Ident> = HashMap::new();
     let mut help_items: Vec<TokenStream2> = Vec::new();
     let (mut enum_hyphen_values, mut enum_keep_equals) = (false, false);
+    let spec_on = crate::spec::enabled();
+    let mut spec_rows = Vec::new();
+    let mut spec_checks = Vec::new();
 
     // Options on the enum are defaults for every value-taking variant.
     for raw in raw_options(&input.attrs)? {
@@ -69,6 +72,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let mut keep_equals = enum_keep_equals;
         let mut detached_only = false;
         let (mut skip, mut is_unknown, mut is_bundle) = (false, false, false);
+        let mut stated: Option<String> = None;
 
         for raw in raw_options(&variant.attrs)? {
             let item = &raw;
@@ -127,7 +131,19 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                             .ok_or_else(|| meta_error(item, "expected a string literal"))?,
                     );
                 }
-                "spec" | "skip_spec" | "verbatim_doc_comment" => {}
+                "spec" => {
+                    let text = item
+                        .str_value()
+                        .ok_or_else(|| meta_error(item, "expected a string literal"))?;
+                    if text.is_empty() || text.contains(['/', '\\', ':', '.']) {
+                        return Err(meta_error(
+                            item,
+                            "`spec` is a name as a type's is: a file is named after it",
+                        ));
+                    }
+                    stated = Some(text);
+                }
+                "skip_spec" | "verbatim_doc_comment" => {}
                 _ => {
                     return Err(meta_error(
                             item,
@@ -219,6 +235,21 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     false,
                     false,
                 )?);
+                if spec_on {
+                    spec_checks.extend(crate::spec::spec_check(
+                        &input.generics,
+                        Some(ty),
+                        stated.as_ref(),
+                    ));
+                    spec_rows.push(occurrence_spec(
+                        variant,
+                        crate::spec::ItemDoc {
+                            value_name: Some(name.clone()),
+                            choices_ty: stated.clone().or_else(|| crate::spec::type_path(ty)),
+                            ..crate::spec::ItemDoc::default()
+                        },
+                    )?);
+                }
             }
             let value = wrap(
                 quote!(__word.convert::<#ty_tokens>(#name)?),
@@ -287,6 +318,34 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             require_equals,
             default_missing.is_some(),
         )?);
+        if spec_on {
+            let value_ty = takes.map(|ty| spanned.or(optional).unwrap_or(ty));
+            spec_checks.extend(crate::spec::spec_check(
+                &input.generics,
+                value_ty,
+                stated.as_ref(),
+            ));
+            spec_rows.push(occurrence_spec(
+                variant,
+                crate::spec::ItemDoc {
+                    short,
+                    plus,
+                    long: longs.first().cloned(),
+                    aliases: longs.iter().skip(1).cloned().collect(),
+                    visible_aliases: visible.clone(),
+                    value_name: value_ty
+                        .as_ref()
+                        .map(|_| value_name.clone().unwrap_or_else(|| "VALUE".to_owned())),
+                    choices_ty: value_ty
+                        .and_then(|ty| stated.clone().or_else(|| crate::spec::type_path(ty))),
+                    require_equals,
+                    optional_value: default_missing.is_some(),
+                    two_dashes,
+                    prefix,
+                    ..crate::spec::ItemDoc::default()
+                },
+            )?);
+        }
         // `true` for `-x` (or a long name), `false` for `+x`.
         let sign_of = (sign != Sign::None).then(|| {
             quote!(let __sign = !matches!(__arg, ::winnow_args::Arg::Short(__flag) if __flag.plus);)
@@ -463,10 +522,15 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     });
     let is_long = matches_name(&single_dash);
     let name = &input.ident;
-    let identity = unraw(&common::filed(input)).to_owned();
+    let filed = common::filed(input);
+    let identity = crate::spec::identity(input.ident.span(), &filed);
+    if spec_on {
+        crate::spec::write_occurrence(input.ident.span(), &filed, &spec_rows)?;
+    }
     let (impl_generics, ty_generics, where_clause) = common::split_for_impl(&input.generics);
 
     Ok(quote! {
+        #(#spec_checks)*
         #[automatically_derived]
         impl #impl_generics ::winnow_args::Occurrence for #name #ty_generics #where_clause {
             const SPEC: &'static str = #identity;
@@ -603,6 +667,19 @@ fn occurrence_item(
 
 /// A help item's `choice_help`: `None` unless a choice is described, and always
 /// without the `help-text` feature, so most items cost no relocation.
+/// A variant's help and doc, read into its spec row.
+fn occurrence_spec(
+    variant: &Variant,
+    mut item: crate::spec::ItemDoc,
+) -> Result<crate::spec::ItemDoc> {
+    let (help, long_help) = docs(&variant.attrs);
+    item.help = help;
+    item.long_help = long_help;
+    item.positional = item.short.is_none() && item.long.is_none();
+    item.multiple = item.positional;
+    Ok(item)
+}
+
 fn choice_help_fn(
     written: &[String],
     declared: Option<&[String]>,

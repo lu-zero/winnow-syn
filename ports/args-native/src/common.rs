@@ -175,7 +175,7 @@ pub fn filed(input: &DeriveInput) -> String {
         .and_then(|raw| raw.str_value())
     {
         Some(name) => name,
-        None => input.ident.to_string(),
+        None => winnow_syn::emit::unraw(&input.ident.to_string()).to_owned(),
     }
 }
 

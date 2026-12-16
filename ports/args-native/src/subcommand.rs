@@ -63,6 +63,8 @@ struct Info {
     about_constant: Option<TokenStream2>,
     deprecation: Option<Deprecation>,
     stated_spec: Option<String>,
+    surface: Option<String>,
+    available_if: Vec<String>,
 }
 
 /// A deprecated subcommand, as its command and warning are built.
@@ -290,6 +292,8 @@ fn variant_names(
     let mut about_constant = None;
     let mut deprecation = None;
     let mut stated_spec = None;
+    let mut surface = None;
+    let mut available_if = Vec::new();
     for raw in raw_options(&variant.attrs)? {
         if deprecation_option(&raw, &mut deprecation)? {
             continue;
@@ -308,10 +312,12 @@ fn variant_names(
                 (_, Some(text)) => help = Some(text),
                 (tokens, None) => about_constant = Some(tokens),
             }
-        } else if key.is("long_help") || (key.is("surface") && !named) {
+        } else if key.is("long_help") {
             str_literal(&raw)?;
+        } else if key.is("surface") && !named {
+            surface = Some(str_literal(&raw)?);
         } else if key.is("available_if") && !named {
-            aliases(&raw)?;
+            available_if.extend(aliases(&raw)?);
         } else if key.is("verbatim_doc_comment") && !holds_type {
         } else if key.is("spec") {
             stated_spec = Some(spec_item(&raw)?);
@@ -361,6 +367,8 @@ fn variant_names(
         about_constant,
         deprecation,
         stated_spec,
+        surface,
+        available_if,
     })
 }
 
@@ -606,7 +614,10 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let mut structs = Vec::new();
     let mut external: Option<(Ident, Type)> = None;
     let filed = filed(input)?;
-    let identity = filed.clone();
+    let identity = crate::spec::identity(input.ident.span(), &filed);
+    let spec_on = crate::spec::enabled();
+    let mut spec_variants = Vec::new();
+    let mut spec_checks = Vec::new();
 
     for variant in data {
         let ident = &variant.ident;
@@ -629,6 +640,9 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
             Fields::Named(_) => Some(variant_struct(input, variant, &info, &filed)?),
             _ => None,
         };
+        let fields_of_stated = fields_of
+            .as_ref()
+            .and_then(|(_, _, stated, _)| stated.clone());
         let inner = match &variant.fields {
             Fields::Unnamed(fields) if fields.len() == 1 => {
                 let ty = &fields[0].ty;
@@ -682,6 +696,40 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
                 })
             }
         };
+        if spec_on {
+            let ty = if has_inner {
+                let stated = info.stated_spec.clone().or(fields_of_stated.clone());
+                let name = crate::spec::spec_type(stated, &inner)?;
+                spec_checks.extend(crate::spec::spec_filed(
+                    &input.generics,
+                    quote!(Args),
+                    &inner,
+                    &name,
+                ));
+                Some(name)
+            } else {
+                None
+            };
+            let deprecated = info.deprecation.as_ref().map(|doc| {
+                (
+                    doc.message.clone(),
+                    doc.warn_at.clone(),
+                    doc.remove_at.clone(),
+                )
+            });
+            spec_variants.push(crate::spec::VariantDoc {
+                name: info.names[0].clone(),
+                aliases: info.names[1..=info.shown].to_vec(),
+                hidden_aliases: info.names[info.shown + 1..].to_vec(),
+                about: info.about.clone(),
+                long_about: unit_long_about.clone().unwrap_or_default(),
+                hide: info.hide,
+                surface: info.surface.clone(),
+                available_if: info.available_if.clone(),
+                ty,
+                deprecated,
+            });
+        }
         let inner_tokens = type_tokens(&inner);
         let command = match has_inner {
             true => quote!(<#inner_tokens as ::winnow_args::Args>::HELP),
@@ -808,6 +856,19 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let (about_text, long_about_text) = docs(&input.attrs)?;
     let about = common::text(&about_text);
     let long_about = common::text(&long_about_text);
+    if spec_on {
+        crate::spec::write_subcommands(
+            input.ident.span(),
+            &filed,
+            &crate::spec::SubsDoc {
+                about: &about_text,
+                long_about: &long_about_text,
+                variants: &spec_variants,
+                external: external.is_some(),
+                multicall,
+            },
+        )?;
+    }
 
     let has_external = external.is_some();
     let (external_const, external_arm, external_word) = match &external {
@@ -863,6 +924,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     };
     Ok(quote! {
         #(#structs)*
+        #(#spec_checks)*
         #run_impl
         #[automatically_derived]
         impl #impl_generics ::winnow_args::Subcommand for #name #ty_generics #where_clause {

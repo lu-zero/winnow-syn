@@ -231,12 +231,6 @@ fn variant_option(input: &mut Tokens<'_>) -> Parsed<VariantOpt> {
     }
 }
 
-/// The name a value enum's `SPEC` carries.  Without `WINNOW_ARGS_SPEC` it is
-/// just the filed name, as in the original derive.
-fn identity(filed: &str) -> String {
-    filed.to_owned()
-}
-
 struct Info {
     ident: winnow_syn::Ident,
     span: Span,
@@ -311,7 +305,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     };
     let (case, ignore_case, filed) = enum_options(input)?;
     let enum_name = &input.ident;
-    let spec = identity(&filed);
+    let spec = crate::spec::identity(input.ident.span(), &filed);
 
     let mut infos = Vec::new();
     for variant in data {
@@ -324,6 +318,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let mut longest = 0usize;
     let mut visible = Vec::new();
     let mut visible_help: Vec<Option<TokenStream2>> = Vec::new();
+    let mut spec_choices = Vec::new();
+    let mut spec_choice_help = Vec::new();
     let mut arms = Vec::new();
     let mut variants = Vec::new();
     let mut name_arms = Vec::new();
@@ -338,6 +334,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 Some(c) => Some(constant(c)),
                 None => (!info.doc.is_empty()).then(|| text(&info.doc)),
             });
+            spec_choices.push(info.names[0].clone());
+            spec_choice_help.push(info.doc.clone());
         }
         for spelling in &info.names {
             if let Some((_, other)) = seen.iter().find(|(n, _)| n == spelling) {
@@ -380,6 +378,13 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             None => text(&info.doc),
         };
         help_of.push(quote!(Self::#ident => #about,));
+    }
+
+    if spec_choice_help.iter().all(String::is_empty) {
+        spec_choice_help.clear();
+    }
+    if crate::spec::enabled() {
+        crate::spec::write_choices(input.ident.span(), &filed, &spec_choices, &spec_choice_help)?;
     }
 
     let describes = visible_help.iter().any(Option::is_some);
