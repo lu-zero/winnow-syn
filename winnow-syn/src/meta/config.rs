@@ -713,6 +713,16 @@ macro_rules! impl_from_meta {
         }
     };
 
+    // Field state for plain/default/with specs:
+    //   (false, None)  unset       -> @require may fall back to from_none()
+    //   (true,  Some)  parsed      -> @init returns the value
+    //   (true,  None)  parse error -> already in __errors; @init is never reached
+
+    // Phases: @decl once, @extract per item, @after once, @require once, @init once.
+    // A new spec kind must cover every phase; a missing arm silently falls into a catch-all.
+    // @init runs only after __errors.finish() succeeds, so a field that is still unset has
+    // already failed @extract or @require.
+
     (@name $field:ident) => { ::std::stringify!($field) };
     (@name $field:ident $rename:literal) => { $rename };
 
