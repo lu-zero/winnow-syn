@@ -393,8 +393,29 @@ pub fn visibility_from_tokens(tokens: TokenStream) -> Result<Visibility> {
 struct Ctx<'h> {
     errors: Vec<SpanError>,
     tolerant: bool,
-    /// `None` requires every attribute to be a meta list.
-    helpers: Option<&'h [&'h str]>,
+    helpers: Helpers<'h>,
+}
+
+/// Which attributes must be a meta list.
+#[derive(Clone, Copy)]
+enum Helpers<'h> {
+    /// Every attribute must be a meta list.
+    Strict,
+    /// Foreign attributes are kept, unless a segment of their path is one of
+    /// these names.
+    Declared(&'h [&'h str]),
+}
+
+impl Ctx<'_> {
+    /// Records `error`; in strict mode it is returned instead.
+    fn fail(&mut self, error: SpanError) -> Result<()> {
+        self.errors.push(error);
+        if self.tolerant {
+            Ok(())
+        } else {
+            Err(self.errors.last().expect("just pushed").clone())
+        }
+    }
 }
 
 /// Recoverable parse step.  In strict mode the first error is returned; in
@@ -402,14 +423,9 @@ struct Ctx<'h> {
 fn recover<T>(result: Result<T>, ctx: &mut Ctx<'_>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(err) => {
-            let error = err;
-            ctx.errors.push(error);
-            if ctx.tolerant {
-                Ok(None)
-            } else {
-                Err(ctx.errors.last().unwrap().clone())
-            }
+        Err(error) => {
+            ctx.fail(error)?;
+            Ok(None)
         }
     }
 }
@@ -429,11 +445,7 @@ fn attributes_recover(input: &mut Tokens<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<A
         }
         if !matches!(all.get(end), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
         {
-            let error = err_at(&all[end..], "attribute body");
-            ctx.errors.push(error);
-            if !ctx.tolerant {
-                return Err(ctx.errors.last().unwrap().clone());
-            }
+            ctx.fail(err_at(&all[end..], "attribute body"))?;
             input.next_slice(end);
             continue;
         }
@@ -442,7 +454,11 @@ fn attributes_recover(input: &mut Tokens<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<A
         let mut part_input = Tokens::new(part);
         let mut result = crate::attrs::attributes_tokens(&mut part_input);
         if result.is_err() {
-            if let Some(attr) = ctx.helpers.and_then(|h| foreign_attribute(part, h)) {
+            let foreign = match ctx.helpers {
+                Helpers::Strict => None,
+                Helpers::Declared(helpers) => foreign_attribute(part, helpers),
+            };
+            if let Some(attr) = foreign {
                 result = Ok(vec![attr]);
             }
         }
@@ -597,11 +613,7 @@ fn field_from_stream(
             _ => unreachable!(),
         };
         if name_pos > 0 {
-            ctx.errors
-                .push(err_at(before, "unexpected tokens before field name"));
-            if !ctx.tolerant {
-                return Err(ctx.errors.last().unwrap().clone());
-            }
+            ctx.fail(err_at(before, "unexpected tokens before field name"))?;
         }
         input.next_slice(colon + 1);
         Some(name)
@@ -610,19 +622,13 @@ fn field_from_stream(
     };
     let ty_start = input.peek_finish();
     if input.is_empty() || crate::is_comma(&input[0]) {
-        ctx.errors.push(err_at(ty_start, "field type"));
-        if !ctx.tolerant {
-            return Err(ctx.errors.last().unwrap().clone());
-        }
+        ctx.fail(err_at(ty_start, "field type"))?;
         return Ok(None);
     }
     let ty = ty_tokens(input)?;
     let after = input.peek_finish();
     if !after.is_empty() && !crate::is_comma(&after[0]) {
-        ctx.errors.push(err_at(after, "end of field type"));
-        if !ctx.tolerant {
-            return Err(ctx.errors.last().unwrap().clone());
-        }
+        ctx.fail(err_at(after, "end of field type"))?;
     }
     let span = name.as_ref().map(Ident::span).unwrap_or_else(|| ty.span());
     Ok(Some(Field {
@@ -746,11 +752,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         .position(|tt| is_kw(tt, "struct") || is_kw(tt, "enum") || is_kw(tt, "union"))
         .ok_or_else(|| err_at(rest, "struct/enum/union"))?;
     if kind_pos != 0 {
-        ctx.errors
-            .push(err_at(&rest[..kind_pos], "unexpected tokens before item"));
-        if !ctx.tolerant {
-            return Err(ctx.errors.last().unwrap().clone());
-        }
+        ctx.fail(err_at(&rest[..kind_pos], "unexpected tokens before item"))?;
     }
     input.next_slice(kind_pos);
     let kind = match &rest[kind_pos] {
@@ -768,10 +770,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
     let mut head = Tokens::new(&rest[..body_pos]);
     let mut generics = crate::generics::generics_tokens(&mut head)?;
     if !head.is_empty() {
-        ctx.errors.push(err_at(&head, "end of generics"));
-        if !ctx.tolerant {
-            return Err(ctx.errors.last().unwrap().clone());
-        }
+        ctx.fail(err_at(&head, "end of generics"))?;
     }
     input.next_slice(body_pos);
 
@@ -816,10 +815,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         input.next_token();
     }
     if !input.is_empty() {
-        ctx.errors.push(err_at(&input, "end of item"));
-        if !ctx.tolerant {
-            return Err(ctx.errors.last().unwrap().clone());
-        }
+        ctx.fail(err_at(&input, "end of item"))?;
     }
     let span = name.span();
     Ok(DeriveInput {
@@ -845,7 +841,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
 /// [`derive_input_with_helpers`], because the item can also carry attributes
 /// of other macros.
 pub fn derive_input(input: TokenStream) -> Result<DeriveInput> {
-    strict_derive_input(input, None)
+    strict_derive_input(input, Helpers::Strict)
 }
 
 /// Like [`derive_input`], but only attributes whose path names one of
@@ -857,10 +853,10 @@ pub fn derive_input(input: TokenStream) -> Result<DeriveInput> {
 /// An attribute of another macro that is not a meta list, such as
 /// `#[error("...")]`, is kept with an empty [`Attribute::meta`].
 pub fn derive_input_with_helpers(input: TokenStream, helpers: &[&str]) -> Result<DeriveInput> {
-    strict_derive_input(input, Some(helpers))
+    strict_derive_input(input, Helpers::Declared(helpers))
 }
 
-fn strict_derive_input(input: TokenStream, helpers: Option<&[&str]>) -> Result<DeriveInput> {
+fn strict_derive_input(input: TokenStream, helpers: Helpers<'_>) -> Result<DeriveInput> {
     let mut ctx = Ctx {
         errors: Vec::new(),
         tolerant: false,
@@ -879,7 +875,7 @@ pub fn derive_input_diagnostic(input: TokenStream) -> (Option<DeriveInput>, Vec<
     let mut ctx = Ctx {
         errors: Vec::new(),
         tolerant: true,
-        helpers: None,
+        helpers: Helpers::Strict,
     };
     let item = derive_input_impl(input, &mut ctx).ok();
     (item, ctx.errors)
@@ -1077,6 +1073,24 @@ mod tests {
     fn trailing_tokens_are_an_error() {
         let input: TokenStream = "struct S { a: u8 } trailing".parse().unwrap();
         assert!(derive_input(input).is_err());
+    }
+
+    #[test]
+    fn strict_mode_returns_the_first_error() {
+        let input: TokenStream = "struct S { a: , b: } trailing".parse().unwrap();
+        let error = derive_input(input.clone()).unwrap_err();
+        let (item, errors) = derive_input_diagnostic(input);
+        assert!(item.is_some());
+        assert!(errors.len() > 1, "{errors:?}");
+        assert_eq!(format!("{error:?}"), format!("{:?}", errors[0]));
+    }
+
+    #[test]
+    fn helpers_policy_decides_which_attributes_must_be_meta() {
+        let input: TokenStream = r#"#[error("{0}", .x)] struct S;"#.parse().unwrap();
+        assert!(derive_input(input.clone()).is_err());
+        assert!(derive_input_with_helpers(input.clone(), &[]).is_ok());
+        assert!(derive_input_with_helpers(input, &["error"]).is_err());
     }
 
     #[test]
