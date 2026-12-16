@@ -180,19 +180,19 @@ fn peek_label_name(input: &Tokens<'_>) -> Option<(Ident, usize)> {
 
 /// A condition or scrutinee, which ends at the `{ … }` body after it.
 fn parse_condition(input: &mut Tokens<'_>) -> Result<Expr> {
-    expr_ops::expr_prec_tokens(input, 0, false)
+    expr_ops::expr_prec_tokens(input, 0, expr_ops::Mode::Condition)
 }
 
-/// A condition: `&&`-separated elements, each `let pat = value` or an expression.  `structs` is
-/// false before a `{ … }` body and true in a match guard.
-fn parse_cond(input: &mut Tokens<'_>, structs: bool) -> Result<Cond> {
+/// A condition: `&&`-separated elements, each `let pat = value` or an expression.  The mode says
+/// whether a `{ … }` after it is a body ([`Condition`](expr_ops::Mode::Condition)) or not.
+fn parse_cond(input: &mut Tokens<'_>, mode: expr_ops::Mode) -> Result<Cond> {
     let element_bp = expr_ops::binding_power(BinOp::AndAnd) + 1;
-    let mut parts = vec![cond_part(input, element_bp, structs)?];
+    let mut parts = vec![cond_part(input, element_bp, mode)?];
     let mut ands = Vec::new();
     while let Some((BinOp::AndAnd, span, len)) = expr_ops::peek_binary_tokens(input) {
         input.next_slice(len);
         ands.push(span);
-        parts.push(cond_part(input, element_bp, structs)?);
+        parts.push(cond_part(input, element_bp, mode)?);
     }
     if parts.iter().any(|part| matches!(part, Cond::Let { .. })) {
         return Ok(match parts.len() {
@@ -217,13 +217,13 @@ fn parse_cond(input: &mut Tokens<'_>, structs: bool) -> Result<Cond> {
         };
     }
     Ok(Cond::Expr(Box::new(expr_ops::operators_tokens(
-        lhs, input, 0, structs,
+        lhs, input, 0, mode,
     )?)))
 }
 
-fn cond_part(input: &mut Tokens<'_>, min_bp: u8, structs: bool) -> Result<Cond> {
+fn cond_part(input: &mut Tokens<'_>, min_bp: u8, mode: expr_ops::Mode) -> Result<Cond> {
     let value =
-        |input: &mut Tokens<'_>| expr_ops::expr_prec_tokens(input, min_bp, structs).map(Box::new);
+        |input: &mut Tokens<'_>| expr_ops::expr_prec_tokens(input, min_bp, mode).map(Box::new);
     let mut probe = input.clone();
     if let Some(let_span) = eat_keyword_tokens(&mut probe, "let") {
         #[cfg(feature = "pat")]
@@ -275,7 +275,7 @@ fn cond_part(input: &mut Tokens<'_>, min_bp: u8, structs: bool) -> Result<Cond> 
 
 fn parse_if(input: &mut Tokens<'_>) -> Result<Expr> {
     let span = eat_keyword_tokens(input, "if").unwrap();
-    let cond = parse_cond(input, false)?;
+    let cond = parse_cond(input, expr_ops::Mode::Condition)?;
     let then = parse_block_tokens(input)?;
     let else_ = if eat_keyword_tokens(input, "else").is_some() {
         if matches!(input.first(), Some(tt) if is_ident(tt, "if")) {
@@ -297,7 +297,7 @@ fn parse_if(input: &mut Tokens<'_>) -> Result<Expr> {
 /// The tokens between a match arm's `if` and `=>`.
 fn parse_guard(tokens: &Tokens<'_>) -> Result<Cond> {
     let mut tokens = tokens.clone();
-    let cond = parse_cond(&mut tokens, true)?;
+    let cond = parse_cond(&mut tokens, expr_ops::Mode::Expr)?;
     if !tokens.is_empty() {
         return Err(SpanError::at(&tokens, "`=>`"));
     }
@@ -404,7 +404,7 @@ fn parse_loop_kw(input: &mut Tokens<'_>, label: Option<Label>) -> Result<Expr> {
     let mut probe = input.clone();
     if let Some(span) = eat_keyword_tokens(&mut probe, "while") {
         *input = probe;
-        let cond = parse_cond(input, false)?;
+        let cond = parse_cond(input, expr_ops::Mode::Condition)?;
         return Ok(Expr::While {
             span,
             label,

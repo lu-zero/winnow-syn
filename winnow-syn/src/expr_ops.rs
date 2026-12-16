@@ -105,20 +105,51 @@ fn can_start_expr(input: &Tokens<'_>) -> bool {
         && !is_punct(&input[0], ']')
 }
 
-/// Whether a range ends before `input`: a `{ … }` after `..` in a condition is the body.
-fn range_ends(input: &Tokens<'_>, structs: bool) -> bool {
-    !can_start_expr(input) || (!structs && is_brace_group(&input[0]))
+/// Where an expression is parsed: the position changes what `path { … }` and a
+/// block-like expression mean.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// A full expression: struct literals, no statement termination.
+    Expr,
+    /// The head of a statement: struct literals, block-like expressions end it.
+    Stmt,
+    /// A condition before its `{ … }` body: no struct literals.
+    Condition,
 }
 
-/// Pratt parser: parse an expression whose operators bind at least `min_bp`.  Without `structs`,
-/// as in a condition, `path { … }` is not a struct literal: the `{ … }` is the body that follows.
-pub(crate) fn expr_prec_tokens(input: &mut Tokens<'_>, min_bp: u8, structs: bool) -> Result<Expr> {
+impl Mode {
+    fn structs(self) -> bool {
+        self != Mode::Condition
+    }
+
+    fn stmt(self) -> bool {
+        self == Mode::Stmt
+    }
+
+    /// The operand of a prefix operator: no statement termination.
+    fn operand(self) -> Mode {
+        if self == Mode::Stmt {
+            Mode::Expr
+        } else {
+            self
+        }
+    }
+}
+
+/// Whether a range ends before `input`: a `{ … }` after `..` in a condition is the body.
+fn range_ends(input: &Tokens<'_>, mode: Mode) -> bool {
+    !can_start_expr(input) || (!mode.structs() && is_brace_group(&input[0]))
+}
+
+/// Pratt parser: parse an expression whose operators bind at least `min_bp`.  In
+/// [`Mode::Condition`], as before a `{ … }` body, `path { … }` is not a struct literal.
+pub(crate) fn expr_prec_tokens(input: &mut Tokens<'_>, min_bp: u8, mode: Mode) -> Result<Expr> {
     // Leading `..x` / `..=x`.
     if RANGE_BP >= min_bp {
         if let Some((op, span, len)) = peek_range(input) {
             input.next_slice(len);
-            let end = if !range_ends(input, structs) {
-                Some(Box::new(expr_prec_tokens(input, RANGE_RHS_BP, structs)?))
+            let end = if !range_ends(input, mode) {
+                Some(Box::new(expr_prec_tokens(input, RANGE_RHS_BP, mode)?))
             } else {
                 None
             };
@@ -131,22 +162,22 @@ pub(crate) fn expr_prec_tokens(input: &mut Tokens<'_>, min_bp: u8, structs: bool
         }
     }
 
-    let lhs = parse_prefix(input, structs)?;
-    operators_tokens(lhs, input, min_bp, structs)
+    let lhs = parse_prefix(input, mode)?;
+    operators_tokens(lhs, input, min_bp, mode)
 }
 
 /// An expression statement or match-arm body: a block-like expression such as `if`, `match` or
 /// `{ … }` ends it, unless a method call, field or `?` follows.  The flag says whether it ended so.
 pub(crate) fn stmt_expr_tokens(input: &mut Tokens<'_>) -> Result<(Expr, bool)> {
     if peek_range(input).is_some() {
-        return Ok((expr_prec_tokens(input, 0, true)?, false));
+        return Ok((expr_prec_tokens(input, 0, Mode::Expr)?, false));
     }
-    let lhs = parse_prefix_unary(input, true, true)?;
+    let lhs = parse_prefix_unary(input, Mode::Stmt)?;
     if is_block_like(&lhs) {
         return Ok((lhs, true));
     }
     let lhs = parse_cast_tail(lhs, input)?;
-    Ok((operators_tokens(lhs, input, 0, true)?, false))
+    Ok((operators_tokens(lhs, input, 0, Mode::Stmt)?, false))
 }
 
 pub(crate) fn is_block_like(expr: &Expr) -> bool {
@@ -175,14 +206,14 @@ pub(crate) fn operators_tokens(
     mut lhs: Expr,
     input: &mut Tokens<'_>,
     min_bp: u8,
-    structs: bool,
+    mode: Mode,
 ) -> Result<Expr> {
     loop {
         if RANGE_BP >= min_bp {
             if let Some((op, span, len)) = peek_range(input) {
                 input.next_slice(len);
-                let end = if !range_ends(input, structs) {
-                    Some(Box::new(expr_prec_tokens(input, RANGE_RHS_BP, structs)?))
+                let end = if !range_ends(input, mode) {
+                    Some(Box::new(expr_prec_tokens(input, RANGE_RHS_BP, mode)?))
                 } else {
                     None
                 };
@@ -205,7 +236,7 @@ pub(crate) fn operators_tokens(
         input.next_slice(len);
         // Assignment is right-associative (and chained assignment is a
         // diagnostic in rustc); the remaining binary operators are left-assoc.
-        let rhs = expr_prec_tokens(input, if op.is_assign() { bp } else { bp + 1 }, structs)?;
+        let rhs = expr_prec_tokens(input, if op.is_assign() { bp } else { bp + 1 }, mode)?;
         if bp == COMPARISON_BP {
             if let Some((next, span, _)) = peek_binary_tokens(input) {
                 if binding_power(next) == COMPARISON_BP {
@@ -236,20 +267,20 @@ pub(crate) fn operators_tokens(
 }
 
 /// Prefix operators bind tighter than `as`; `as` binds tighter than `*` etc.
-fn parse_prefix(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
-    let core = parse_prefix_unary(input, structs, false)?;
+fn parse_prefix(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
+    let core = parse_prefix_unary(input, mode.operand())?;
     parse_cast_tail(core, input)
 }
 
-/// With `stmt`, a block-like expression is a whole statement: `match x {} (a, b) => …` in match
-/// arms is two arms, not a call.  A `.` or `?` still continues it.
-fn parse_prefix_unary(input: &mut Tokens<'_>, structs: bool, stmt: bool) -> Result<Expr> {
+/// In [`Mode::Stmt`], a block-like expression is a whole statement: `match x {} (a, b) => …` in
+/// match arms is two arms, not a call.  A `.` or `?` still continues it.
+fn parse_prefix_unary(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
     if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#') {
         let attrs = crate::attrs::any_attributes_tokens(input)?;
-        let expr = Box::new(parse_prefix_unary(input, structs, stmt)?);
+        let expr = Box::new(parse_prefix_unary(input, mode)?);
         return Ok(Expr::Attributed { attrs, expr });
     }
-    if let Some(opaque) = parse_exotic_prefix(input, structs)? {
+    if let Some(opaque) = parse_exotic_prefix(input, mode)? {
         return Ok(opaque);
     }
     match input.first() {
@@ -260,7 +291,7 @@ fn parse_prefix_unary(input: &mut Tokens<'_>, structs: bool, stmt: bool) -> Resu
             Ok(Expr::Unary {
                 op,
                 span,
-                expr: Box::new(parse_prefix_unary(input, structs, false)?),
+                expr: Box::new(parse_prefix_unary(input, mode.operand())?),
             })
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '*' => {
@@ -269,7 +300,7 @@ fn parse_prefix_unary(input: &mut Tokens<'_>, structs: bool, stmt: bool) -> Resu
             Ok(Expr::Unary {
                 op: '*',
                 span,
-                expr: Box::new(parse_prefix_unary(input, structs, false)?),
+                expr: Box::new(parse_prefix_unary(input, mode.operand())?),
             })
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
@@ -283,24 +314,24 @@ fn parse_prefix_unary(input: &mut Tokens<'_>, structs: bool, stmt: bool) -> Resu
                 return Ok(Expr::RawAddr {
                     span,
                     mutable,
-                    expr: Box::new(parse_prefix_unary(input, structs, false)?),
+                    expr: Box::new(parse_prefix_unary(input, mode.operand())?),
                 });
             }
             let mutable = eat_keyword_tokens(input, "mut").is_some();
             Ok(Expr::Borrow {
                 span,
                 mutable,
-                expr: Box::new(parse_prefix_unary(input, structs, false)?),
+                expr: Box::new(parse_prefix_unary(input, mode.operand())?),
             })
         }
         // The operand of `&..` or `-..5`.
-        _ if peek_range(input).is_some() => expr_prec_tokens(input, RANGE_BP, structs),
-        _ => parse_postfix(input, structs, stmt),
+        _ if peek_range(input).is_some() => expr_prec_tokens(input, RANGE_BP, mode),
+        _ => parse_postfix(input, mode),
     }
 }
 
 /// `yield expr`; without an operand the word is read as a path.
-fn parse_exotic_prefix(input: &mut Tokens<'_>, structs: bool) -> Result<Option<Expr>> {
+fn parse_exotic_prefix(input: &mut Tokens<'_>, mode: Mode) -> Result<Option<Expr>> {
     let Some(TokenTree::Ident(keyword)) = input.first() else {
         return Ok(None);
     };
@@ -323,7 +354,7 @@ fn parse_exotic_prefix(input: &mut Tokens<'_>, structs: bool) -> Result<Option<E
     *input = rest;
     Ok(Some(Expr::Yield {
         span,
-        expr: Some(Box::new(expr_prec_tokens(input, 0, structs)?)),
+        expr: Some(Box::new(expr_prec_tokens(input, 0, mode)?)),
     }))
 }
 
@@ -358,10 +389,10 @@ fn parse_cast_tail(mut expr: Expr, input: &mut Tokens<'_>) -> Result<Expr> {
     Ok(expr)
 }
 
-fn parse_postfix(input: &mut Tokens<'_>, structs: bool, stmt: bool) -> Result<Expr> {
-    let mut expr = parse_atom(input, structs)?;
+fn parse_postfix(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
+    let mut expr = parse_atom(input, mode)?;
     loop {
-        let ended = stmt && is_block_like(&expr);
+        let ended = mode.stmt() && is_block_like(&expr);
         if !ended
             && matches!(
                 input.first(),
@@ -489,7 +520,7 @@ pub(crate) fn field_member_tokens(input: &mut Tokens<'_>) -> Result<Member> {
     crate::tokens::ident(input).map(|ident| Member::Named(ident.clone()))
 }
 
-fn parse_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
+fn parse_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
     if let Some(control) =
         crate::tokens::from_input(expr_control::parse_control).parse_next(input)?
     {
@@ -511,7 +542,7 @@ fn parse_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
                     *input = probe;
                     Ok(Expr::ConstBlock { span, block })
                 }
-                Err(_) => path_atom(input, structs),
+                Err(_) => path_atom(input, mode),
             }
         }
         Some(TokenTree::Ident(i)) if i == "box" => {
@@ -545,8 +576,8 @@ fn parse_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
             input.next_token();
             Ok(Expr::Infer { span })
         }
-        Some(TokenTree::Ident(_)) => path_atom(input, structs),
-        Some(TokenTree::Punct(p)) if p.as_char() == ':' => path_atom(input, structs),
+        Some(TokenTree::Ident(_)) => path_atom(input, mode),
+        Some(TokenTree::Punct(p)) if p.as_char() == ':' => path_atom(input, mode),
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             paren_or_tuple(input)
         }
@@ -554,7 +585,7 @@ fn parse_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => Ok(Expr::Block(
             crate::tokens::from_input(expr_control::parse_block).parse_next(input)?,
         )),
-        Some(TokenTree::Punct(p)) if p.as_char() == '<' => path_atom(input, structs),
+        Some(TokenTree::Punct(p)) if p.as_char() == '<' => path_atom(input, mode),
         _ => Err(SpanError::at(input, "expression")),
     }
 }
@@ -562,7 +593,7 @@ fn parse_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
 /// A path is either a macro invocation, a struct literal, or a plain path.
 /// The lookahead is done on a copy so a plain path atom leaves non-path
 /// postfix tokens (`.`, `(`, `?`) for `parse_postfix`.
-fn path_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
+fn path_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
     let mut probe = input.clone();
     let path = crate::path::expr_path_tokens(&mut probe)?;
     if matches!(probe.first(), Some(tt) if is_punct(tt, '!'))
@@ -582,7 +613,7 @@ fn path_atom(input: &mut Tokens<'_>, structs: bool) -> Result<Expr> {
             delimiter,
             args,
         })
-    } else if structs && matches!(probe.first(), Some(tt) if is_brace_group(tt)) {
+    } else if mode.structs() && matches!(probe.first(), Some(tt) if is_brace_group(tt)) {
         *input = probe;
         struct_literal(path, input)
     } else {

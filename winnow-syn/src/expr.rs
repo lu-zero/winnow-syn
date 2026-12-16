@@ -789,7 +789,7 @@ pub fn expr(input: &mut Input<'_>) -> Result<Expr> {
 }
 
 pub(crate) fn expr_tokens(input: &mut Tokens<'_>) -> Result<Expr> {
-    expr_ops::expr_prec_tokens(input, 0, true)
+    expr_ops::expr_prec_tokens(input, 0, expr_ops::Mode::Expr)
 }
 
 /// Parse a standalone expression token stream.
