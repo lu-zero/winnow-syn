@@ -841,14 +841,15 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
     }
 
     let mut segments: Vec<Ident> = Vec::new();
+    let finish = |segments: &mut Vec<Ident>| UsePath {
+        leading_colon,
+        segments: std::mem::take(segments),
+    };
     let kind = loop {
         match input.peek_token() {
             Some(TokenTree::Punct(p)) if p.as_char() == '*' => {
                 input.next_token();
-                break UseKind::Glob(UsePath {
-                    leading_colon,
-                    segments: std::mem::take(&mut segments),
-                });
+                break UseKind::Glob(finish(&mut segments));
             }
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
                 let inner: Vec<TokenTree> = g.stream().into_iter().collect();
@@ -867,10 +868,7 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
                     }
                 }
                 break UseKind::Group {
-                    path: UsePath {
-                        leading_colon,
-                        segments: std::mem::take(&mut segments),
-                    },
+                    path: finish(&mut segments),
                     trees,
                 };
             }
@@ -894,10 +892,7 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
                 None
             };
             break UseKind::SelfAlias {
-                path: UsePath {
-                    leading_colon,
-                    segments: std::mem::take(&mut segments),
-                },
+                path: finish(&mut segments),
                 alias,
             };
         }
@@ -911,10 +906,7 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
         } else {
             None
         };
-        let path = UsePath {
-            leading_colon,
-            segments: std::mem::take(&mut segments),
-        };
+        let path = finish(&mut segments);
         break match alias {
             Some(alias) => UseKind::Rename { path, alias },
             None => UseKind::Path(path),
