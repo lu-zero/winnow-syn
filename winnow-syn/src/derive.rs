@@ -22,6 +22,9 @@ use quote::ToTokens;
 pub struct DeriveInput {
     /// The name's span.
     pub span: Span,
+    /// The span of the `struct`, `enum` or `union` keyword, which syn's
+    /// `Spanned` underlines for the item.
+    pub keyword_span: Span,
     /// Its outer attributes, doc comments included.
     pub attrs: Vec<Attribute>,
     /// The visibility as written, empty when inherited.  [`visibility`] reads it.
@@ -755,6 +758,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         ctx.fail(err_at(&rest[..kind_pos], "unexpected tokens before item"))?;
     }
     input.next_slice(kind_pos);
+    let keyword_span = rest[kind_pos].span();
     let kind = match &rest[kind_pos] {
         TokenTree::Ident(i) if i == "struct" => "struct",
         TokenTree::Ident(i) if i == "enum" => "enum",
@@ -820,6 +824,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
     let span = name.span();
     Ok(DeriveInput {
         span,
+        keyword_span,
         attrs,
         vis: vis.tokens,
         ident: name,

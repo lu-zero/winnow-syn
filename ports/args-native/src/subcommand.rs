@@ -480,6 +480,7 @@ fn variant_struct(
         .extend(parse_stream(arg, attributes).map_err(|_| error(variant.span, "invalid options"))?);
     let derived = DeriveInput {
         span: variant.span,
+        keyword_span: variant.span,
         attrs,
         vis: TokenStream2::new(),
         ident: name.clone(),

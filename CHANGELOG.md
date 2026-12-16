@@ -4,6 +4,9 @@
 
 ### Added
 
+- `DeriveInput::keyword_span`, the span of the `struct`, `enum` or `union`
+  keyword, and `Generics::open`, the span of the opening `<`, so a derive can
+  underline what syn's `Spanned` does.
 - `Visit`, `VisitMut` and `Fold` over the native AST, with one default method
   per node and syn's pruning semantics.
 - `meta-derive`: `FromAttributes`, `Flag`, `ConfigError`, `impl_from_meta!`

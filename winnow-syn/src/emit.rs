@@ -1093,6 +1093,7 @@ mod tests {
                 },
             ],
             where_clause: None,
+            open: None,
         };
         let (impl_generics, ty_generics, where_clause) = generics_for_impl(&g);
         assert_eq!(

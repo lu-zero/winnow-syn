@@ -136,13 +136,13 @@ fn member_options(variant: &winnow_syn::derive::Variant) -> Result<MemberOpts> {
 pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let Data::Enum(variants) = &input.data else {
         return Err(Error::new(
-            input.span,
+            input.keyword_span,
             "`ArgGroup` can only be derived for enums",
         ));
     };
     if let Some(param) = input.generics.params.first() {
         return Err(Error::new(
-            param_span(param),
+            input.generics.open.unwrap_or_else(|| param_span(param)),
             "`ArgGroup` cannot be derived for a generic enum",
         ));
     }
@@ -336,13 +336,13 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
     if members.is_empty() {
         return Err(Error::new(
-            input.span,
+            input.keyword_span,
             "an `ArgGroup` enum has at least one variant",
         ));
     }
     if members.len() > 128 {
         return Err(Error::new(
-            input.span,
+            input.keyword_span,
             "an `ArgGroup` enum has at most 128 variants: the seen-member bits are a u128",
         ));
     }

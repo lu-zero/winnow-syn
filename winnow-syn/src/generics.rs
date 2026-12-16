@@ -23,6 +23,9 @@ pub struct Generics {
     pub params: Vec<GenericParam>,
     /// The predicates, with lifetime bounds moved here; `None` when there are none.
     pub where_clause: Option<WhereClause>,
+    /// The span of the opening `<`, when the parameters were written in
+    /// angle brackets. syn's `Spanned` underlines it for `Generics`.
+    pub open: Option<Span>,
 }
 
 impl Generics {
@@ -299,6 +302,8 @@ pub struct GenericsExt {
     pub params: Vec<GenericParamExt>,
     /// The `where` predicates, as written.
     pub where_predicates: Vec<PredicateExt>,
+    /// The span of the opening `<`, when there is one.
+    pub open: Option<Span>,
 }
 
 /// One generic parameter, as written.
@@ -691,7 +696,8 @@ pub fn generics_ext(input: &mut Input<'_>) -> Result<GenericsExt> {
 fn generics_ext_tokens(input: &mut Tokens<'_>) -> Result<GenericsExt> {
     let mut rv = GenericsExt::default();
     if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
-        let (inner, _) = crate::path::angle_inner_tokens(input)?;
+        let (inner, open) = crate::path::angle_inner_tokens(input)?;
+        rv.open = Some(open);
         let mut params = Tokens::new(inner);
         loop {
             // What the split on commas left empty between two of them.
@@ -829,6 +835,7 @@ fn to_legacy(ext: &GenericsExt) -> Generics {
     Generics {
         params,
         where_clause: (!predicates.is_empty()).then_some(WhereClause { predicates }),
+        open: ext.open,
     }
 }
 
@@ -860,6 +867,7 @@ pub fn parse_generic_param(tokens: TokenStream) -> Result<GenericParam> {
     let mut legacy = to_legacy(&GenericsExt {
         params: vec![ext],
         where_predicates: Vec::new(),
+        open: None,
     });
     Ok(legacy.params.remove(0))
 }
