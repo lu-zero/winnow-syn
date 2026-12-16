@@ -171,7 +171,6 @@ pub enum PatLit {
     Negative(Box<PatLit>, Span),
 }
 
-/// An identifier pattern with its `ref`/`mut` modifiers and `@` subpattern.
 impl PatLit {
     pub fn span(&self) -> Span {
         match self {
@@ -184,6 +183,10 @@ impl PatLit {
     }
 }
 
+/// An identifier pattern with its `ref`/`mut` modifiers and `@` subpattern.
+///
+/// Each modifier is stored twice: `by_ref == ref_span.is_some()` and
+/// `mutable == mut_span.is_some()`.
 #[derive(Debug, Clone)]
 pub struct Binding {
     pub by_ref: bool,
@@ -195,7 +198,7 @@ pub struct Binding {
     pub span: Span,
 }
 
-/// `&`/`&&` with an optional `mut`.
+/// `&`/`&&` with an optional `mut`, where `mutable == mut_span.is_some()`.
 #[derive(Debug, Clone)]
 pub struct RefPat {
     pub amp_count: usize,
@@ -709,6 +712,8 @@ fn binding_pat(input: &mut Tokens<'_>) -> Result<Pat> {
         subpat,
         span,
     };
+    debug_assert_eq!(binding.by_ref, binding.ref_span.is_some());
+    debug_assert_eq!(binding.mutable, binding.mut_span.is_some());
     Ok(Pat {
         kind: PatKind::Ident(binding),
         span,
@@ -741,15 +746,17 @@ fn ref_pat(input: &mut Tokens<'_>) -> Result<Pat> {
             return Err(e);
         }
     };
+    let ref_pat = RefPat {
+        amp_count,
+        amp_span,
+        mutable: mut_span.is_some(),
+        mut_span,
+        pat: Box::new(inner),
+        span,
+    };
+    debug_assert_eq!(ref_pat.mutable, ref_pat.mut_span.is_some());
     Ok(Pat {
-        kind: PatKind::Ref(RefPat {
-            amp_count,
-            amp_span,
-            mutable: mut_span.is_some(),
-            mut_span,
-            pat: Box::new(inner),
-            span,
-        }),
+        kind: PatKind::Ref(ref_pat),
         span,
     })
 }
@@ -979,7 +986,7 @@ fn field_kind(input: &mut Tokens<'_>) -> Result<FieldPatKind> {
             *input = save;
             return Err(err(input, "`:`"));
         };
-        Ok(FieldPatKind::Shorthand(Binding {
+        let binding = Binding {
             by_ref: ref_span.is_some(),
             ref_span,
             mutable: mut_span.is_some(),
@@ -987,7 +994,10 @@ fn field_kind(input: &mut Tokens<'_>) -> Result<FieldPatKind> {
             ident,
             subpat: None,
             span,
-        }))
+        };
+        debug_assert_eq!(binding.by_ref, binding.ref_span.is_some());
+        debug_assert_eq!(binding.mutable, binding.mut_span.is_some());
+        Ok(FieldPatKind::Shorthand(binding))
     }
 }
 
