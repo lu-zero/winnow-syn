@@ -175,15 +175,13 @@ owned-token closures, no needless stream copies). What is left:
       `&[T]` clones every token it reads. This was the largest remaining cost.
       Every grammar parses borrowed tokens; the `Input` functions left are
       public entry points that bridge to it with `tokens::borrowed`.
-- [~] Rewrite the list rules that split tokens before parsing, proving the
+- [x] Rewrite the list rules that split tokens before parsing, proving the
       scanner boundaries stay. `derive::parse_fields`, the `generics`
       parameter list and `where` predicates read their entries in place,
       `generics::parse_bound` parses a higher-ranked bound instead of copying
       it out and re-parsing it, and the `ty` comma lists (tuple elements, fn
-      pointer parameters, `for<...>` lifetimes) no longer pre-scan. `path`
-      generic arguments still find the closing `>` first: streaming them would
-      make every argument parser stop at `>` itself. `meta::cfg_predicate`
-      keeps its split, which is off the derive hot path.
+      pointer parameters, `for<...>` lifetimes), `path` generic arguments and
+      `meta::cfg_predicate` no longer pre-scan.
 - [x] Audit the `item`, `expr` and `pat` scanners in their own pass. Nothing
       remains: they parse `Tokens`, their `Input` functions are entry points
       that delegate to it, and the comma splits they keep are ranges over a
