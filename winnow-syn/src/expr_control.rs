@@ -304,6 +304,53 @@ fn parse_guard(tokens: &Tokens<'_>) -> Result<Cond> {
     Ok(cond)
 }
 
+/// Where a match arm's pattern ends and its guard starts.
+struct ArmHead {
+    pat_end: usize,
+    guard_span: Option<Span>,
+    guard: Option<Cond>,
+}
+
+/// Splits an arm head: the typed pattern parse decides the boundary when it
+/// succeeds, otherwise the first top-level `if` does.
+fn arm_head(head: &[TokenTree]) -> Result<ArmHead> {
+    let mut guard = None;
+    let mut guard_span = None;
+    let mut pat_end = head.len();
+    #[cfg(not(feature = "pat"))]
+    let typed_boundary = false;
+    #[cfg(feature = "pat")]
+    let typed_boundary = {
+        let mut pattern_probe = Tokens::new(head);
+        if matches!(pattern_probe.first(), Some(tt) if is_punct(tt, '|')) {
+            pattern_probe.next_token();
+        }
+        let parsed = crate::tokens::from_input(crate::pat::pat)
+            .parse_next(&mut pattern_probe)
+            .is_ok();
+        if parsed && matches!(pattern_probe.first(), Some(tt) if is_ident(tt, "if")) {
+            pat_end = head.len() - pattern_probe.len();
+            guard_span = Some(pattern_probe[0].span());
+            guard = Some(parse_guard(&Tokens::new(
+                &pattern_probe.peek_finish()[1..],
+            ))?);
+        }
+        parsed && (pattern_probe.is_empty() || guard.is_some())
+    };
+    if !typed_boundary {
+        if let Some(n) = head.iter().position(|tt| is_ident(tt, "if")) {
+            pat_end = n;
+            guard_span = Some(head[n].span());
+            guard = Some(parse_guard(&Tokens::new(&head[n + 1..]))?);
+        }
+    }
+    Ok(ArmHead {
+        pat_end,
+        guard_span,
+        guard,
+    })
+}
+
 fn parse_match(input: &mut Tokens<'_>) -> Result<Expr> {
     let span = eat_keyword_tokens(input, "match").unwrap();
     let scrutinee = parse_condition(input)?;
@@ -320,48 +367,18 @@ fn parse_match(input: &mut Tokens<'_>) -> Result<Expr> {
             .find(|&n| is_punct(&all[n], '=') && is_punct(&all[n + 1], '>'))
             .ok_or_else(|| SpanError::at(all, "`=>` in match arm"))?;
         let arm_span = all[0].span();
-        let head = &all[..arrow];
         rest.next_slice(arrow + 2);
         let (body, block_like) = expr_ops::stmt_expr_tokens(&mut rest)?;
         let comma = eat_punct_tokens(&mut rest, ',');
         if comma.is_none() && !block_like && !rest.is_empty() {
             return Err(SpanError::at(&rest, "`,` after a match arm"));
         }
-        let mut guard = None;
-        let mut guard_span = None;
-        let mut pat_end = head.len();
-        #[cfg(not(feature = "pat"))]
-        let typed_boundary = false;
-        #[cfg(feature = "pat")]
-        let typed_boundary = {
-            let mut pattern_probe = Tokens::new(head);
-            if matches!(pattern_probe.first(), Some(tt) if is_punct(tt, '|')) {
-                pattern_probe.next_token();
-            }
-            let parsed = crate::tokens::from_input(crate::pat::pat)
-                .parse_next(&mut pattern_probe)
-                .is_ok();
-            if parsed && matches!(pattern_probe.first(), Some(tt) if is_ident(tt, "if")) {
-                pat_end = head.len() - pattern_probe.len();
-                guard_span = Some(pattern_probe[0].span());
-                guard = Some(parse_guard(&Tokens::new(
-                    &pattern_probe.peek_finish()[1..],
-                ))?);
-            }
-            parsed && (pattern_probe.is_empty() || guard.is_some())
-        };
-        if !typed_boundary {
-            if let Some(n) = head.iter().position(|tt| is_ident(tt, "if")) {
-                pat_end = n;
-                guard_span = Some(head[n].span());
-                guard = Some(parse_guard(&Tokens::new(&head[n + 1..]))?);
-            }
-        }
-        let pat: TokenStream = head[..pat_end].iter().cloned().collect();
+        let head = arm_head(&all[..arrow])?;
+        let pat: TokenStream = all[..head.pat_end].iter().cloned().collect();
         arms.push(MatchArm {
             pat,
-            guard,
-            guard_span,
+            guard: head.guard,
+            guard_span: head.guard_span,
             body,
             comma,
             span: arm_span,
@@ -1194,6 +1211,24 @@ mod tests {
             assert_eq!(emitted(src), src);
         }
         assert!(parse_expr("match x { y if => 1 }".parse().unwrap()).is_err());
+    }
+
+    #[test]
+    fn arm_head_boundaries() {
+        // A leading `|` stays in the pattern, and the guard starts after the or-pattern.
+        let Expr::Match { arms, .. } = p("match x { | A | B if g => 1, _ => 0 }") else {
+            panic!()
+        };
+        assert_eq!(arms[0].pat.to_string(), "| A | B");
+        assert!(matches!(&arms[0].guard, Some(Cond::Expr(e)) if matches!(**e, Expr::Path(_))));
+        // A block in the guard does not move the pattern boundary.
+        let Expr::Match { arms, .. } =
+            p("match x { A | B if { if c { 1 } else { 2 } } > 0 => 1, _ => 0 }")
+        else {
+            panic!()
+        };
+        assert_eq!(arms[0].pat.to_string(), "A | B");
+        assert!(arms[0].guard.is_some());
     }
 
     #[test]
