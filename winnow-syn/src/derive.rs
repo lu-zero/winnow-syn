@@ -513,38 +513,81 @@ fn find_body_start(input: &[TokenTree]) -> usize {
 /// Only a discriminant can contain `<`, where it is usually an operator; it
 /// opens generic arguments only after `::`, `as` or another operator.
 fn variant_end(tokens: &[TokenTree]) -> usize {
-    let mut depth = 0usize;
-    let mut opens = false;
-    let mut after_dash = false;
+    let mut scan = VariantScan::default();
     for (i, tt) in tokens.iter().enumerate() {
+        if matches!(scan.step(tt), Step::End) {
+            return i;
+        }
+    }
+    tokens.len()
+}
+
+/// What the scan saw last, which decides what the next `<` or `>` means.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Last {
+    /// An identifier, literal or group ended an operand: `<` compares.
+    #[default]
+    Operand,
+    /// An operator or `as` came before: `<` opens generic arguments.
+    Operator,
+    /// A `-` came before: the next `>` is the one of `->`.
+    Dash,
+}
+
+enum Step {
+    Continue,
+    End,
+}
+
+/// The state of a variant scan: the angle depth, and the token before.
+#[derive(Default)]
+struct VariantScan {
+    depth: usize,
+    last: Last,
+}
+
+impl VariantScan {
+    fn step(&mut self, tt: &TokenTree) -> Step {
         let TokenTree::Punct(p) = tt else {
-            opens = is_kw(tt, "as");
-            after_dash = false;
-            continue;
+            self.last = if is_kw(tt, "as") {
+                Last::Operator
+            } else {
+                Last::Operand
+            };
+            return Step::Continue;
         };
         match p.as_char() {
-            ',' if depth == 0 => return i,
-            '<' if depth > 0 || opens => depth += 1,
-            '>' if depth > 0 => {
-                if !after_dash {
-                    depth -= 1;
+            ',' if self.depth == 0 => return Step::End,
+            '>' if self.depth > 0 => {
+                if self.last != Last::Dash {
+                    self.depth -= 1;
                 }
-                opens = false;
-                after_dash = false;
-                continue;
+                self.last = Last::Operand;
+                return Step::Continue;
+            }
+            '<' if self.depth > 0 || self.last != Last::Operand => {
+                self.depth += 1;
+                self.last = Last::Operator;
+                return Step::Continue;
             }
             // The second half of `<<` is not a generic list either.
             '<' => {
-                opens = p.spacing() == proc_macro2::Spacing::Alone;
-                after_dash = false;
-                continue;
+                self.last = if p.spacing() == proc_macro2::Spacing::Alone {
+                    Last::Operator
+                } else {
+                    Last::Operand
+                };
+                return Step::Continue;
             }
             _ => {}
         }
-        opens = true;
-        after_dash = p.as_char() == '-';
+        self.last = if p.as_char() == '-' {
+            Last::Dash
+        } else {
+            Last::Operator
+        };
+        Step::Continue
     }
-    tokens.len()
 }
 
 /// The position of the field's top-level `:`, before the next top-level comma.
@@ -1043,6 +1086,30 @@ mod tests {
             "- 7"
         );
         assert!(variants[6].discriminant.is_none());
+    }
+
+    #[test]
+    fn variant_end_stops_after_a_discriminant() {
+        let split = |source: &str| {
+            let tokens: Vec<TokenTree> =
+                source.parse::<TokenStream>().unwrap().into_iter().collect();
+            let part: TokenStream = tokens[..variant_end(&tokens)].iter().cloned().collect();
+            part.to_string().replace(' ', "")
+        };
+        for (source, want) in [
+            ("A, B", "A"),
+            ("A = 42, B", "A=42"),
+            ("A = -7, B", "A=-7"),
+            ("A = 1 << 2, B", "A=1<<2"),
+            ("A = X << 2, B", "A=X<<2"),
+            ("A = X < Y, B", "A=X<Y"),
+            ("A = Foo::<u8, u16>::new(), B", "A=Foo::<u8,u16>::new()"),
+            ("A = <A as Tr<B, C>>::T, B", "A=<AasTr<B,C>>::T"),
+            ("A = F::<fn() -> A, B>::X, B", "A=F::<fn()->A,B>::X"),
+            ("A = x as u8 < y, B", "A=xasu8<y"),
+        ] {
+            assert_eq!(split(source), want, "{source}");
+        }
     }
 
     #[test]
