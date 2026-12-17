@@ -60,7 +60,8 @@ with the released derive by `just bench`:
 
 - **`args-native`** - winnow-args-derive 0.6.8. All of the derive's copied
   tests pass, including its UI cases, and so do its spec-fragment tests (with
-  `WINNOW_ARGS_SPEC` set) and doctests.
+  `WINNOW_ARGS_SPEC` set) and doctests. Setting `WINNOW_ARGS_SPEC` compiles
+  its fragment emitter; without it that code is left out of the build.
 - **`deser-native`** - deser-derive 0.10.2. Its 397 derive tests pass, and so
   do the port's own in [`ports/deser-native/tests/`](ports/deser-native/tests).
   The conformance walk needs a deser checkout at `DESER_SRC` and skips without

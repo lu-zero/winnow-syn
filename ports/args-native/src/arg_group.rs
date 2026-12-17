@@ -167,11 +167,20 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
     let group_name = group_name.unwrap_or_else(|| Case::Kebab.apply(&ident.to_string()));
     let filed = common::filed(input);
+    #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
+    #[cfg(doc_fragments)]
     let identity = spec.identity(&filed);
+    #[cfg(not(doc_fragments))]
+    let identity = filed.clone();
+    #[cfg(doc_fragments)]
     let spec_on = spec.on();
+    #[cfg(doc_fragments)]
     let mut spec_items = Vec::new();
+    #[cfg(doc_fragments)]
     let mut spec_checks = Vec::new();
+    #[cfg(not(doc_fragments))]
+    let spec_checks: Vec<TokenStream2> = Vec::new();
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut members = Vec::new();
     let mut displays = Vec::new();
@@ -298,6 +307,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             }
             None => (quote!(&[]), quote!(::winnow_args::complete::Hint::Nothing)),
         };
+        #[cfg(doc_fragments)]
         if spec_on {
             let value_ty = payload.as_ref();
             spec_checks.extend(spec.spec_check(&input.generics, value_ty, None));
@@ -369,6 +379,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         ));
     }
     let name_lit = lit_str(&group_name);
+    #[cfg(doc_fragments)]
     if spec_on {
         crate::spec::write_group(&spec, &filed, &spec_items)?;
     }

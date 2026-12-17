@@ -72,7 +72,9 @@ replaces both, so its parser crates include them. Its generated code refers to
 the `bon` runtime crate, which `bench/runtime` depends on for the checks.
 
 The winnow-args cases are both 0.6.8: `args-native` ports the released derive,
-feature for feature, so the comparison is like for like.
+feature for feature, so the comparison is like for like. The benchmark leaves
+`WINNOW_ARGS_SPEC` unset, so the port's fragment emitter is compiled out, as
+it is for users who do not write documentation fragments.
 
 `bon-native` matches the released derive's runtime behavior, but its
 compile-fail UI diagnostics are not yet identical. Its numbers therefore

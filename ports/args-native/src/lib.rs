@@ -6,6 +6,7 @@ mod args;
 mod common;
 mod grammar;
 mod occurrence;
+#[cfg(doc_fragments)]
 mod spec;
 mod subcommand;
 mod value_enum;

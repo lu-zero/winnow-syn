@@ -261,6 +261,7 @@ enum Admonition {
 }
 
 impl Admonition {
+    #[cfg(doc_fragments)]
     fn name(self) -> &'static str {
         match self {
             Admonition::Note => "note",
@@ -519,10 +520,14 @@ struct Field {
     help: String,
     long_help: String,
     heading: Option<String>,
+    #[cfg_attr(not(doc_fragments), allow(dead_code))]
     surface: Option<String>,
+    #[cfg_attr(not(doc_fragments), allow(dead_code))]
     available_if: Vec<String>,
+    #[cfg_attr(not(doc_fragments), allow(dead_code))]
     effect: Option<String>,
     /// `spec = "Name"`: the name the pages file this type's value under.
+    #[cfg_attr(not(doc_fragments), allow(dead_code))]
     spec: Option<String>,
     hide: bool,
     value_name: Option<String>,
@@ -1340,17 +1345,20 @@ fn filed(input: &DeriveInput) -> String {
 }
 
 /// The name a field's value type is filed under: its `spec`, or the type's own.
+#[cfg(doc_fragments)]
 fn choices_name(spec: &crate::spec::Spec, stated: Option<&String>, ty: &Type) -> Option<String> {
     stated.cloned().or_else(|| spec.type_path(ty))
 }
 
 /// The name the value type's choices are looked for under.
+#[cfg(doc_fragments)]
 fn choices_link(spec: &crate::spec::Spec, field: &Field) -> Option<String> {
     choices_name(spec, field.spec.as_ref(), &value_type(field)?)
 }
 
 /// A documentation build fails where the choices stated on a field are not
 /// those of its type, so that a list written twice cannot drift.
+#[cfg(doc_fragments)]
 fn spec_check_stated(
     generics: &winnow_syn::generics::Generics,
     field: &Field,
@@ -1366,6 +1374,7 @@ fn spec_check_stated(
 }
 
 /// One item of a fragment, from the field's parsed options.
+#[cfg(doc_fragments)]
 fn spec_item(spec: &crate::spec::Spec, field: &Field) -> Result<crate::spec::ItemDoc> {
     let longs = field.longs();
     let keywords = if field.keywords {
@@ -1473,6 +1482,15 @@ struct EnvDoc {
     hide_choices: bool,
 }
 
+/// A form a command's output takes.
+#[derive(Clone)]
+pub(crate) struct OutputDoc {
+    pub name: String,
+    pub default: bool,
+    pub framing: String,
+    pub help: String,
+}
+
 #[derive(Default)]
 struct StructOptions {
     override_self: Option<OverrideSelf>,
@@ -1494,7 +1512,7 @@ struct StructOptions {
     available_if: Vec<String>,
     examples: Vec<[String; 3]>,
     /// Each a form the command's output takes, for the pages.
-    outputs: Vec<crate::spec::OutputDoc>,
+    outputs: Vec<OutputDoc>,
     /// Each a status and what it means, for the pages.
     exit_codes: Vec<(u8, String)>,
     /// Each an environment variable the command documents but no flag reads.
@@ -1736,11 +1754,11 @@ fn group_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<Group> {
 fn output_option(
     input: &mut Tokens<'_>,
     key: Span,
-    outputs: &mut Vec<crate::spec::OutputDoc>,
+    outputs: &mut Vec<OutputDoc>,
 ) -> grammar::Parsed<()> {
     needs_group(input, key, "expected `output(\"name\", ...)`")?;
     let expected = "expected `default`, `framing` or `help`";
-    let mut output = crate::spec::OutputDoc {
+    let mut output = OutputDoc {
         name: String::new(),
         default: false,
         framing: String::new(),
@@ -4477,10 +4495,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let verbatim = common::flag(&input.attrs, "verbatim_doc_comment");
     let (doc_about, doc_long_about) = docs(&input.attrs, verbatim)?;
     // The pages keep the doc comment where help shows a constant.
+    #[cfg(doc_fragments)]
     let about_text = options
         .about
         .as_ref()
         .map_or_else(|| doc_about.clone(), |s| s.page(&doc_about));
+    #[cfg(doc_fragments)]
     let long_about_text = options
         .long_about
         .as_ref()
@@ -4489,11 +4509,13 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let long_about = options
         .long_about
         .map_or_else(|| text(&doc_long_about), |s| s.help());
+    #[cfg(doc_fragments)]
     let (after_text, after_long_text) = (
         options.after_help.page(""),
         options.after_long_help.page(""),
     );
     let (after_help, after_long_help) = (options.after_help.help(), options.after_long_help.help());
+    #[cfg(doc_fragments)]
     let (before_text, before_long_text) = (
         options.before_help.page(""),
         options.before_long_help.page(""),
@@ -6674,8 +6696,13 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         (false, None) => None,
     };
     let filed = filed(input);
+    #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
+    #[cfg(doc_fragments)]
     let identity = spec.identity(&filed);
+    #[cfg(not(doc_fragments))]
+    let identity = filed.clone();
+    #[cfg(doc_fragments)]
     if spec.on() {
         spec_checks.extend(
             fields

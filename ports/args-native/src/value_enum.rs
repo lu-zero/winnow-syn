@@ -305,8 +305,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     };
     let (case, ignore_case, filed) = enum_options(input)?;
     let enum_name = &input.ident;
+    #[cfg(doc_fragments)]
     let spec_ctx = crate::spec::Spec::current(input.ident.span())?;
+    #[cfg(doc_fragments)]
     let spec = spec_ctx.identity(&filed);
+    #[cfg(not(doc_fragments))]
+    let spec = filed.clone();
 
     let mut infos = Vec::new();
     for variant in data {
@@ -319,7 +323,9 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let mut longest = 0usize;
     let mut visible = Vec::new();
     let mut visible_help: Vec<Option<TokenStream2>> = Vec::new();
+    #[cfg(doc_fragments)]
     let mut spec_choices = Vec::new();
+    #[cfg(doc_fragments)]
     let mut spec_choice_help = Vec::new();
     let mut arms = Vec::new();
     let mut variants = Vec::new();
@@ -335,6 +341,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 Some(c) => Some(constant(c)),
                 None => (!info.doc.is_empty()).then(|| text(&info.doc)),
             });
+            #[cfg(doc_fragments)]
             if spec_ctx.on() {
                 spec_choices.push(info.names[0].clone());
                 spec_choice_help.push(info.doc.clone());
@@ -383,9 +390,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         help_of.push(quote!(Self::#ident => #about,));
     }
 
+    #[cfg(doc_fragments)]
     if spec_choice_help.iter().all(String::is_empty) {
         spec_choice_help.clear();
     }
+    #[cfg(doc_fragments)]
     if spec_ctx.on() {
         crate::spec::write_choices(&spec_ctx, &filed, &spec_choices, &spec_choice_help)?;
     }

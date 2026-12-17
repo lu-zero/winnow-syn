@@ -19,6 +19,8 @@ use proc_macro2::TokenTree;
 use winnow_syn::generics::Generics;
 use winnow_syn::ty::Type;
 
+use crate::args::OutputDoc;
+
 /// Whether this compilation writes fragments, and where.
 pub(crate) enum SpecMode {
     /// `WINNOW_ARGS_SPEC` is unset or empty.
@@ -188,15 +190,6 @@ pub(crate) struct EnvDoc {
     pub choices: Vec<String>,
     pub choice_help: Vec<String>,
     pub hide_choices: bool,
-}
-
-/// A form a command's output takes.
-#[derive(Clone)]
-pub(crate) struct OutputDoc {
-    pub name: String,
-    pub default: bool,
-    pub framing: String,
-    pub help: String,
 }
 
 #[derive(Default)]
@@ -609,6 +602,8 @@ fn quote_basic(out: &mut String, text: &str) {
 /// Fragments this process has written, by directory, source file and name.
 /// A second body under one of them is a second type filed there.
 static WRITTEN: Mutex<Option<HashMap<Filed, String>>> = Mutex::new(None);
+/// Names each partial file apart from another write in this process.
+static PARTIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A fragment's directory, source file and name.
 type Filed = (String, String, String);
@@ -1016,7 +1011,13 @@ fn write_at(
     // Another target of this crate may be writing the same file. A rename
     // replaces it whole, so a reader never sees half of one.
     let file = dir.join(format!("{ident}.toml"));
-    let partial = dir.join(format!("{ident}.toml.{}", std::process::id()));
+    // Two writes in one process must not share a partial name: each is
+    // renamed whole, and the loser of a shared one would lose its file.
+    let partial = dir.join(format!(
+        "{ident}.toml.{}.{}",
+        std::process::id(),
+        PARTIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::write(&partial, &body)
         .and_then(|()| std::fs::rename(&partial, &file))
         .map_err(|source| {

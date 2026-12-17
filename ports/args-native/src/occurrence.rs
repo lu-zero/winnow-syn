@@ -41,10 +41,16 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let mut seen: HashMap<String, winnow_syn::Ident> = HashMap::new();
     let mut help_items: Vec<TokenStream2> = Vec::new();
     let (mut enum_hyphen_values, mut enum_keep_equals) = (false, false);
+    #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
+    #[cfg(doc_fragments)]
     let spec_on = spec.on();
+    #[cfg(doc_fragments)]
     let mut spec_rows = Vec::new();
+    #[cfg(doc_fragments)]
     let mut spec_checks = Vec::new();
+    #[cfg(not(doc_fragments))]
+    let spec_checks: Vec<TokenStream2> = Vec::new();
 
     // Options on the enum are defaults for every value-taking variant.
     for raw in raw_options(&input.attrs)? {
@@ -73,6 +79,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let mut keep_equals = enum_keep_equals;
         let mut detached_only = false;
         let (mut skip, mut is_unknown, mut is_bundle) = (false, false, false);
+        #[cfg(doc_fragments)]
         let mut stated: Option<String> = None;
 
         for raw in raw_options(&variant.attrs)? {
@@ -142,7 +149,10 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                             "`spec` is a name as a type's is: a file is named after it",
                         ));
                     }
-                    stated = Some(text);
+                    #[cfg(doc_fragments)]
+                    {
+                        stated = Some(text);
+                    }
                 }
                 "skip_spec" | "verbatim_doc_comment" => {}
                 _ => {
@@ -236,6 +246,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     false,
                     false,
                 )?);
+                #[cfg(doc_fragments)]
                 if spec_on {
                     spec_checks.extend(spec.spec_check(&input.generics, Some(ty), stated.as_ref()));
                     spec_rows.push(occurrence_spec(
@@ -315,6 +326,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             require_equals,
             default_missing.is_some(),
         )?);
+        #[cfg(doc_fragments)]
         if spec_on {
             let value_ty = takes.map(|ty| spanned.or(optional).unwrap_or(ty));
             spec_checks.extend(spec.spec_check(&input.generics, value_ty, stated.as_ref()));
@@ -516,7 +528,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let is_long = matches_name(&single_dash);
     let name = &input.ident;
     let filed = common::filed(input);
+    #[cfg(doc_fragments)]
     let identity = spec.identity(&filed);
+    #[cfg(not(doc_fragments))]
+    let identity = filed.clone();
+    #[cfg(doc_fragments)]
     if spec_on {
         crate::spec::write_occurrence(&spec, &filed, &spec_rows)?;
     }
@@ -661,6 +677,7 @@ fn occurrence_item(
 /// A help item's `choice_help`: `None` unless a choice is described, and always
 /// without the `help-text` feature, so most items cost no relocation.
 /// A variant's help and doc, read into its spec row.
+#[cfg(doc_fragments)]
 fn occurrence_spec(
     variant: &Variant,
     mut item: crate::spec::ItemDoc,

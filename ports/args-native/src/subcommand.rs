@@ -63,7 +63,9 @@ struct Info {
     about_constant: Option<TokenStream2>,
     deprecation: Option<Deprecation>,
     stated_spec: Option<String>,
+    #[cfg_attr(not(doc_fragments), allow(dead_code))]
     surface: Option<String>,
+    #[cfg_attr(not(doc_fragments), allow(dead_code))]
     available_if: Vec<String>,
 }
 
@@ -614,11 +616,20 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let mut structs = Vec::new();
     let mut external: Option<(Ident, Type)> = None;
     let filed = filed(input)?;
+    #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
+    #[cfg(doc_fragments)]
     let identity = spec.identity(&filed);
+    #[cfg(not(doc_fragments))]
+    let identity = filed.clone();
+    #[cfg(doc_fragments)]
     let spec_on = spec.on();
+    #[cfg(doc_fragments)]
     let mut spec_variants = Vec::new();
+    #[cfg(doc_fragments)]
     let mut spec_checks = Vec::new();
+    #[cfg(not(doc_fragments))]
+    let spec_checks: Vec<TokenStream2> = Vec::new();
 
     for variant in data {
         let ident = &variant.ident;
@@ -641,6 +652,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
             Fields::Named(_) => Some(variant_struct(input, variant, &info, &filed)?),
             _ => None,
         };
+        #[cfg(doc_fragments)]
         let fields_of_stated = fields_of
             .as_ref()
             .and_then(|(_, _, stated, _)| stated.clone());
@@ -697,6 +709,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
                 })
             }
         };
+        #[cfg(doc_fragments)]
         if spec_on {
             let ty = if has_inner {
                 let stated = info.stated_spec.clone().or(fields_of_stated.clone());
@@ -857,6 +870,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let (about_text, long_about_text) = docs(&input.attrs)?;
     let about = common::text(&about_text);
     let long_about = common::text(&long_about_text);
+    #[cfg(doc_fragments)]
     if spec_on {
         crate::spec::write_subcommands(
             &spec,
