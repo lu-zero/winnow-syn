@@ -336,15 +336,17 @@ pub fn string_list_tokens(tokens: &TokenStream) -> Option<Vec<SharedStr>> {
 /// of the parameters of a closure that starts it.  This has to be a scan,
 /// because a derive decides what its values are.
 pub(crate) fn value_len(tokens: &[TokenTree]) -> usize {
-    // A `<` that is never closed was a comparison, as in `|x| x < 3, next = 1`.
-    match scan_value(tokens, true) {
-        (end, true) => end,
-        (_, false) => scan_value(tokens, false).0,
+    let (end, closed) = scan_value(tokens, &[]);
+    match closed {
+        // A `<` that is never closed was a comparison, as in `|x| x < 3, next = 1`.
+        false => scan_value(tokens, &unmatched_opens(tokens)).0,
+        true => end,
     }
 }
 
 /// Where the value ends, and whether every `<` it opened was closed.
-fn scan_value(tokens: &[TokenTree], track_angles: bool) -> (usize, bool) {
+/// Opens listed in `comparisons` are read as comparisons.
+fn scan_value(tokens: &[TokenTree], comparisons: &[usize]) -> (usize, bool) {
     let mut angles = Angles::default();
     // `||` is a closure without parameters.
     let mut closure_params = matches!(tokens, [first, rest @ ..]
@@ -356,12 +358,30 @@ fn scan_value(tokens: &[TokenTree], track_angles: bool) -> (usize, bool) {
         if index > 0 && is_punct_tt(token, '|') {
             closure_params = false;
         }
-        if track_angles {
+        if comparisons.binary_search(&index).is_err() {
             angles.step(token);
         }
         false
     });
     (end.unwrap_or(tokens.len()), angles.depth == 0)
+}
+
+/// The positions of the `<` that [`Angles`] opened and never closed, in order.
+fn unmatched_opens(tokens: &[TokenTree]) -> Vec<usize> {
+    let mut angles = Angles::default();
+    let mut open = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let depth = angles.depth;
+        angles.step(token);
+        match angles.depth.cmp(&depth) {
+            std::cmp::Ordering::Greater => open.push(index),
+            std::cmp::Ordering::Less => {
+                open.pop();
+            }
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+    open
 }
 
 fn value(input: &mut Tokens<'_>) -> Result<TokenStream> {
@@ -787,6 +807,27 @@ mod tests {
         assert_eq!(attrs[0].value().unwrap().to_string(), "| x | x < 3");
         assert_eq!(attrs[1].value().unwrap().to_string(), "1");
         assert_eq!(attrs[2].value().unwrap().to_string(), "a < b");
+    }
+
+    #[test]
+    fn values_keep_a_generic_list_and_a_comparison_apart() {
+        for (source, want) in [
+            (
+                "x = foo::<A, B>() < c, y = 1",
+                ["foo ::< A , B > () < c", "1"],
+            ),
+            ("x = foo::<A, B>(), y = 1", ["foo ::< A , B > ()", "1"]),
+            ("x = a < b && c > d, y = 1", ["a < b && c > d", "1"]),
+            ("check = |x| x < 3, next = 1", ["| x | x < 3", "1"]),
+            ("x = a as Foo<A, B>, y = 1", ["a as Foo < A , B >", "1"]),
+        ] {
+            let attrs = deser_meta(source.parse().unwrap()).unwrap();
+            let values: Vec<String> = attrs
+                .iter()
+                .map(|item| item.value().unwrap().to_string())
+                .collect();
+            assert_eq!(values, want, "{source}");
+        }
     }
 
     #[test]
