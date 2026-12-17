@@ -10,6 +10,15 @@ use proc_macro2::Spacing;
 /// Why a value has no end: the token it stopped at, and what was expected there.
 pub(crate) type Stuck = (usize, &'static str);
 
+/// Where the scan is, which decides what the next `<` or `|` means.
+#[derive(Clone, Copy, PartialEq)]
+enum Position {
+    /// At the start or after an operator: an operand comes, so `<` opens and `|` starts a closure.
+    ExpectOperand,
+    /// After an operand: `<` compares and `|` is a bit-or.
+    AfterOperand,
+}
+
 fn punct(tokens: &[TokenTree], i: usize) -> Option<(char, bool)> {
     match tokens.get(i) {
         Some(TokenTree::Punct(p)) => Some((p.as_char(), p.spacing() == Spacing::Joint)),
@@ -65,7 +74,7 @@ fn expects_operand(word: &str) -> bool {
 /// The length of the expression at the start of `tokens`.
 pub(crate) fn expr(tokens: &[TokenTree]) -> Result<usize, Stuck> {
     let mut i = 0;
-    let mut operand = false;
+    let mut position = Position::ExpectOperand;
     while let Some(token) = tokens.get(i) {
         match token {
             TokenTree::Punct(p) => match p.as_char() {
@@ -75,22 +84,22 @@ pub(crate) fn expr(tokens: &[TokenTree]) -> Result<usize, Stuck> {
                     if is(tokens, i, '<') {
                         i = angles(tokens, i)?;
                     }
-                    operand = true;
+                    position = Position::AfterOperand;
                     continue;
                 }
-                '<' if !operand => {
+                '<' if position == Position::ExpectOperand => {
                     i = angles(tokens, i)?;
-                    operand = true;
+                    position = Position::AfterOperand;
                     continue;
                 }
-                '|' if !operand => {
+                '|' if position == Position::ExpectOperand => {
                     i = closure_head(tokens, i)?;
-                    operand = false;
+                    position = Position::ExpectOperand;
                     continue;
                 }
                 '\'' => {
                     i += 2;
-                    operand = true;
+                    position = Position::AfterOperand;
                     continue;
                 }
                 '?' => {}
@@ -101,16 +110,21 @@ pub(crate) fn expr(tokens: &[TokenTree]) -> Result<usize, Stuck> {
                     {
                         i += 1;
                     }
-                    operand = false;
+                    position = Position::ExpectOperand;
                 }
             },
             TokenTree::Ident(word) if word == "as" => {
                 i = ty(tokens, i + 1)?;
-                operand = true;
+                position = Position::AfterOperand;
                 continue;
             }
-            TokenTree::Ident(word) => operand = !expects_operand(&word.to_string()),
-            TokenTree::Literal(_) | TokenTree::Group(_) => operand = true,
+            TokenTree::Ident(word) => {
+                position = match expects_operand(&word.to_string()) {
+                    true => Position::ExpectOperand,
+                    false => Position::AfterOperand,
+                }
+            }
+            TokenTree::Literal(_) | TokenTree::Group(_) => position = Position::AfterOperand,
         }
         i += 1;
     }
