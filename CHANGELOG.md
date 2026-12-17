@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-17)
 
 ### Added
 
@@ -44,8 +44,7 @@
   dropping the name, as syn 3's `NamedArg` does.
 - `Member::Unnamed` now holds an `Index` (its value and span) instead of the
   `{ index: Literal, span: Span }` shape of 0.1.0. This breaks code that
-  matches the old variant, so the next release cannot be a patch; its
-  version is not decided yet.
+  matches the old variant, so this release is 0.2.0.
 
 ### Fixed
 
