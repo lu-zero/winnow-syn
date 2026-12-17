@@ -58,10 +58,12 @@ derive.
 [`ports/`](ports/Cargo.toml) has five derives ported from syn, each compared
 with the released derive by `just bench`:
 
-- **`args-native`** - winnow-args-derive 0.6.8. All of the derive's copied
-  tests pass, including its UI cases, and so do its spec-fragment tests (with
-  `WINNOW_ARGS_SPEC` set) and doctests. Setting `WINNOW_ARGS_SPEC` compiles
-  its fragment emitter; without it that code is left out of the build.
+- **`args-native`** - winnow-args-derive 0.6.8, adapted from the released
+  derive. The released derive's own suite passes against it - behaviour, UI,
+  spec fragments and doctests - run from the winnow-args repository with the
+  derive swapped for this port. Setting `WINNOW_ARGS_SPEC` compiles its
+  fragment emitter; without it that code is left out of the build, and
+  `just check` compiles and tests it once.
 - **`deser-native`** - deser-derive 0.10.2. Its 397 derive tests pass, and so
   do the port's own in [`ports/deser-native/tests/`](ports/deser-native/tests).
   The conformance walk needs a deser checkout at `DESER_SRC` and skips without

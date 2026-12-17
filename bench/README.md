@@ -71,8 +71,10 @@ results do not compare with that smaller build, because it does less.
 replaces both, so its parser crates include them. Its generated code refers to
 the `bon` runtime crate, which `bench/runtime` depends on for the checks.
 
-The winnow-args cases are both 0.6.8: `args-native` ports the released derive,
-feature for feature, so the comparison is like for like. The benchmark leaves
+The winnow-args cases are both 0.6.8: `args-native` ports the released
+derive's behavior, so the comparison is like for like; the differences that
+remain are error message texts and spans, recorded in `docs/CHECKLIST.md`.
+The benchmark leaves
 `WINNOW_ARGS_SPEC` unset, so the port's fragment emitter is compiled out, as
 it is for users who do not write documentation fragments.
 

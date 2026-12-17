@@ -41,8 +41,10 @@ partial, `[ ]` not done. Size and speed against syn are in
 Each is in `ports/`, has every feature of the released derive, and is compared
 with it by `just bench`.
 
-- [x] `args-native`, winnow-args-derive 0.6.8: all of the derive's copied tests,
-      spec fragments and doctests.
+- [x] `args-native`, winnow-args-derive 0.6.8: the released derive's own
+      suite passes against it (behaviour, UI, spec fragments, doctests; run
+      from the winnow-args repository with the derive swapped for the port),
+      and `just check` compiles and tests the fragment emitter.
 - [x] `deser-native`, deser-derive 0.10.2: 397/397 of deser's derive tests, and its
       own tests in `ports/deser-native/tests/`.
 - [x] `thiserror-native`, thiserror-impl 2.0.21: thiserror's tests, and the same
@@ -149,6 +151,11 @@ measure it with `just bench`.
 - **A fn-pointer parameter is a subset of syn 3's `NamedArg`.** `fn(#[allow(x)] u8)`
   is held as `Type::Opaque`, and `args: ...` is an ordinary input where syn 3
   has `NamedArg.attrs` and `FnPtrVariadic`.
+- **`args-native` error texts and spans can drift from the released derive.**
+  A bare value option (`spec`, `name`, `alias`) reports TEXT_EXPECTED at the
+  key where the released derive says "expected `=`" at the next token: the
+  port reads options as written and cannot see past the key. Message texts
+  match where the grammars share them.
 
 ## Compared with syn 3.0.6
 

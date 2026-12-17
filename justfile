@@ -15,6 +15,8 @@ check:
     cargo test -p winnow-syn --features meta-derive
     cargo fmt --all --check --manifest-path ports/Cargo.toml
     cargo test --locked --manifest-path ports/Cargo.toml --workspace
+    # Once with the fragment emitter compiled in, so args-native's spec.rs is checked too.
+    WINNOW_ARGS_SPEC=target/spec-check cargo test --locked --manifest-path ports/Cargo.toml -p args-native
     cargo check --locked --manifest-path bench/Cargo.toml --workspace
 
 # Compare with syn on the crates in a cargo registry directory, such as ~/.cargo/registry/src/index.crates.io-*
