@@ -19,20 +19,114 @@ use proc_macro2::TokenTree;
 use winnow_syn::generics::Generics;
 use winnow_syn::ty::Type;
 
-/// Whether this compilation should write fragments.
-pub(crate) fn enabled() -> bool {
-    dir().is_some()
+/// Whether this compilation writes fragments, and where.
+pub(crate) enum SpecMode {
+    /// `WINNOW_ARGS_SPEC` is unset or empty.
+    Off,
+    /// It is set, but this is an editor's macro server: an editor expands a
+    /// type again at each edit, for no build, so nothing is written. This is
+    /// its own state, not an absent directory: the variable is in play.
+    Suppressed,
+    /// It names this directory, an absolute path.
+    Emit(PathBuf),
 }
 
-fn dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("WINNOW_ARGS_SPEC").filter(|dir| !dir.is_empty())?;
-    // An editor's macro server expands a type again at each edit, for no
-    // build: with the variable in its environment it writes nothing.
-    let editor = std::env::current_exe().is_ok_and(|exe| {
-        exe.file_stem()
-            .is_some_and(|name| name.to_string_lossy().starts_with("rust-analyzer"))
-    });
-    (!editor).then(|| PathBuf::from(dir))
+impl SpecMode {
+    /// This derivation's mode, read once: the variable, the executable that
+    /// reads it, and the path it names, checked here rather than at a write.
+    pub(crate) fn current(span: Span) -> crate::common::Result<Self> {
+        let Some(dir) = std::env::var_os("WINNOW_ARGS_SPEC").filter(|dir| !dir.is_empty()) else {
+            return Ok(Self::Off);
+        };
+        let editor = std::env::current_exe().is_ok_and(|exe| {
+            exe.file_stem()
+                .is_some_and(|name| name.to_string_lossy().starts_with("rust-analyzer"))
+        });
+        if editor {
+            return Ok(Self::Suppressed);
+        }
+        let dir = PathBuf::from(dir);
+        if !dir.is_absolute() {
+            return Err(crate::common::Error::new(
+                span,
+                format!(
+                    "`WINNOW_ARGS_SPEC` is `{}`, which is not an absolute path",
+                    dir.display()
+                ),
+            ));
+        }
+        Ok(Self::Emit(dir))
+    }
+
+    /// The directory fragments go to, when this mode writes them.
+    pub(crate) fn dir(&self) -> Option<&Path> {
+        match self {
+            Self::Off | Self::Suppressed => None,
+            Self::Emit(dir) => Some(dir),
+        }
+    }
+
+    /// Whether this mode writes fragments.
+    pub(crate) fn on(&self) -> bool {
+        matches!(self, Self::Emit(_))
+    }
+}
+
+/// What one derivation's fragment emission needs: the mode, and where the
+/// type is when the mode writes. Read once per derive, passed down, so no
+/// call reads another derive's context.
+pub(crate) struct Spec {
+    mode: SpecMode,
+    scope: Option<Scope>,
+    /// The span of the derived type's name, where a write reports an error.
+    span: Span,
+}
+
+impl Spec {
+    pub(crate) fn current(span: Span) -> crate::common::Result<Self> {
+        let mode = SpecMode::current(span)?;
+        let scope = mode.on().then(|| Scope::new(span));
+        Ok(Self { mode, scope, span })
+    }
+
+    pub(crate) fn on(&self) -> bool {
+        self.mode.on()
+    }
+
+    /// What a derived type's `SPEC` constant holds in a documentation build,
+    /// `CRATE:MODULES:Name`, or the name alone in any other build.
+    pub(crate) fn identity(&self, filed: &str) -> String {
+        match &self.scope {
+            Some(scope) => format!("{}:{}:{filed}", scope.target, scope.module()),
+            None => filed.to_owned(),
+        }
+    }
+
+    pub(crate) fn type_path(&self, ty: &Type) -> Option<String> {
+        type_path(self.scope.as_ref()?, ty)
+    }
+
+    pub(crate) fn spec_type(
+        &self,
+        stated: Option<String>,
+        ty: &Type,
+    ) -> crate::common::Result<String> {
+        stated.or_else(|| self.type_path(ty)).ok_or_else(|| {
+            crate::common::Error::new(
+                ty.span(),
+                "this type needs a name when `WINNOW_ARGS_SPEC` is set: state it, as `spec = \"Name\"`",
+            )
+        })
+    }
+
+    pub(crate) fn spec_check(
+        &self,
+        generics: &Generics,
+        ty: Option<&Type>,
+        stated: Option<&String>,
+    ) -> Option<TokenStream> {
+        spec_check(self.scope.as_ref()?, generics, ty, stated)
+    }
 }
 
 #[derive(Default)]
@@ -170,8 +264,11 @@ pub(crate) struct ItemDoc {
     pub effect: Option<String>,
 }
 
-pub(crate) fn write_args(span: Span, doc: &ArgsDoc) -> crate::common::Result<()> {
-    write_at(span, &doc.ident, &args_toml(doc))
+pub(crate) fn write_args(spec: &Spec, doc: &ArgsDoc) -> crate::common::Result<()> {
+    let (Some(root), Some(scope)) = (spec.mode.dir(), &spec.scope) else {
+        return Ok(());
+    };
+    write_at(root, scope, spec.span, &doc.ident, &args_toml(doc))
 }
 
 /// A `Subcommand` enum, for its fragment.
@@ -185,10 +282,13 @@ pub(crate) struct SubsDoc<'a> {
 }
 
 pub(crate) fn write_subcommands(
-    span: Span,
+    spec: &Spec,
     ident: &str,
     doc: &SubsDoc<'_>,
 ) -> crate::common::Result<()> {
+    let (Some(root), Some(scope)) = (spec.mode.dir(), &spec.scope) else {
+        return Ok(());
+    };
     let mut out = String::new();
     header(&mut out, "subcommands", ident);
     field(&mut out, "about", doc.about);
@@ -209,45 +309,58 @@ pub(crate) fn write_subcommands(
         deprecated(&mut out, &variant.deprecated);
         opt(&mut out, "ty", &variant.ty);
     }
-    write_at(span, ident, &out)
+    write_at(root, scope, spec.span, ident, &out)
 }
 
 pub(crate) fn write_occurrence(
-    span: Span,
+    spec: &Spec,
     ident: &str,
     items: &[ItemDoc],
 ) -> crate::common::Result<()> {
+    let (Some(root), Some(scope)) = (spec.mode.dir(), &spec.scope) else {
+        return Ok(());
+    };
     let mut out = String::new();
     header(&mut out, "occurrence", ident);
     for item in items {
         out.push('\n');
         out.push_str(&item_toml(item));
     }
-    write_at(span, ident, &out)
+    write_at(root, scope, spec.span, ident, &out)
 }
 
 /// An `ArgGroup` enum, for its fragment: one row a member.
-pub(crate) fn write_group(span: Span, ident: &str, items: &[ItemDoc]) -> crate::common::Result<()> {
+pub(crate) fn write_group(
+    spec: &Spec,
+    ident: &str,
+    items: &[ItemDoc],
+) -> crate::common::Result<()> {
+    let (Some(root), Some(scope)) = (spec.mode.dir(), &spec.scope) else {
+        return Ok(());
+    };
     let mut out = String::new();
     header(&mut out, "group", ident);
     for item in items {
         out.push('\n');
         out.push_str(&item_toml(item));
     }
-    write_at(span, ident, &out)
+    write_at(root, scope, spec.span, ident, &out)
 }
 
 pub(crate) fn write_choices(
-    span: Span,
+    spec: &Spec,
     ident: &str,
     choices: &[String],
     help: &[String],
 ) -> crate::common::Result<()> {
+    let (Some(root), Some(scope)) = (spec.mode.dir(), &spec.scope) else {
+        return Ok(());
+    };
     let mut out = String::new();
     header(&mut out, "choices", ident);
     strings(&mut out, "choices", choices);
     strings(&mut out, "help", help);
-    write_at(span, ident, &out)
+    write_at(root, scope, spec.span, ident, &out)
 }
 
 fn args_toml(doc: &ArgsDoc) -> String {
@@ -394,7 +507,7 @@ fn opt(out: &mut String, key: &str, value: &Option<String>) {
 fn pair(out: &mut String, key: &str, value: &str) {
     out.push_str(key);
     out.push_str(" = ");
-    out.push_str(&quote_basic(value));
+    quote_basic(out, value);
     out.push('\n');
 }
 
@@ -412,8 +525,19 @@ fn opt_char(out: &mut String, key: &str, value: Option<char>) {
 }
 
 fn chars(out: &mut String, key: &str, values: &[char]) {
-    let owned: Vec<String> = values.iter().map(char::to_string).collect();
-    strings(out, key, &owned);
+    if values.is_empty() {
+        return;
+    }
+    out.push_str(key);
+    out.push_str(" = [");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        let mut text = [0u8; 4];
+        quote_basic(out, value.encode_utf8(&mut text));
+    }
+    out.push_str("]\n");
 }
 
 /// `deprecated = "…"` (empty when no reason is given), and its releases.
@@ -437,9 +561,9 @@ fn pairs(out: &mut String, key: &str, values: &[[String; 2]]) {
             out.push_str(", ");
         }
         out.push('[');
-        out.push_str(&quote_basic(first));
+        quote_basic(out, first);
         out.push_str(", ");
-        out.push_str(&quote_basic(second));
+        quote_basic(out, second);
         out.push(']');
     }
     out.push_str("]\n");
@@ -455,14 +579,14 @@ fn strings(out: &mut String, key: &str, values: &[String]) {
         if index > 0 {
             out.push_str(", ");
         }
-        out.push_str(&quote_basic(value));
+        quote_basic(out, value);
     }
     out.push_str("]\n");
 }
 
 /// A TOML basic string, so `true`, `no` and `4` stay text.
-fn quote_basic(text: &str) -> String {
-    let mut out = String::from("\"");
+fn quote_basic(out: &mut String, text: &str) {
+    out.push('"');
     for char in text.chars() {
         match char {
             '\\' => out.push_str("\\\\"),
@@ -477,7 +601,6 @@ fn quote_basic(text: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
 /// Fragments this process has written, by directory, source file and name.
@@ -487,58 +610,76 @@ static WRITTEN: Mutex<Option<HashMap<Filed, String>>> = Mutex::new(None);
 /// A fragment's directory, source file and name.
 type Filed = (String, String, String);
 
-/// Where a type is: the directory of its crate's fragments, its source file
-/// from the package's directory, and its modules, both with `/` between
-/// their parts. Two types of one name are told apart by them.
-struct Place {
+/// Where a type is, read once from its span: the directory of its crate's
+/// fragments, its source file from the package's directory, and its modules,
+/// both with `/` between their parts; the file the marks of its `mod` blocks
+/// belong to; and the `mod name { … }` blocks around it. Two types of one
+/// name are told apart by them.
+pub(crate) struct Scope {
+    /// The source file, absolute: its names are read from it.
+    path: PathBuf,
+    /// The directory of the crate's fragments, the binary's told from the
+    /// library's.
     target: String,
+    /// The source file from the package's directory.
     file: String,
-    module: String,
+    /// The type's full module path, a part a module.
+    modules: Vec<String>,
+    /// The `mod name { … }` blocks around the type, when the file says which
+    /// they are, with the marks of the other blocks among them.
+    around: Option<Vec<String>>,
 }
 
-fn place(span: Span) -> Place {
-    // A library and a binary of one package have one crate name, and may each
-    // have a type of one name: the binary's directory says which it is.
-    let mut target = std::env::var("CARGO_CRATE_NAME").unwrap_or_else(|_| "_".to_owned());
-    if std::env::var_os("CARGO_BIN_NAME").is_some() {
-        target.push_str("-bin");
-    }
-    let local = span.unwrap().local_file().unwrap_or_default();
-    let local = std::path::absolute(&local).unwrap_or(local);
-    let parts = normal(&local);
-    let package = std::env::var_os("CARGO_MANIFEST_DIR").map(|dir| normal(Path::new(&dir)));
-    // A file outside the package (`path = "../examples/x.rs"`) is told from
-    // where the two part ways.
-    let shared = package.map_or(0, |package| {
-        let same = parts.iter().zip(&package).take_while(|(a, b)| a == b);
-        same.count().min(parts.len().saturating_sub(1))
-    });
-    let parts = &parts[shared..];
-    // `cli/add.rs` and `cli/add/mod.rs` are both the module `cli::add`.
-    let mut modules = parts.to_vec();
-    if let Some(last) = modules.pop() {
-        let stem = last
-            .rsplit_once('.')
-            .map_or(last.as_str(), |(stem, _)| stem);
-        if stem != "mod" {
-            modules.push(stem.to_owned());
+impl Scope {
+    fn new(span: Span) -> Self {
+        // A library and a binary of one package have one crate name, and may each
+        // have a type of one name: the binary's directory says which it is.
+        let mut target = std::env::var("CARGO_CRATE_NAME").unwrap_or_else(|_| "_".to_owned());
+        if std::env::var_os("CARGO_BIN_NAME").is_some() {
+            target.push_str("-bin");
+        }
+        let local = span.unwrap().local_file().unwrap_or_default();
+        let local = std::path::absolute(&local).unwrap_or(local);
+        let parts = normal(&local);
+        let package = std::env::var_os("CARGO_MANIFEST_DIR").map(|dir| normal(Path::new(&dir)));
+        // A file outside the package (`path = "../examples/x.rs"`) is told from
+        // where the two part ways.
+        let shared = package.map_or(0, |package| {
+            let same = parts.iter().zip(&package).take_while(|(a, b)| a == b);
+            same.count().min(parts.len().saturating_sub(1))
+        });
+        let parts = &parts[shared..];
+        // `cli/add.rs` and `cli/add/mod.rs` are both the module `cli::add`.
+        let mut modules = parts.to_vec();
+        if let Some(last) = modules.pop() {
+            let stem = last
+                .rsplit_once('.')
+                .map_or(last.as_str(), |(stem, _)| stem);
+            if stem != "mod" {
+                modules.push(stem.to_owned());
+            }
+        }
+        let ident = span.unwrap().source_text().unwrap_or_default();
+        let around = inline_modules(&local, ident.trim_start_matches("r#"));
+        modules.extend(
+            around
+                .iter()
+                .flatten()
+                .filter(|part| !is_block(part))
+                .cloned(),
+        );
+        Self {
+            path: local,
+            target,
+            file: parts.join("/"),
+            modules,
+            around,
         }
     }
-    let ident = span.unwrap().source_text().unwrap_or_default();
-    let around = inline_modules(&local, ident.trim_start_matches("r#"));
-    modules.extend(
-        around
-            .iter()
-            .flatten()
-            .filter(|part| !is_block(part))
-            .cloned(),
-    );
-    *AROUND.lock().unwrap_or_else(PoisonError::into_inner) =
-        around.map(|around| (around, modules.clone()));
-    Place {
-        target,
-        file: parts.join("/"),
-        module: modules.join("/"),
+
+    /// The module path, `/` between its parts, as an identity writes it.
+    fn module(&self) -> String {
+        self.modules.join("/")
     }
 }
 
@@ -565,11 +706,6 @@ fn is_block(part: &str) -> bool {
 }
 
 type Imported = HashMap<(Vec<String>, String), Option<Vec<String>>>;
-
-/// The `mod name { … }` blocks around the type being derived, when its file
-/// says which they are, and all its modules: what the names its fields write
-/// are read in.
-static AROUND: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
 
 static NAMES: Mutex<Option<HashMap<PathBuf, Names>>> = Mutex::new(None);
 
@@ -606,11 +742,10 @@ fn inline_modules(file: &Path, ident: &str) -> Option<Vec<String>> {
 /// The modules `self` and `super` are, in the path of a field of the type
 /// being derived: its own, and those above. None where they are not known,
 /// or where `super` is the crate's root, whose file no fragment says.
-pub(crate) fn above(supers: usize) -> Option<Vec<String>> {
-    let around = AROUND.lock().unwrap_or_else(PoisonError::into_inner);
-    let (_, modules) = around.as_ref()?;
-    let kept = modules.len().checked_sub(supers)?;
-    (kept >= 2).then(|| modules[..kept].to_vec())
+pub(crate) fn above(scope: &Scope, supers: usize) -> Option<Vec<String>> {
+    scope.around.as_ref()?;
+    let kept = scope.modules.len().checked_sub(supers)?;
+    (kept >= 2).then(|| scope.modules[..kept].to_vec())
 }
 
 /// Where a type written as one bare name is from.
@@ -623,37 +758,47 @@ pub(crate) enum Origin {
     Unknown,
 }
 
-/// Where the bare `name` at `span` is from, read where the type being
-/// derived is: in the same `mod name { … }` blocks of its file.
-pub(crate) fn origin(span: Span, name: &str) -> Origin {
-    let around = AROUND.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some((around, _)) = around.as_ref() else {
+/// Where the bare `name` is from, read where the type being derived is: in
+/// the same `mod name { … }` blocks of its file.
+pub(crate) fn origin(scope: &Scope, name: &str) -> Origin {
+    let Some(around) = &scope.around else {
         return Origin::Unknown;
     };
-    let local = span.unwrap().local_file().unwrap_or_default();
-    let local = std::path::absolute(&local).unwrap_or(local);
-    names(&local, |names| {
+    names(&scope.path, |names| {
         // A block sees what it declares and imports, then what the blocks
         // around it do, up to its module; a module sees only its own.
-        let mut scope = around.clone();
+        let mut current = around.as_slice();
         loop {
             let here = |declared: &Vec<(Vec<String>, bool)>| {
-                declared.iter().any(|(inside, _)| *inside == scope)
+                declared
+                    .iter()
+                    .any(|(inside, _)| inside.as_slice() == current)
             };
             if names.declared.get(name).is_some_and(here) {
                 return Origin::Here;
             }
-            match names.imported.get(&(scope.clone(), name.to_owned())) {
+            match imported(names, current, name) {
                 Some(Some(path)) => return Origin::Imported(path.clone()),
                 Some(None) => return Origin::Unknown,
                 None => {}
             }
-            if !scope.last().is_some_and(|part| is_block(part)) {
+            if !current.last().is_some_and(|part| is_block(part)) {
                 return Origin::Unknown;
             }
-            scope.pop();
+            current = &current[..current.len() - 1];
         }
     })
+}
+
+/// The path a `use` brings `name` in by at `scope`, if one does: none when
+/// none does, `Some(None)` when two do from different places. The key is
+/// compared rather than built, so a lookup allocates nothing.
+fn imported<'a>(names: &'a Names, scope: &[String], name: &str) -> Option<&'a Option<Vec<String>>> {
+    names
+        .imported
+        .iter()
+        .find(|((inside, imported), _)| inside.as_slice() == scope && imported.as_str() == name)
+        .map(|(_, path)| path)
 }
 
 fn unraw(ident: &proc_macro2::Ident) -> String {
@@ -792,17 +937,6 @@ fn import(tree: &[TokenTree], mut path: Vec<String>, inside: &[String], imported
     }
 }
 
-/// What a derived type's `SPEC` constant holds in a documentation build:
-/// `CRATE:MODULES:Name`, for the check where a field names the type. Any
-/// other build has the name alone, and no file is read for it.
-pub(crate) fn identity(span: Span, filed: &str) -> String {
-    if !enabled() {
-        return filed.to_owned();
-    }
-    let place = place(span);
-    format!("{}:{}:{filed}", place.target, place.module)
-}
-
 /// The names in a path, `..` followed.
 fn normal(path: &Path) -> Vec<String> {
     let mut parts = Vec::new();
@@ -818,58 +952,80 @@ fn normal(path: &Path) -> Vec<String> {
     parts
 }
 
-fn write_at(span: Span, ident: &str, body: &str) -> crate::common::Result<()> {
-    let Some(root) = dir() else {
-        return Ok(());
-    };
+/// What an earlier write of a fragment under one key left.
+enum Filing {
+    /// Nothing: this one writes.
+    Fresh,
+    /// The same body: the file is there already.
+    Same,
+    /// Another body: a second type is filed under one name.
+    Conflict,
+}
+
+fn write_at(
+    root: &Path,
+    scope: &Scope,
+    span: Span,
+    ident: &str,
+    body: &str,
+) -> crate::common::Result<()> {
     let error = |message: String| crate::common::Error::new(span, message);
-    if !root.is_absolute() {
-        return Err(error(format!(
-            "`WINNOW_ARGS_SPEC` is `{}`, which is not an absolute path",
-            root.display()
-        )));
-    }
     if ident.is_empty() || ident.contains(['/', '\\']) {
         return Err(error(format!("`{ident}` is not a file name")));
     }
-    let Place {
-        target,
-        file: source,
-        module,
-    } = place(span);
     // With the other keys of the fragment, before its first table.
     let (version, rest) = body.split_once('\n').unwrap_or((body, ""));
     let mut body = format!("{version}\n");
-    field(&mut body, "file", &source);
-    field(&mut body, "module", &module);
+    field(&mut body, "file", &scope.file);
+    field(&mut body, "module", &scope.module());
     body.push_str(rest);
     // Where a file system has one name for `Opts` and `OPTS`, so has this.
-    let key = (target.clone(), source.clone(), ident.to_lowercase());
-    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
-    match written.get_or_insert_default().insert(key, body.clone()) {
-        Some(earlier) if earlier == body => return Ok(()),
-        Some(_) => {
+    let key = (
+        scope.target.clone(),
+        scope.file.clone(),
+        ident.to_lowercase(),
+    );
+    // Decided under the lock, written outside it. The record is of what is on
+    // disk, so it is kept only after the write: a failed one leaves no key,
+    // and a later expansion writes instead of answering that it did.
+    let filing = {
+        let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+        match written.get_or_insert_default().get(&key) {
+            Some(earlier) if earlier.as_str() == body.as_str() => Filing::Same,
+            Some(_) => Filing::Conflict,
+            None => Filing::Fresh,
+        }
+    };
+    match filing {
+        Filing::Same => return Ok(()),
+        Filing::Conflict => {
             return Err(error(format!(
                 "two types of this file are filed under `{ident}`: give one another name for the documentation, as `#[arg(spec = \"Name\")]`, and state it again where a field or a variant holds that type"
             )));
         }
-        None => {}
+        Filing::Fresh => {}
     }
     // One directory a source file: a type of the same name in another file
     // has its own.
-    let dir = root.join(target).join(&source);
+    let dir = root.join(&scope.target).join(&scope.file);
     std::fs::create_dir_all(&dir)
         .map_err(|source| error(format!("creating {}: {source}", dir.display())))?;
     // Another target of this crate may be writing the same file. A rename
     // replaces it whole, so a reader never sees half of one.
     let file = dir.join(format!("{ident}.toml"));
     let partial = dir.join(format!("{ident}.toml.{}", std::process::id()));
-    std::fs::write(&partial, body)
+    std::fs::write(&partial, &body)
         .and_then(|()| std::fs::rename(&partial, &file))
         .map_err(|source| {
             let _ = std::fs::remove_file(&partial);
             error(format!("writing {}: {source}", file.display()))
-        })
+        })?;
+    WRITTEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_default()
+        .insert(key, body);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -929,6 +1085,95 @@ mod tests {
         assert!(!text.contains("name ="), "{text}");
         assert!(!text.contains("values ="), "{text}");
     }
+
+    /// A directory of one test, empty, gone at its end.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("winnow-args-spec-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn scope(
+        dir: &Path,
+        target: &str,
+        file: &str,
+        modules: &[&str],
+        around: Option<&[&str]>,
+    ) -> Scope {
+        let owned = |parts: &[&str]| parts.iter().map(|part| (*part).to_owned()).collect();
+        Scope {
+            path: dir.join(file),
+            target: target.to_owned(),
+            file: file.to_owned(),
+            modules: owned(modules),
+            around: around.map(owned),
+        }
+    }
+
+    /// A write that fails leaves nothing recorded, so the next try writes.
+    /// Recorded before the write, it would answer `Ok` with no file.
+    #[test]
+    fn a_failed_write_is_tried_again() {
+        let root = scratch("retry");
+        // A file where the fragment's directory belongs: creating it fails.
+        let blocked = root.join("crate-retry");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let scope = scope(&root, "crate-retry", "retry.rs", &["retry"], None);
+        let body = "version = 1\nkind = \"args\"\nident = \"Retry\"\n";
+        let failed = write_at(&root, &scope, Span::call_site(), "Retry", body);
+        assert!(failed.is_err(), "{failed:?}");
+        std::fs::remove_file(&blocked).unwrap();
+        write_at(&root, &scope, Span::call_site(), "Retry", body).unwrap();
+        assert!(root.join("crate-retry/retry.rs/Retry.toml").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two bodies under one name are two types, and an error; the same body
+    /// again is the file already there.
+    #[test]
+    fn two_types_under_one_name_are_an_error() {
+        let root = scratch("twice");
+        let scope = scope(&root, "crate-twice", "twice.rs", &["twice"], None);
+        let first = "version = 1\nkind = \"args\"\nident = \"Same\"\n";
+        write_at(&root, &scope, Span::call_site(), "Same", first).unwrap();
+        let second = "version = 1\nkind = \"args\"\nident = \"Same\"\nabout = \"other\"\n";
+        let error = write_at(&root, &scope, Span::call_site(), "Same", second);
+        assert!(error.is_err(), "{error:?}");
+        write_at(&root, &scope, Span::call_site(), "Same", first).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What a name is from is read in the scope it is given: two files answer
+    /// for themselves, in either order. A last-written context would not.
+    #[test]
+    fn a_scope_reads_its_own_file_in_either_order() {
+        let dir = scratch("scopes");
+        std::fs::write(dir.join("a.rs"), "use alpha::Thing;").unwrap();
+        std::fs::write(dir.join("b.rs"), "mod outer { use beta::Thing; }").unwrap();
+        let a = scope(&dir, "crate-scopes", "a.rs", &["a"], Some(&[]));
+        let b = scope(
+            &dir,
+            "crate-scopes",
+            "b.rs",
+            &["b", "outer"],
+            Some(&["outer"]),
+        );
+        let read = |scope: &Scope| match origin(scope, "Thing") {
+            Origin::Imported(path) => path,
+            _ => panic!("Thing is imported"),
+        };
+        for _ in 0..2 {
+            assert_eq!(read(&a), ["alpha", "Thing"]);
+            assert_eq!(read(&b), ["beta", "Thing"]);
+        }
+        // The modules above are the scope's own too.
+        assert_eq!(above(&b, 0), Some(vec!["b".to_owned(), "outer".to_owned()]));
+        assert_eq!(above(&b, 1), None);
+        assert_eq!(above(&a, 0), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The types a documentation build names: `T` in `Box<T>`, as the derive
@@ -951,7 +1196,7 @@ fn boxed(ty: &Type) -> Option<&Type> {
 /// A bare name is the path its file's `use` brings it in by, when one does.
 /// One the file neither declares nor brings in by name is `?::Opts`: it may
 /// be any type of that name, or none the documentation knows.
-pub fn type_path(ty: &Type) -> Option<String> {
+pub fn type_path(scope: &Scope, ty: &Type) -> Option<String> {
     let Type::Path(path) = boxed(ty).unwrap_or(ty) else {
         return None;
     };
@@ -965,7 +1210,7 @@ pub fn type_path(ty: &Type) -> Option<String> {
         .map(|name| name.trim_start_matches("r#").to_owned())
         .collect();
     if let [name] = &names[..] {
-        match origin(ty.span(), name) {
+        match origin(scope, name) {
             Origin::Here => {}
             Origin::Imported(from) => names = from,
             Origin::Unknown => names.insert(0, "?".to_owned()),
@@ -981,22 +1226,11 @@ pub fn type_path(ty: &Type) -> Option<String> {
             .filter(|name| *name == "super")
             .count();
         let relative = names[0] != "crate";
-        let modules = relative.then(|| above(supers)).flatten();
+        let modules = relative.then(|| above(scope, supers)).flatten();
         let root = ["crate".to_owned()].into_iter();
         names.splice(..rooted, root.chain(modules.unwrap_or_default()));
     }
     (names.len() > usize::from(rooted > 0)).then(|| names.join("::"))
-}
-
-/// The name `ty` is looked for under: the one stated where it is referred
-/// to, or its own.
-pub fn spec_type(stated: Option<String>, ty: &Type) -> crate::common::Result<String> {
-    stated.or_else(|| type_path(ty)).ok_or_else(|| {
-        crate::common::Error::new(
-            ty.span(),
-            "this type needs a name when `WINNOW_ARGS_SPEC` is set: state it, as `spec = \"Name\"`",
-        )
-    })
 }
 
 /// A documentation build fails where a type is looked for under a name it is
@@ -1013,29 +1247,37 @@ pub fn spec_filed(
     }
     let ty = boxed(ty).unwrap_or(ty);
     let name = name.strip_prefix("?::").unwrap_or(name);
-    Some(quote::quote_spanned! {ty.span()=>
-        const _: () = ::core::assert!(
-            ::winnow_args::__private::filed_as(<#ty as ::winnow_args::#kind>::SPEC, #name),
-            "the documentation does not find this type by this path: it is named through an alias or a re-export, its module goes by another name here, or it states a `spec`. State the name it is filed under, as `spec = \"Name\"`",
-        );
-    })
+    let predicate = quote::quote!(::winnow_args::__private::filed_as(<#ty as ::winnow_args::#kind>::SPEC, #name));
+    Some(spec_assert(
+        ty.span(),
+        predicate,
+        "the documentation does not find this type by this path: it is named through an alias or a re-export, its module goes by another name here, or it states a `spec`. State the name it is filed under, as `spec = \"Name\"`",
+    ))
 }
 
 /// A documentation build fails where a value has choices its fragment cannot
 /// name, so that a page never leaves them out. A generic type is not checked:
 /// a constant cannot name its parameters.
-pub fn spec_check(
+fn spec_check(
+    scope: &Scope,
     generics: &Generics,
     ty: Option<&Type>,
     stated: Option<&String>,
 ) -> Option<TokenStream> {
     let ty = ty.filter(|_| generics.params.is_empty())?;
-    let name = stated.cloned().or_else(|| type_path(ty))?;
+    let name = stated.cloned().or_else(|| type_path(scope, ty))?;
     let name = name.strip_prefix("?::").unwrap_or(&name);
-    Some(quote::quote_spanned! {ty.span()=>
-        const _: () = ::core::assert!(
-            ::winnow_args::__private::documented_choices::<#ty>(#name),
-            "the documentation cannot find the choices of this value: its type is named through an alias or a re-export, states a `spec`, or implements `FromArg` by hand. State the name they are filed under, as `spec = \"Name\"`, or the choices, as `choices(\"a\", \"b\")`",
-        );
-    })
+    Some(spec_assert(
+        ty.span(),
+        quote::quote!(::winnow_args::__private::documented_choices::<#ty>(#name)),
+        "the documentation cannot find the choices of this value: its type is named through an alias or a re-export, states a `spec`, or implements `FromArg` by hand. State the name they are filed under, as `spec = \"Name\"`, or the choices, as `choices(\"a\", \"b\")`",
+    ))
+}
+
+/// The compile-time check both spec assertions share: one `const` and one
+/// `assert!`, spanned at the type.
+fn spec_assert(span: Span, predicate: TokenStream, message: &str) -> TokenStream {
+    quote::quote_spanned! {span=>
+        const _: () = ::core::assert!(#predicate, #message);
+    }
 }

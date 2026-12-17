@@ -167,8 +167,9 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
     let group_name = group_name.unwrap_or_else(|| Case::Kebab.apply(&ident.to_string()));
     let filed = common::filed(input);
-    let identity = crate::spec::identity(input.ident.span(), &filed);
-    let spec_on = crate::spec::enabled();
+    let spec = crate::spec::Spec::current(input.ident.span())?;
+    let identity = spec.identity(&filed);
+    let spec_on = spec.on();
     let mut spec_items = Vec::new();
     let mut spec_checks = Vec::new();
     let mut seen: Vec<(String, String)> = Vec::new();
@@ -299,7 +300,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         };
         if spec_on {
             let value_ty = payload.as_ref();
-            spec_checks.extend(crate::spec::spec_check(&input.generics, value_ty, None));
+            spec_checks.extend(spec.spec_check(&input.generics, value_ty, None));
             spec_items.push(crate::spec::ItemDoc {
                 short,
                 long: longs.first().cloned(),
@@ -310,7 +311,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 help: about.clone(),
                 long_help: long_about.clone(),
                 hide,
-                choices_ty: value_ty.and_then(crate::spec::type_path),
+                choices_ty: value_ty.and_then(|ty| spec.type_path(ty)),
                 ..crate::spec::ItemDoc::default()
             });
         }
@@ -369,7 +370,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
     let name_lit = lit_str(&group_name);
     if spec_on {
-        crate::spec::write_group(input.ident.span(), &filed, &spec_items)?;
+        crate::spec::write_group(&spec, &filed, &spec_items)?;
     }
     Ok(quote! {
         #(#spec_checks)*

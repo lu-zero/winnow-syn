@@ -614,8 +614,9 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let mut structs = Vec::new();
     let mut external: Option<(Ident, Type)> = None;
     let filed = filed(input)?;
-    let identity = crate::spec::identity(input.ident.span(), &filed);
-    let spec_on = crate::spec::enabled();
+    let spec = crate::spec::Spec::current(input.ident.span())?;
+    let identity = spec.identity(&filed);
+    let spec_on = spec.on();
     let mut spec_variants = Vec::new();
     let mut spec_checks = Vec::new();
 
@@ -699,7 +700,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
         if spec_on {
             let ty = if has_inner {
                 let stated = info.stated_spec.clone().or(fields_of_stated.clone());
-                let name = crate::spec::spec_type(stated, &inner)?;
+                let name = spec.spec_type(stated, &inner)?;
                 spec_checks.extend(crate::spec::spec_filed(
                     &input.generics,
                     quote!(Args),
@@ -858,7 +859,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let long_about = common::text(&long_about_text);
     if spec_on {
         crate::spec::write_subcommands(
-            input.ident.span(),
+            &spec,
             &filed,
             &crate::spec::SubsDoc {
                 about: &about_text,

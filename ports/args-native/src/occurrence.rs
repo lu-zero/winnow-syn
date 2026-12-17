@@ -41,7 +41,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let mut seen: HashMap<String, winnow_syn::Ident> = HashMap::new();
     let mut help_items: Vec<TokenStream2> = Vec::new();
     let (mut enum_hyphen_values, mut enum_keep_equals) = (false, false);
-    let spec_on = crate::spec::enabled();
+    let spec = crate::spec::Spec::current(input.ident.span())?;
+    let spec_on = spec.on();
     let mut spec_rows = Vec::new();
     let mut spec_checks = Vec::new();
 
@@ -236,16 +237,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     false,
                 )?);
                 if spec_on {
-                    spec_checks.extend(crate::spec::spec_check(
-                        &input.generics,
-                        Some(ty),
-                        stated.as_ref(),
-                    ));
+                    spec_checks.extend(spec.spec_check(&input.generics, Some(ty), stated.as_ref()));
                     spec_rows.push(occurrence_spec(
                         variant,
                         crate::spec::ItemDoc {
                             value_name: Some(name.clone()),
-                            choices_ty: stated.clone().or_else(|| crate::spec::type_path(ty)),
+                            choices_ty: stated.clone().or_else(|| spec.type_path(ty)),
                             ..crate::spec::ItemDoc::default()
                         },
                     )?);
@@ -320,11 +317,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         )?);
         if spec_on {
             let value_ty = takes.map(|ty| spanned.or(optional).unwrap_or(ty));
-            spec_checks.extend(crate::spec::spec_check(
-                &input.generics,
-                value_ty,
-                stated.as_ref(),
-            ));
+            spec_checks.extend(spec.spec_check(&input.generics, value_ty, stated.as_ref()));
             spec_rows.push(occurrence_spec(
                 variant,
                 crate::spec::ItemDoc {
@@ -337,7 +330,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                         .as_ref()
                         .map(|_| value_name.clone().unwrap_or_else(|| "VALUE".to_owned())),
                     choices_ty: value_ty
-                        .and_then(|ty| stated.clone().or_else(|| crate::spec::type_path(ty))),
+                        .and_then(|ty| stated.clone().or_else(|| spec.type_path(ty))),
                     require_equals,
                     optional_value: default_missing.is_some(),
                     two_dashes,
@@ -523,9 +516,9 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let is_long = matches_name(&single_dash);
     let name = &input.ident;
     let filed = common::filed(input);
-    let identity = crate::spec::identity(input.ident.span(), &filed);
+    let identity = spec.identity(&filed);
     if spec_on {
-        crate::spec::write_occurrence(input.ident.span(), &filed, &spec_rows)?;
+        crate::spec::write_occurrence(&spec, &filed, &spec_rows)?;
     }
     let (impl_generics, ty_generics, where_clause) = common::split_for_impl(&input.generics);
 

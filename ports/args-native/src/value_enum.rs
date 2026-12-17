@@ -305,7 +305,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     };
     let (case, ignore_case, filed) = enum_options(input)?;
     let enum_name = &input.ident;
-    let spec = crate::spec::identity(input.ident.span(), &filed);
+    let spec_ctx = crate::spec::Spec::current(input.ident.span())?;
+    let spec = spec_ctx.identity(&filed);
 
     let mut infos = Vec::new();
     for variant in data {
@@ -334,8 +335,10 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 Some(c) => Some(constant(c)),
                 None => (!info.doc.is_empty()).then(|| text(&info.doc)),
             });
-            spec_choices.push(info.names[0].clone());
-            spec_choice_help.push(info.doc.clone());
+            if spec_ctx.on() {
+                spec_choices.push(info.names[0].clone());
+                spec_choice_help.push(info.doc.clone());
+            }
         }
         for spelling in &info.names {
             if let Some((_, other)) = seen.iter().find(|(n, _)| n == spelling) {
@@ -383,8 +386,8 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     if spec_choice_help.iter().all(String::is_empty) {
         spec_choice_help.clear();
     }
-    if crate::spec::enabled() {
-        crate::spec::write_choices(input.ident.span(), &filed, &spec_choices, &spec_choice_help)?;
+    if spec_ctx.on() {
+        crate::spec::write_choices(&spec_ctx, &filed, &spec_choices, &spec_choice_help)?;
     }
 
     let describes = visible_help.iter().any(Option::is_some);

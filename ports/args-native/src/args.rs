@@ -1340,13 +1340,13 @@ fn filed(input: &DeriveInput) -> String {
 }
 
 /// The name a field's value type is filed under: its `spec`, or the type's own.
-fn choices_name(stated: Option<&String>, ty: &Type) -> Option<String> {
-    stated.cloned().or_else(|| crate::spec::type_path(ty))
+fn choices_name(spec: &crate::spec::Spec, stated: Option<&String>, ty: &Type) -> Option<String> {
+    stated.cloned().or_else(|| spec.type_path(ty))
 }
 
 /// The name the value type's choices are looked for under.
-fn choices_link(field: &Field) -> Option<String> {
-    choices_name(field.spec.as_ref(), &value_type(field)?)
+fn choices_link(spec: &crate::spec::Spec, field: &Field) -> Option<String> {
+    choices_name(spec, field.spec.as_ref(), &value_type(field)?)
 }
 
 /// A documentation build fails where the choices stated on a field are not
@@ -1366,11 +1366,11 @@ fn spec_check_stated(
 }
 
 /// One item of a fragment, from the field's parsed options.
-fn spec_item(field: &Field) -> Result<crate::spec::ItemDoc> {
+fn spec_item(spec: &crate::spec::Spec, field: &Field) -> Result<crate::spec::ItemDoc> {
     let longs = field.longs();
     let keywords = if field.keywords {
         match &field.kind {
-            Kind::Required(ty) => Some(crate::spec::spec_type(field.spec.clone(), ty)?),
+            Kind::Required(ty) => Some(spec.spec_type(field.spec.clone(), ty)?),
             _ => return Err(err(field.ident.span(), "`keywords` needs a named type")),
         }
     } else {
@@ -1430,7 +1430,7 @@ fn spec_item(field: &Field) -> Result<crate::spec::ItemDoc> {
         choices_ty: if field.arg_group.is_some() {
             None
         } else {
-            choices_link(field)
+            choices_link(spec, field)
         },
         require_equals: field.require_equals,
         global: field.is_global(),
@@ -6674,14 +6674,15 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         (false, None) => None,
     };
     let filed = filed(input);
-    let identity = crate::spec::identity(input.ident.span(), &filed);
-    if crate::spec::enabled() {
+    let spec = crate::spec::Spec::current(input.ident.span())?;
+    let identity = spec.identity(&filed);
+    if spec.on() {
         spec_checks.extend(
             fields
                 .iter()
                 .filter(|field| field.arg_group.is_none())
                 .filter_map(|field| {
-                    crate::spec::spec_check(
+                    spec.spec_check(
                         &input.generics,
                         value_type(field)
                             .filter(|_| field.choices.is_none())
@@ -6700,7 +6701,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             spec_name(&field.attrs)
         };
         let mut link = |kind: TokenStream2, stated: Option<String>, ty: &Type| -> Result<String> {
-            let name = crate::spec::spec_type(stated, ty)?;
+            let name = spec.spec_type(stated, ty)?;
             spec_checks.extend(crate::spec::spec_filed(&input.generics, kind, ty, &name));
             Ok(name)
         };
@@ -6720,7 +6721,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 groups.push(link(quote!(ArgGroup), field.spec.clone(), ty)?);
                 continue;
             }
-            items.push(spec_item(field)?);
+            items.push(spec_item(&spec, field)?);
         }
         let flatten = flattens
             .iter()
@@ -6746,7 +6747,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             })
             .transpose()?;
         crate::spec::write_args(
-            input.ident.span(),
+            &spec,
             &crate::spec::ArgsDoc {
                 ident: filed.clone(),
                 name: options.name.clone(),
