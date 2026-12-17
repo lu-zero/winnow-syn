@@ -38,11 +38,7 @@ impl SpecMode {
         let Some(dir) = std::env::var_os("WINNOW_ARGS_SPEC").filter(|dir| !dir.is_empty()) else {
             return Ok(Self::Off);
         };
-        let editor = std::env::current_exe().is_ok_and(|exe| {
-            exe.file_stem()
-                .is_some_and(|name| name.to_string_lossy().starts_with("rust-analyzer"))
-        });
-        if editor {
+        if std::env::current_exe().is_ok_and(|exe| editor(&exe)) {
             return Ok(Self::Suppressed);
         }
         let dir = PathBuf::from(dir);
@@ -70,6 +66,13 @@ impl SpecMode {
     pub(crate) fn on(&self) -> bool {
         matches!(self, Self::Emit(_))
     }
+}
+
+/// Whether an executable is an editor's macro server: it expands a type
+/// again at each edit, for no build, so it writes no fragment.
+fn editor(exe: &Path) -> bool {
+    exe.file_stem()
+        .is_some_and(|name| name.to_string_lossy().starts_with("rust-analyzer"))
 }
 
 /// What one derivation's fragment emission needs: the mode, and where the
@@ -1084,6 +1087,25 @@ mod tests {
         assert!(!text.contains("heading"), "{text}");
         assert!(!text.contains("name ="), "{text}");
         assert!(!text.contains("values ="), "{text}");
+    }
+
+    /// Only a mode that emits names a directory; an editor is suppressed, not
+    /// off, but writes nothing either.
+    #[test]
+    fn only_an_emitted_mode_writes() {
+        assert!(!SpecMode::Off.on() && SpecMode::Off.dir().is_none());
+        assert!(!SpecMode::Suppressed.on() && SpecMode::Suppressed.dir().is_none());
+        let emit = SpecMode::Emit(PathBuf::from("/tmp/spec"));
+        assert!(emit.on());
+        assert_eq!(emit.dir(), Some(Path::new("/tmp/spec")));
+    }
+
+    #[test]
+    fn an_editor_s_macro_server_is_recognized() {
+        assert!(editor(Path::new("/x/rust-analyzer")));
+        assert!(editor(Path::new("/x/rust-analyzer-proc-macro-srv")));
+        assert!(!editor(Path::new("/x/rustc")));
+        assert!(!editor(Path::new("/x/cargo")));
     }
 
     /// A directory of one test, empty, gone at its end.
