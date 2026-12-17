@@ -192,6 +192,8 @@ fn discriminants_end_at_their_own_comma() {
         "1 << <A as Tr<B, C>>::X",
         "X as <A as Tr<B, C>>::T",
         "F::<fn() -> A, B>::X",
+        "x as Foo<u8, u16>",
+        "x as Foo<u8, u16> + 1",
     ] {
         let source = format!("enum E {{ A = {discriminant}, #[x] B(u8), C }}");
         let syn::Data::Enum(want) = syn::parse_str::<syn::DeriveInput>(&source).unwrap().data

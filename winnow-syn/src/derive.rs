@@ -513,13 +513,37 @@ fn find_body_start(input: &[TokenTree]) -> usize {
 /// Only a discriminant can contain `<`, where it is usually an operator; it
 /// opens generic arguments only after `::`, `as` or another operator.
 fn variant_end(tokens: &[TokenTree]) -> usize {
+    let (end, unclosed) = scan_variant(tokens, &[]);
+    // An unclosed `<` after `as` was a comparison, as in `x as u8 < y`: read
+    // the ones that stayed open as comparisons and scan again.
+    match unclosed.is_empty() {
+        true => end,
+        false => scan_variant(tokens, &unclosed).0,
+    }
+}
+
+/// The `,` that ends the variant, and the positions of the `<` still open there.
+/// Opens listed in `comparisons` are read as comparisons.
+fn scan_variant(tokens: &[TokenTree], comparisons: &[usize]) -> (usize, Vec<usize>) {
     let mut scan = VariantScan::default();
+    let mut open = Vec::new();
     for (i, tt) in tokens.iter().enumerate() {
+        if comparisons.binary_search(&i).is_ok() {
+            continue;
+        }
+        let depth = scan.depth;
         if matches!(scan.step(tt), Step::End) {
-            return i;
+            return (i, open);
+        }
+        match scan.depth.cmp(&depth) {
+            std::cmp::Ordering::Greater => open.push(i),
+            std::cmp::Ordering::Less => {
+                open.pop();
+            }
+            std::cmp::Ordering::Equal => {}
         }
     }
-    tokens.len()
+    (tokens.len(), open)
 }
 
 /// What the scan saw last, which decides what the next `<` or `>` means.
@@ -532,6 +556,8 @@ enum Last {
     Operator,
     /// A `-` came before: the next `>` is the one of `->`.
     Dash,
+    /// A type after `as` is being read: its path segments keep `<` opening.
+    InType,
 }
 
 enum Step {
@@ -549,10 +575,10 @@ struct VariantScan {
 impl VariantScan {
     fn step(&mut self, tt: &TokenTree) -> Step {
         let TokenTree::Punct(p) = tt else {
-            self.last = if is_kw(tt, "as") {
-                Last::Operator
-            } else {
-                Last::Operand
+            self.last = match tt {
+                TokenTree::Ident(word) if word == "as" => Last::InType,
+                _ if self.last == Last::InType => Last::InType,
+                _ => Last::Operand,
             };
             return Step::Continue;
         };
@@ -562,12 +588,16 @@ impl VariantScan {
                 if self.last != Last::Dash {
                     self.depth -= 1;
                 }
-                self.last = Last::Operand;
+                if self.last != Last::InType {
+                    self.last = Last::Operand;
+                }
                 return Step::Continue;
             }
             '<' if self.depth > 0 || self.last != Last::Operand => {
                 self.depth += 1;
-                self.last = Last::Operator;
+                if self.last != Last::InType {
+                    self.last = Last::Operator;
+                }
                 return Step::Continue;
             }
             // The second half of `<<` is not a generic list either.
@@ -579,6 +609,7 @@ impl VariantScan {
                 };
                 return Step::Continue;
             }
+            ':' if self.last == Last::InType => return Step::Continue,
             _ => {}
         }
         self.last = if p.as_char() == '-' {
@@ -1107,6 +1138,8 @@ mod tests {
             ("A = <A as Tr<B, C>>::T, B", "A=<AasTr<B,C>>::T"),
             ("A = F::<fn() -> A, B>::X, B", "A=F::<fn()->A,B>::X"),
             ("A = x as u8 < y, B", "A=xasu8<y"),
+            ("A = x as Foo<u8, u16>, B", "A=xasFoo<u8,u16>"),
+            ("A = x as Foo<u8, u16> + 1, B", "A=xasFoo<u8,u16>+1"),
         ] {
             assert_eq!(split(source), want, "{source}");
         }
