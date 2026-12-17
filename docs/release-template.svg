@@ -20,7 +20,7 @@
   <text x="450" y="528">the derive input path</text>
   <text x="450" y="578">types, exprs, items, patterns</text>
   <text x="450" y="628">a syn 3 facade, to migrate</text>
-  <text x="450" y="678">four derives, benchmarked</text>
+  <text x="450" y="678">five derives, benchmarked</text>
 </g>
 
 <text x="80" y="820" font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="26" fill="#8a8a8a">cargo add winnow-syn</text>
