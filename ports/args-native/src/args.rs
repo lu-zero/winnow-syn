@@ -6,7 +6,7 @@
 
 use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote};
-use winnow_syn::attrs::{eq, unquote, Attribute, MetaKind};
+use winnow_syn::attrs::{unquote, Attribute, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field as SynField, Fields};
 use winnow_syn::emit::type_tokens;
 use winnow_syn::path::GenericArgs;
@@ -21,7 +21,6 @@ use crate::grammar::{
 use winnow::combinator::{alt, eof, opt, peek, preceded, terminated};
 use winnow::prelude::*;
 use winnow::token::any;
-use winnow_syn::attrs::list;
 use winnow_syn::attrs::{item_or, parens, parens_list, value_or};
 use winnow_syn::{SpanError, Tokens, P};
 
@@ -30,7 +29,7 @@ const DEFAULT_AND_EXTERNAL: &str =
 
 // ---- native attribute helpers ---------------------------------------------
 
-fn first_span(tokens: &TokenStream, fallback: Span) -> Span {
+pub(crate) fn first_span(tokens: &TokenStream, fallback: Span) -> Span {
     tokens
         .clone()
         .into_iter()
@@ -159,7 +158,7 @@ fn text(prose: &str) -> TokenStream2 {
 }
 
 /// A `#[doc = …]`'s text: a literal or `env!("VAR")`.
-fn doc_text(stream: &TokenStream, fallback: Span) -> Result<Option<String>> {
+pub(crate) fn doc_text(stream: &TokenStream, fallback: Span) -> Result<Option<String>> {
     let all: Vec<TokenTree> = stream.clone().into_iter().collect();
     if let [TokenTree::Literal(lit)] = &all[..] {
         let mut one = TokenStream::new();
@@ -180,7 +179,7 @@ pub(crate) fn docs(attrs: &[Attribute], verbatim: bool) -> Result<(String, Strin
     for attr in attrs.iter().filter(|a| a.is_doc()) {
         let value = match attr.kind() {
             Ok(MetaKind::Value(value)) => value,
-            _ => TokenStream::new(),
+            Ok(MetaKind::Flag | MetaKind::List(_)) | Err(_) => TokenStream::new(),
         };
         lines.extend(doc_text(&value, attr.span)?);
     }
@@ -339,13 +338,18 @@ struct Segment {
 }
 
 fn last_segment(ty: &Type) -> Option<Segment> {
-    match ty {
-        Type::Path(path) => path.segments.last().map(|s| Segment {
-            ident: s.ident.clone(),
-            args: s.args.clone(),
-        }),
-        _ => None,
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    // A qualified path's last segment is not the type's own name; the
+    // released derive's last_segment requires no qself.
+    if path.qself.is_some() {
+        return None;
     }
+    path.segments.last().map(|s| Segment {
+        ident: s.ident.clone(),
+        args: s.args.clone(),
+    })
 }
 
 fn inner(segment: &Segment) -> Option<Type> {
@@ -620,8 +624,7 @@ impl Field {
 
     fn long_pattern(&self) -> Option<TokenStream2> {
         let longs = self.every_long();
-        (!longs.is_empty())
-            .then(|| byte_patterns(&longs.iter().map(|s| s.to_string()).collect::<Vec<_>>()))
+        (!longs.is_empty()).then(|| common::byte_patterns(longs.iter().copied()))
     }
 
     fn is_positional(&self) -> bool {
@@ -1730,8 +1733,12 @@ fn group_option(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<Group> {
             multiple: false,
             message: None,
         };
-        while P(',').parse_next(input).is_ok() && !input.is_empty() {
-            let at = input[0].span();
+        while !input.is_empty() {
+            if P(',').parse_next(input).is_err() {
+                let span = input.first().map_or(key, TokenTree::span);
+                return grammar::fail(span, "expected `,`");
+            }
+            let at = input.first().map_or(key, TokenTree::span);
             let name = grammar::ident
                 .parse_next(input)
                 .or_else(|_| grammar::fail(at, expected))?;
@@ -1948,7 +1955,7 @@ fn struct_option(input: &mut Tokens<'_>, o: &mut StructOptions) -> grammar::Pars
         // A flag, read from the raw options by `common::flag`.
     } else if is("spec") {
         // Read by `common::filed`; read here too, so a bad value errors here.
-        eq(grammar::text).void().parse_next(input)?;
+        text_of(k).void().parse_next(input)?;
     } else if is("restart_token") {
         o.restart_token = Some(text_of(k).parse_next(input)?);
     } else if is("default_subcommand") {
@@ -2452,7 +2459,7 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
         // A flag, read from the raw options by `common::flag`.
     } else if is("spec") {
         // Read by `spec_name`; read here too, so a bad value errors here.
-        eq(grammar::text).void().parse_next(input)?;
+        text_of(k).void().parse_next(input)?;
     } else {
         let flag = match () {
             _ if is("positional") => &mut o.positional,
@@ -2548,11 +2555,7 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
         ..FieldOpts::default()
     };
     for attr in common::ours_attrs(&f.attrs) {
-        if let Ok(MetaKind::Flag) = attr.kind() {
-            continue;
-        }
-        let parsed = attr.parse_args(list(|input: &mut Tokens<'_>| field_option(input, &mut o)));
-        parsed.map_err(common::parse_error)?;
+        let _ = grammar::options(attr, |input: &mut Tokens<'_>| field_option(input, &mut o))?;
     }
     let FieldOpts {
         short,

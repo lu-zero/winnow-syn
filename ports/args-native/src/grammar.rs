@@ -87,7 +87,7 @@ pub fn options_list<'t, T>(
                     return Ok(items);
                 }
                 let span = input.first().map_or_else(Span::call_site, TokenTree::span);
-                return Err(SpanError::new(span, "expected `,`").cut());
+                return fail(span, "expected `,`");
             }
         }
     }
@@ -155,45 +155,25 @@ impl<'a> Raw<'a> {
         }
     }
 
-    /// The text of `key = "text"`.
-    pub fn str_value(&self) -> Option<String> {
-        match self.eq_value()? {
-            [literal @ TokenTree::Literal(_)] => strings(std::slice::from_ref(literal))?.pop(),
-            _ => None,
-        }
-    }
-
     /// The text of `key = value` as the released derive's `lit_text` reads
     /// it: a string literal or `env!("VAR")`, read at derive time; anything
-    /// else is an error with TEXT_EXPECTED.
+    /// else is an error with TEXT_EXPECTED at the value's first token.  A cut
+    /// error from `env!` (a missing variable) propagates with its own message.
     pub fn text_value(&self) -> crate::common::Result<String> {
         let Some(value) = self.eq_value() else {
             return Err(crate::common::Error::new(self.key.span, TEXT_EXPECTED));
         };
-        terminated(text, eof)
-            .parse_next(&mut Tokens::new(value))
-            .map(|(text, _)| text)
-            .map_err(crate::common::parse_error)
+        let span = value.first().map_or(self.key.span, TokenTree::span);
+        match opt(terminated(text, eof)).parse_next(&mut Tokens::new(value)) {
+            Ok(Some((text, _))) => Ok(text),
+            Ok(None) => Err(crate::common::Error::new(span, TEXT_EXPECTED)),
+            Err(error) => Err(crate::common::parse_error(error)),
+        }
     }
 
     /// The character of `key = 'c'`.
     pub fn char_value(&self) -> Option<char> {
         char_lit.parse(Tokens::new(self.eq_value()?)).ok()
-    }
-
-    /// `key("a", "b")`, `key = ["a", "b"]` or `key = "a"`.
-    pub fn str_list(&self) -> Option<Vec<String>> {
-        match self.value {
-            [TokenTree::Group(g)] if g.delimiter() == Delimiter::Parenthesis => {
-                strings(&winnow_syn::token_vec(g.stream()))
-            }
-            [TokenTree::Punct(eq), TokenTree::Group(g)]
-                if eq.as_char() == '=' && g.delimiter() == Delimiter::Bracket =>
-            {
-                strings(&winnow_syn::token_vec(g.stream()))
-            }
-            _ => self.str_value().map(|text| vec![text]),
-        }
     }
 }
 

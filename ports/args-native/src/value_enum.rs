@@ -6,7 +6,7 @@ use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
 use winnow::combinator::{alt, cut_err, eof, opt, terminated};
 use winnow::prelude::*;
-use winnow_syn::attrs::{eq, key, list, lit_str, opaque, parens, AttrPath, Attribute};
+use winnow_syn::attrs::{eq, key, list, lit_str, opaque, parens, AttrPath, Attribute, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
 use winnow_syn::{SpanError, Tokens};
 
@@ -25,10 +25,14 @@ fn variant_span(variant: &Variant) -> Span {
 /// The first paragraph of the doc comments, as one line of help.  An
 /// indented line is kept as it was written unless `verbatim_doc_comment` is
 /// set, in which case every line is.
-fn about(attrs: &[Attribute], verbatim: bool) -> String {
+fn about(attrs: &[Attribute], verbatim: bool) -> Result<String> {
     let mut lines = Vec::new();
     for attr in attrs.iter().filter(|a| a.is_doc()) {
-        if let Some(text) = attr.doc_text() {
+        let value = match attr.kind() {
+            Ok(MetaKind::Value(value)) => value,
+            Ok(MetaKind::Flag | MetaKind::List(_)) | Err(_) => TokenStream2::new(),
+        };
+        if let Some(text) = crate::args::doc_text(&value, attr.span)? {
             let text = text.trim_end();
             lines.push(text.strip_prefix(' ').unwrap_or(text).to_string());
         }
@@ -45,10 +49,11 @@ fn about(attrs: &[Attribute], verbatim: bool) -> String {
         long.push_str(&line);
         joins = !kept && !line.is_empty();
     }
-    long.split("\n\n")
+    Ok(long
+        .split("\n\n")
         .next()
         .unwrap_or_default()
-        .replace('\n', " ")
+        .replace('\n', " "))
 }
 
 /// `__text!(prose)` for a literal, `__text!(@expr expr)` for a constant the
@@ -63,12 +68,15 @@ fn constant(expr: &TokenStream2) -> TokenStream2 {
 
 type Parsed<T> = winnow_syn::Result<T>;
 
-/// `"..."`, or `env!("VAR")`, whose value is read at derive time.
+/// `"..."`, or `env!("VAR")`, whose value is read at derive time.  Anything
+/// else fails without committing, so `opt` can try an expression instead.
 fn text_value(input: &mut Tokens<'_>) -> Parsed<String> {
-    alt((grammar::string, grammar::env_text))
-        .map(|(text, _)| text)
-        .context(grammar::TEXT_EXPECTED)
-        .parse_next(input)
+    let span = input.first().map_or_else(Span::call_site, TokenTree::span);
+    match opt(grammar::text).parse_next(input) {
+        Ok(Some((text, _))) => Ok(text),
+        Ok(None) => Err(SpanError::new_owned(span, grammar::TEXT_EXPECTED)),
+        Err(error) => Err(error),
+    }
 }
 
 fn string_list(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
@@ -261,7 +269,10 @@ fn variant_info(variant: &Variant, case: Case) -> Result<Info> {
         ident: variant.ident.clone(),
         names,
         hide,
-        doc: help.unwrap_or_else(|| about(&variant.attrs, verbatim)),
+        doc: match help {
+            Some(help) => help,
+            None => about(&variant.attrs, verbatim)?,
+        },
         about_constant,
     })
 }

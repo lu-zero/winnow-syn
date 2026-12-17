@@ -3,11 +3,13 @@
 //! types and fields from `winnow_syn::{derive, ty}`, and tokens rendered with
 //! `quote!` plus `winnow_syn::emit`.
 
-use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
+use proc_macro2::{Delimiter, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
-use winnow_syn::attrs::{attributes, Attribute, MetaKind};
+use winnow::combinator::{eof, opt, terminated};
+use winnow::Parser;
+use winnow_syn::attrs::{attributes, item_or, Attribute, MetaKind};
 
-use crate::grammar::{raw_options, strings, Raw};
+use crate::grammar::{options_list, raw_options, strings, text, text_only, Raw, TEXT_EXPECTED};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
 use winnow_syn::emit::{
     bound_tokens, lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with,
@@ -15,32 +17,9 @@ use winnow_syn::emit::{
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::path::Path;
 use winnow_syn::ty::Type;
-use winnow_syn::{parse_stream, Ident};
+use winnow_syn::{parse_stream, Ident, Tokens};
 
 use crate::common;
-
-/// How a variant's name is spelled when it gives none.
-#[derive(Clone, Copy)]
-enum Case {
-    Kebab,
-    Lower,
-    Upper,
-    Snake,
-    Verbatim,
-}
-
-impl Case {
-    fn apply(self, name: &str) -> String {
-        let name = winnow_syn::emit::unraw(name);
-        match self {
-            Case::Kebab => winnow_syn::emit::apply_variant_style(Some("kebab-case"), name),
-            Case::Lower => name.to_lowercase(),
-            Case::Upper => name.to_uppercase(),
-            Case::Snake => winnow_syn::emit::apply_variant_style(Some("snake_case"), name),
-            Case::Verbatim => name.to_string(),
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Runs {
@@ -92,37 +71,68 @@ fn value_error(raw: &Raw<'_>, message: impl Into<winnow_syn::SharedStr>) -> comm
     common::Error::new(raw.value_span(), message)
 }
 
-const TEXT_EXPECTED: &str = "expected a string literal or `env!(\"VAR\")`";
-
-/// A string the derive needs to know the text of.
-fn str_literal(raw: &Raw<'_>) -> common::Result<String> {
-    raw.str_value()
-        .ok_or_else(|| error(raw.value_span(), TEXT_EXPECTED))
+/// A flag given a value: the released derive's option loop reads the key,
+/// leaves the value unconsumed and fails with syn's separator error at it.
+fn separator_error(raw: &Raw<'_>) -> common::Error {
+    let span = match raw.value.first() {
+        Some(TokenTree::Group(group)) => group.span_open(),
+        Some(token) => token.span(),
+        None => raw.key.span,
+    };
+    error(span, "expected `,`")
 }
 
-/// Text only the running program shows: a literal, or a constant expression
-/// whose text the generated help pages cannot know.
+/// A string the derive needs the text of: a literal, or `env!("VAR")` read at
+/// derive time, as the released derive's `lit_text` reads it.
+fn lit_text(raw: &Raw<'_>) -> common::Result<String> {
+    let Some(value) = raw.eq_value() else {
+        return Err(error(raw.value_span(), TEXT_EXPECTED));
+    };
+    match opt(terminated(text, eof)).parse_next(&mut Tokens::new(value)) {
+        Ok(Some((text, _))) => Ok(text),
+        Ok(None) => Err(error(raw.value_span(), TEXT_EXPECTED)),
+        Err(error) => Err(common::parse_error(error)),
+    }
+}
+
+/// Text only the running program shows: a literal or `env!("VAR")`, whose
+/// text the pages say too, or any other constant expression, whose text they
+/// cannot know.
 fn const_text(raw: &Raw<'_>) -> common::Result<(TokenStream2, Option<String>)> {
     let value = raw
         .eq_value()
         .ok_or_else(|| error(raw.key.span, "expected `=`"))?;
-    Ok(match raw.str_value() {
-        Some(text) => (quote!(#text), Some(text)),
-        None => (value.iter().cloned().collect(), None),
-    })
+    match opt(terminated(text, eof)).parse_next(&mut Tokens::new(value)) {
+        Ok(Some((text, _))) => Ok((quote!(#text), Some(text))),
+        Ok(None) => Ok((value.iter().cloned().collect(), None)),
+        Err(error) => Err(common::parse_error(error)),
+    }
 }
 
 /// `alias = "x"`, `alias = ["x", "y"]` or `alias("x", "y")`.
 fn aliases(raw: &Raw<'_>) -> common::Result<Vec<String>> {
-    match raw.str_list() {
-        Some(list) if !list.is_empty() => Ok(list),
-        _ => Err(error(raw.value_span(), TEXT_EXPECTED)),
+    match raw.value {
+        [TokenTree::Group(group)] if group.delimiter() == Delimiter::Parenthesis => {
+            let tokens = winnow_syn::token_vec(group.stream());
+            let mut input = Tokens::new(&tokens);
+            let parsed = options_list(item_or(TEXT_EXPECTED, text_only)).parse_next(&mut input);
+            parsed.map_err(common::parse_error)
+        }
+        [TokenTree::Punct(eq), TokenTree::Group(group)]
+            if eq.as_char() == '=' && group.delimiter() == Delimiter::Bracket =>
+        {
+            match strings(&winnow_syn::token_vec(group.stream())) {
+                Some(list) if !list.is_empty() => Ok(list),
+                _ => Err(error(raw.value_span(), TEXT_EXPECTED)),
+            }
+        }
+        _ => Ok(vec![lit_text(raw)?]),
     }
 }
 
 /// `spec = "Name"`, whose text is a type's file name.
 fn spec_item(raw: &Raw<'_>) -> common::Result<String> {
-    let text = str_literal(raw)?;
+    let text = lit_text(raw)?;
     if text.is_empty() || text.contains(['/', '\\', ':', '.']) {
         return Err(value_error(
             raw,
@@ -132,35 +142,21 @@ fn spec_item(raw: &Raw<'_>) -> common::Result<String> {
     Ok(text)
 }
 
-fn spec_name(attrs: &[Attribute]) -> common::Result<Option<String>> {
-    let mut name = None;
-    for raw in raw_options(attrs)?.iter().filter(|raw| raw.key.is("spec")) {
-        name = Some(spec_item(raw)?);
-    }
-    Ok(name)
-}
-
-/// The name a derived enum is filed under.
-fn filed(input: &DeriveInput) -> common::Result<String> {
-    if let Some(name) = spec_name(&input.attrs)? {
-        return Ok(name);
-    }
-    Ok(winnow_syn::emit::unraw(&input.ident.to_string()).to_owned())
-}
-
 /// Read one of `deprecated`, `deprecated_warn_at`, `deprecated_remove_at`.
 fn deprecation_option(raw: &Raw<'_>, slot: &mut Option<Deprecation>) -> common::Result<bool> {
     if raw.key.is("deprecated") {
         let doc = slot.get_or_insert_with(Deprecation::default);
-        if !raw.value.is_empty() {
+        if raw.eq_value().is_some() {
             let (tokens, text) = const_text(raw)?;
             doc.constant = text.is_none().then_some(tokens);
             doc.message = text.unwrap_or_default();
+        } else if !raw.value.is_empty() {
+            return Err(separator_error(raw));
         }
     } else if raw.key.is("deprecated_warn_at") {
-        slot.get_or_insert_with(Deprecation::default).warn_at = Some(str_literal(raw)?);
+        slot.get_or_insert_with(Deprecation::default).warn_at = Some(lit_text(raw)?);
     } else if raw.key.is("deprecated_remove_at") {
-        slot.get_or_insert_with(Deprecation::default).remove_at = Some(str_literal(raw)?);
+        slot.get_or_insert_with(Deprecation::default).remove_at = Some(lit_text(raw)?);
     } else {
         return Ok(false);
     }
@@ -197,16 +193,25 @@ fn deprecation_tokens(doc: Option<&Deprecation>) -> TokenStream2 {
 }
 
 /// The enum's `rename_all`, `run`, `run_async` and `multicall`.
-fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Result<Case> {
-    let mut case = Case::Kebab;
+fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Result<common::Case> {
+    let mut case = common::Case::Kebab;
     for raw in raw_options(&input.attrs)? {
         let key = &raw.key;
         if key.is("spec") {
             spec_item(&raw)?;
         } else if key.is("verbatim_doc_comment") {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
         } else if key.is("multicall") {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
             options.multicall = true;
         } else if key.is("run") || key.is("run_async") {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
             let run = if key.is("run") {
                 Runs::Sync
             } else {
@@ -216,20 +221,7 @@ fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Resul
                 return Err(item_error(&raw, "`run` or `run_async`, once"));
             }
         } else if key.is("rename_all") {
-            case = match str_literal(&raw)?.as_str() {
-                "kebab-case" => Case::Kebab,
-                "lowercase" => Case::Lower,
-                "UPPERCASE" => Case::Upper,
-                "snake_case" => Case::Snake,
-                "verbatim" => Case::Verbatim,
-                _ => {
-                    return Err(value_error(
-                        &raw,
-                        "expected \"kebab-case\", \"lowercase\", \"UPPERCASE\", \
-                         \"snake_case\" or \"verbatim\"",
-                    ))
-                }
-            };
+            case = common::parse_case(raw.value_span(), &lit_text(&raw)?)?;
         } else {
             return Err(item_error(
                 &raw,
@@ -282,7 +274,7 @@ fn docs(attrs: &[Attribute]) -> common::Result<(String, String)> {
 fn variant_names(
     variant: &Variant,
     seen: &mut Vec<(String, Ident)>,
-    case: Case,
+    case: common::Case,
 ) -> common::Result<Info> {
     let holds_type = !matches!(variant.fields, Fields::Unit);
     let named = matches!(variant.fields, Fields::Named(_));
@@ -302,12 +294,15 @@ fn variant_names(
         }
         let key = &raw.key;
         if key.is("name") {
-            name = Some(str_literal(&raw)?);
+            name = Some(lit_text(&raw)?);
         } else if key.is("alias") {
             alias.extend(aliases(&raw)?);
         } else if key.is("alias_hidden") {
             hidden.extend(aliases(&raw)?);
         } else if key.is("hide") {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
             hide = true;
         } else if key.is("help") {
             match const_text(&raw)? {
@@ -315,12 +310,15 @@ fn variant_names(
                 (tokens, None) => about_constant = Some(tokens),
             }
         } else if key.is("long_help") {
-            str_literal(&raw)?;
+            lit_text(&raw)?;
         } else if key.is("surface") && !named {
-            surface = Some(str_literal(&raw)?);
+            surface = Some(lit_text(&raw)?);
         } else if key.is("available_if") && !named {
             available_if.extend(aliases(&raw)?);
         } else if key.is("verbatim_doc_comment") && !holds_type {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
         } else if key.is("spec") {
             stated_spec = Some(spec_item(&raw)?);
             if !holds_type {
@@ -387,13 +385,20 @@ fn path_type(ident: &Ident) -> Type {
 /// other variant.
 fn external_variant(variant: &Variant) -> common::Result<Option<Type>> {
     let options = raw_options(&variant.attrs)?;
-    let Some(path) = options
-        .iter()
-        .find(|raw| raw.key.is("external") && raw.value.is_empty())
-    else {
+    let mut found = None;
+    let mut others = Vec::new();
+    for raw in &options {
+        if raw.key.is("external") && raw.value.is_empty() {
+            // The last one wins, as in the released derive.
+            found = Some(raw);
+        } else {
+            others.push(raw);
+        }
+    }
+    let Some(path) = found else {
         return Ok(None);
     };
-    if let Some(other) = options.iter().find(|raw| !std::ptr::eq(*raw, path)) {
+    if let Some(&other) = others.first() {
         return Err(item_error(other, "`external` takes no other option"));
     }
     let words = match &variant.fields {
@@ -520,7 +525,17 @@ fn generic_param_tokens(
     lifetimes: &std::collections::HashSet<String>,
 ) -> TokenStream2 {
     match param {
-        GenericParam::Lifetime { ident: l, .. } => lifetime_tokens(l),
+        GenericParam::Lifetime {
+            ident: l, bounds, ..
+        } => {
+            let l = lifetime_tokens(l);
+            if bounds.is_empty() {
+                l
+            } else {
+                let bounds = bounds.iter().map(|b| bound_tokens(b, lifetimes));
+                quote!(#l : #(#bounds)+*)
+            }
+        }
         GenericParam::Type { ident, bounds, .. } => {
             if bounds.is_empty() {
                 quote!(#ident)
@@ -615,7 +630,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
     let mut held: Vec<(Ident, Type, bool)> = Vec::new();
     let mut structs = Vec::new();
     let mut external: Option<(Ident, Type)> = None;
-    let filed = filed(input)?;
+    let filed = common::filed(input)?;
     #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
     #[cfg(doc_fragments)]

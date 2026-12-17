@@ -4,12 +4,15 @@
 //! of this crate: attributes are read from `winnow_syn::attrs`, variants and
 //! fields from `winnow_syn::derive`, and the expansion is built with `quote!`.
 
-use proc_macro2::{Span, TokenStream as TokenStream2};
+use proc_macro2::{Delimiter, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
+use winnow::stream::Stream;
+use winnow::Parser;
 use winnow_syn::derive::{Data, DeriveInput, Fields};
 use winnow_syn::emit::type_tokens;
 use winnow_syn::generics::GenericParam;
 use winnow_syn::ty::Type;
+use winnow_syn::{Tokens, P};
 
 use crate::common::{self, Case, Error, Result};
 use crate::grammar;
@@ -27,9 +30,15 @@ struct MemberOpts {
     hide: bool,
 }
 
-/// The span of a variant: its name.
+/// The span of a variant: its first attribute's `#`, or its name.  This is
+/// where the released derive's `variant.span()` points on a stable compiler,
+/// which keeps only a node's first token.
 fn variant_span(variant: &winnow_syn::derive::Variant) -> Span {
-    variant.span
+    variant
+        .attrs
+        .first()
+        .map(|attr| attr.span)
+        .unwrap_or(variant.span)
 }
 
 /// The span of a generic parameter.
@@ -86,39 +95,34 @@ fn member_options(variant: &winnow_syn::derive::Variant) -> Result<MemberOpts> {
     for raw in grammar::raw_options(&variant.attrs)? {
         let key = &raw.key;
         if key.is("long") {
-            opts.long = Some(
-                raw.str_value()
-                    .ok_or_else(|| Error::new(raw.value_span(), grammar::TEXT_EXPECTED))?,
-            );
+            opts.long = Some(lit_text(&raw)?);
         } else if key.is("short") {
             opts.short = Some(
                 raw.char_value()
                     .ok_or_else(|| Error::new(raw.value_span(), "expected a character literal"))?,
             );
         } else if key.is("alias") || key.is("visible_alias") {
-            let names = raw
-                .str_list()
-                .ok_or_else(|| Error::new(raw.value_span(), "expected one or more strings"))?;
+            let names = aliases(&raw)?;
             if key.is("alias") {
                 opts.alias.extend(names);
             } else {
                 opts.visible.extend(names);
             }
         } else if key.is("value_name") {
-            opts.value_name = Some(
-                raw.str_value()
-                    .ok_or_else(|| Error::new(raw.value_span(), grammar::TEXT_EXPECTED))?,
-            );
+            opts.value_name = Some(lit_text(&raw)?);
         } else if key.is("help") || key.is("long_help") {
-            let said = raw
-                .str_value()
-                .ok_or_else(|| Error::new(raw.value_span(), grammar::TEXT_EXPECTED))?;
+            let said = lit_text(&raw)?;
             if key.is("help") {
                 opts.help = Some(said);
             } else {
                 opts.long_help = Some(said);
             }
         } else if key.is("hide") {
+            // The released derive reads no value here, so its option loop
+            // fails on one with syn's separator error.
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
             opts.hide = true;
         } else {
             return Err(Error::new(
@@ -129,6 +133,82 @@ fn member_options(variant: &winnow_syn::derive::Variant) -> Result<MemberOpts> {
         }
     }
     Ok(opts)
+}
+
+/// The text of an option's value, as the released derive's `lit_text` reads
+/// it: a string literal or `env!("VAR")`, read at derive time.  Anything
+/// else errors with TEXT_EXPECTED at the value; a token left over after the
+/// text errors with syn's separator error, as the released derive's option
+/// loop reports it.
+fn lit_text(raw: &grammar::Raw<'_>) -> Result<String> {
+    let Some(value) = raw.eq_value() else {
+        return Err(Error::new(raw.key.span, grammar::TEXT_EXPECTED));
+    };
+    let mut input = Tokens::new(value);
+    let span = input.first().map_or(raw.key.span, token_span);
+    match grammar::text_only.parse_next(&mut input) {
+        Ok(text) if input.is_empty() => Ok(text),
+        Ok(_) => {
+            let at = input.first().map_or(raw.key.span, token_span);
+            Err(Error::new(at, "expected `,`"))
+        }
+        Err(error) if !error.is_cut() => Err(Error::new(span, grammar::TEXT_EXPECTED)),
+        Err(error) => Err(common::parse_error(error)),
+    }
+}
+
+/// The names of `alias = "x"` or `alias("x", "y")`, as the released derive's
+/// `aliases` reads them: one text, or a parenthesized list of texts.
+fn aliases(raw: &grammar::Raw<'_>) -> Result<Vec<String>> {
+    match raw.value {
+        [TokenTree::Group(group)] if group.delimiter() == Delimiter::Parenthesis => {
+            let tokens = winnow_syn::token_vec(group.stream());
+            let mut input = Tokens::new(&tokens);
+            let mut names = Vec::new();
+            loop {
+                if input.is_empty() {
+                    return Ok(names);
+                }
+                names.push(alias_name(&mut input).map_err(common::parse_error)?);
+                let after = input.checkpoint();
+                if P(',').parse_next(&mut input).is_err() {
+                    input.reset(&after);
+                    if input.is_empty() {
+                        return Ok(names);
+                    }
+                    let span = input.first().map_or_else(Span::call_site, token_span);
+                    return Err(Error::new(span, "expected `,`"));
+                }
+            }
+        }
+        _ => lit_text(raw).map(|name| vec![name]),
+    }
+}
+
+/// One name in an `alias(..)` list: a string literal or `env!("VAR")`.
+fn alias_name(input: &mut Tokens<'_>) -> winnow_syn::Result<String> {
+    let span = input.first().map_or_else(Span::call_site, token_span);
+    match grammar::text_only.parse_next(input) {
+        Ok(name) => Ok(name),
+        Err(error) if !error.is_cut() => grammar::fail(span, grammar::TEXT_EXPECTED),
+        Err(error) => Err(error),
+    }
+}
+
+/// The span syn gives a token in an error: a group's opening delimiter,
+/// which rustc underlines alone, not the whole group.
+fn token_span(token: &TokenTree) -> Span {
+    match token {
+        TokenTree::Group(group) => group.span_open(),
+        _ => token.span(),
+    }
+}
+
+/// Syn's separator error at an option's value: the released derive reads no
+/// value there, so its option loop fails on one with "expected `,`".
+fn separator_error(raw: &grammar::Raw<'_>) -> Error {
+    let span = raw.value.first().map_or(raw.key.span, token_span);
+    Error::new(span, "expected `,`")
 }
 
 /// `#[derive(ArgGroup)]`: the trait impl the `Args` derive reads the members
@@ -150,14 +230,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let mut group_name = None;
     for raw in grammar::raw_options(&input.attrs)? {
         if raw.key.is("name") {
-            group_name = Some(
-                raw.str_value()
-                    .ok_or_else(|| Error::new(raw.value_span(), grammar::TEXT_EXPECTED))?,
-            );
+            group_name = Some(lit_text(&raw)?);
         } else if raw.key.is("spec") {
-            // Read by `filed`, which accepts what this parser accepts.
-            raw.str_value()
-                .ok_or_else(|| Error::new(raw.value_span(), grammar::TEXT_EXPECTED))?;
+            // `filed` reads the name; read the value here too, so a bad one
+            // errors here.
+            lit_text(&raw)?;
         } else {
             return Err(Error::new(
                 raw.key.span,
@@ -221,7 +298,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         for l in &longs {
             if let Some((_, other)) = seen.iter().find(|(n, _)| n == l) {
                 return Err(Error::new(
-                    variant_span(variant),
+                    vident.span(),
                     format!("`--{l}` is already used by `{other}`"),
                 ));
             }
@@ -230,10 +307,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         if let Some(c) = short {
             let key = format!("-{c}");
             if seen.iter().any(|(n, _)| n == &key) {
-                return Err(Error::new(
-                    variant_span(variant),
-                    format!("`-{c}` is already used"),
-                ));
+                return Err(Error::new(vident.span(), format!("`-{c}` is already used")));
             }
             seen.push((key, vident.to_string()));
         }
@@ -241,7 +315,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         let display = format!("--{}", longs[0]);
         if longs.iter().any(|l| l == "help") || short == Some('h') {
             return Err(Error::new(
-                variant_span(variant),
+                vident.span(),
                 "a member cannot name the help flag (`--help` or `-h`), which prints help: \
                  choose another spelling",
             ));

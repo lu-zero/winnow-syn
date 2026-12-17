@@ -6,12 +6,14 @@
 //! write. Values are converted with `FromArg`; `Spanned<T>` also records the
 //! word's offset and whether its value was attached.
 
-use proc_macro2::{Literal, TokenStream as TokenStream2};
+use proc_macro2::{Delimiter, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
 use std::collections::HashMap;
-use winnow_syn::attrs::Attribute;
+use winnow::stream::Stream;
+use winnow::Parser;
+use winnow_syn::{Tokens, P};
 
-use crate::grammar::{raw_options, Raw};
+use crate::grammar::{self, raw_options, Raw};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
 use winnow_syn::emit::{type_tokens, unraw};
 use winnow_syn::ty::Type;
@@ -56,10 +58,20 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     for raw in raw_options(&input.attrs)? {
         let key = &raw.key;
         if key.is("allow_hyphen_values") {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
             enum_hyphen_values = true;
         } else if key.is("keep_equals") {
+            if !raw.value.is_empty() {
+                return Err(separator_error(&raw));
+            }
             enum_keep_equals = true;
-        } else if !key.is("spec") && !key.is("skip_spec") {
+        } else if key.is("spec") {
+            // `filed` reads the name; read the value here too, so a bad one
+            // errors here.
+            lit_text(&raw)?;
+        } else {
             return Err(meta_error(
                 &raw,
                 "expected `allow_hyphen_values`, `keep_equals` or `spec`",
@@ -68,6 +80,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     }
 
     for variant in variants {
+        // A flag takes no value: one is syn's separator error at it.
+        let flag = |item: &Raw<'_>, set: &mut bool| -> Result<()> {
+            if !item.value.is_empty() {
+                return Err(separator_error(item));
+            }
+            *set = true;
+            Ok(())
+        };
         let ident = &variant.ident;
         let (mut short, mut plus): (Option<char>, Option<char>) = (None, None);
         let (mut longs, mut visible): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
@@ -85,21 +105,16 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         for raw in raw_options(&variant.attrs)? {
             let item = &raw;
             match item.key.to_string().as_str() {
-                "allow_hyphen_values" => hyphen_values = true,
-                "allow_negative_numbers" => negative_numbers = true,
-                "numeric" => numeric_numbers = true,
-                "require_equals" => require_equals = true,
-                "keep_equals" => keep_equals = true,
-                "detached_only" => detached_only = true,
-                "default_missing" => {
-                    default_missing = Some(
-                        item.str_value()
-                            .ok_or_else(|| meta_error(item, "expected a string literal"))?,
-                    );
-                }
-                "skip" => skip = true,
-                "bundle" => is_bundle = true,
-                "unknown" => is_unknown = true,
+                "allow_hyphen_values" => flag(item, &mut hyphen_values)?,
+                "allow_negative_numbers" => flag(item, &mut negative_numbers)?,
+                "numeric" => flag(item, &mut numeric_numbers)?,
+                "require_equals" => flag(item, &mut require_equals)?,
+                "keep_equals" => flag(item, &mut keep_equals)?,
+                "detached_only" => flag(item, &mut detached_only)?,
+                "default_missing" => default_missing = Some(lit_text(item)?),
+                "skip" => flag(item, &mut skip)?,
+                "bundle" => flag(item, &mut is_bundle)?,
+                "unknown" => flag(item, &mut is_unknown)?,
                 "short" => {
                     if short.is_some() {
                         return Err(meta_error(item, "an `Occurrence` variant has one `short`"));
@@ -119,33 +134,27 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     );
                 }
                 "long" => {
-                    if !item.value.is_empty() {
-                        longs.push(
-                            item.str_value()
-                                .ok_or_else(|| meta_error(item, "expected a string literal"))?,
-                        );
-                    } else {
+                    if item.eq_value().is_some() {
+                        longs.push(lit_text(item)?);
+                    } else if item.value.is_empty() {
                         longs.push(common::Case::Kebab.apply(unraw(&ident.to_string())));
+                    } else {
+                        // A group the reference leaves unread, so its option
+                        // loop fails on it with syn's separator error.
+                        return Err(separator_error(item));
                     }
                 }
-                "alias" => longs.extend(item.str_list().unwrap_or_default()),
-                "visible_alias" => visible.extend(item.str_list().unwrap_or_default()),
-                "positional" => positional = true,
-                "two_dashes" => two_dashes = true,
-                "prefix" => prefix = true,
-                "value_name" => {
-                    value_name = Some(
-                        item.str_value()
-                            .ok_or_else(|| meta_error(item, "expected a string literal"))?,
-                    );
-                }
+                "alias" => longs.extend(aliases(item)?),
+                "visible_alias" => visible.extend(aliases(item)?),
+                "positional" => flag(item, &mut positional)?,
+                "two_dashes" => flag(item, &mut two_dashes)?,
+                "prefix" => flag(item, &mut prefix)?,
+                "value_name" => value_name = Some(lit_text(item)?),
                 "spec" => {
-                    let text = item
-                        .str_value()
-                        .ok_or_else(|| meta_error(item, "expected a string literal"))?;
+                    let text = lit_text(item)?;
                     if text.is_empty() || text.contains(['/', '\\', ':', '.']) {
-                        return Err(meta_error(
-                            item,
+                        return Err(Error::new(
+                            item.value_span(),
                             "`spec` is a name as a type's is: a file is named after it",
                         ));
                     }
@@ -154,7 +163,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                         stated = Some(text);
                     }
                 }
-                "skip_spec" | "verbatim_doc_comment" => {}
+                "verbatim_doc_comment" => {
+                    if !item.value.is_empty() {
+                        return Err(separator_error(item));
+                    }
+                }
                 _ => {
                     return Err(meta_error(
                             item,
@@ -279,14 +292,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             }));
             continue;
         }
-        if (positional || is_unknown || is_bundle) && plus.is_some() {
-            return Err(Error::new(
-                variant_span(variant),
-                "a positional, `unknown` or `bundle` variant has no `plus`",
-            ));
-        }
-        // That check already continued for every role, so this one is about a
-        // value-taking switch: `prefix` belongs to `short`, not to `plus`.
         if plus.is_some() && prefix {
             return Err(Error::new(
                 variant_span(variant),
@@ -610,7 +615,10 @@ fn occurrence_item(
     require_equals: bool,
     optional_value: bool,
 ) -> Result<TokenStream2> {
-    let (doc, long_doc) = docs(&variant.attrs);
+    let (doc, long_doc) = crate::args::docs(
+        &variant.attrs,
+        common::flag(&variant.attrs, "verbatim_doc_comment"),
+    )?;
     let (help, long_help) = (common::text(&doc), common::text(&long_doc));
     // What the value's type says of it, when the variant holds one.
     let (choices, choice_help, hint) = match value {
@@ -682,7 +690,10 @@ fn occurrence_spec(
     variant: &Variant,
     mut item: crate::spec::ItemDoc,
 ) -> Result<crate::spec::ItemDoc> {
-    let (help, long_help) = docs(&variant.attrs);
+    let (help, long_help) = crate::args::docs(
+        &variant.attrs,
+        common::flag(&variant.attrs, "verbatim_doc_comment"),
+    )?;
     item.help = help;
     item.long_help = long_help;
     item.positional = item.short.is_none() && item.long.is_none();
@@ -731,38 +742,6 @@ fn choice_help_fn(
             ::core::option::Option::None
         }
     }
-}
-
-/// A doc comment as help: its first paragraph, and the whole of it.
-fn docs(attrs: &[Attribute]) -> (String, String) {
-    let verbatim = common::flag(attrs, "verbatim_doc_comment");
-    let mut lines: Vec<String> = Vec::new();
-    for attr in attrs.iter().filter(|a| a.is_doc()) {
-        if let Some(text) = attr.doc_text() {
-            for part in text.split('\n') {
-                lines.push(part.strip_prefix(' ').unwrap_or(part).trim_end().to_owned());
-            }
-        }
-    }
-    let mut long = String::new();
-    let mut joins = false;
-    for line in lines {
-        let kept = verbatim || line.starts_with([' ', '\t']);
-        if joins && !kept && !line.is_empty() {
-            long.push(' ');
-        } else if !long.is_empty() {
-            long.push('\n');
-        }
-        long.push_str(&line);
-        joins = !kept && !line.is_empty();
-    }
-    let long = long.trim().to_owned();
-    let short = long
-        .split("\n\n")
-        .next()
-        .unwrap_or_default()
-        .replace('\n', " ");
-    (short, long)
 }
 
 /// `Some("s")`/`None` and `Some('c')`/`None`, spelled out.
@@ -816,6 +795,82 @@ fn wrap(
 /// underlined in full, the way syn's `meta.error(..)` reports it.
 fn meta_error(raw: &Raw<'_>, message: impl Into<winnow_syn::SharedStr>) -> Error {
     Error::new_ranged(raw.value_span(), raw.end_span(), message)
+}
+
+/// The text of an option's value, as the released derive's `lit_text` reads
+/// it: a string literal or `env!("VAR")`, read at derive time.  Anything
+/// else errors with TEXT_EXPECTED at the value; a token left over after the
+/// text errors with syn's separator error, as the released derive's option
+/// loop reports it.
+fn lit_text(raw: &Raw<'_>) -> Result<String> {
+    let Some(value) = raw.eq_value() else {
+        return Err(Error::new(raw.key.span, grammar::TEXT_EXPECTED));
+    };
+    let mut input = Tokens::new(value);
+    let span = input.first().map_or(raw.key.span, token_span);
+    match grammar::text_only.parse_next(&mut input) {
+        Ok(text) if input.is_empty() => Ok(text),
+        Ok(_) => {
+            let at = input.first().map_or(raw.key.span, token_span);
+            Err(Error::new(at, "expected `,`"))
+        }
+        Err(error) if !error.is_cut() => Err(Error::new(span, grammar::TEXT_EXPECTED)),
+        Err(error) => Err(common::parse_error(error)),
+    }
+}
+
+/// The names of `alias = "x"` or `alias("x", "y")`, as the released derive's
+/// `aliases` reads them: one text, or a parenthesized list of texts.
+fn aliases(raw: &Raw<'_>) -> Result<Vec<String>> {
+    match raw.value {
+        [TokenTree::Group(group)] if group.delimiter() == Delimiter::Parenthesis => {
+            let tokens = winnow_syn::token_vec(group.stream());
+            let mut input = Tokens::new(&tokens);
+            let mut names = Vec::new();
+            loop {
+                if input.is_empty() {
+                    return Ok(names);
+                }
+                names.push(alias_name(&mut input).map_err(common::parse_error)?);
+                let after = input.checkpoint();
+                if P(',').parse_next(&mut input).is_err() {
+                    input.reset(&after);
+                    if input.is_empty() {
+                        return Ok(names);
+                    }
+                    let span = input.first().map_or_else(Span::call_site, token_span);
+                    return Err(Error::new(span, "expected `,`"));
+                }
+            }
+        }
+        _ => lit_text(raw).map(|name| vec![name]),
+    }
+}
+
+/// One name in an `alias(..)` list: a string literal or `env!("VAR")`.
+fn alias_name(input: &mut Tokens<'_>) -> winnow_syn::Result<String> {
+    let span = input.first().map_or_else(Span::call_site, token_span);
+    match grammar::text_only.parse_next(input) {
+        Ok(name) => Ok(name),
+        Err(error) if !error.is_cut() => grammar::fail(span, grammar::TEXT_EXPECTED),
+        Err(error) => Err(error),
+    }
+}
+
+/// The span syn gives a token in an error: a group's opening delimiter,
+/// which rustc underlines alone, not the whole group.
+fn token_span(token: &TokenTree) -> Span {
+    match token {
+        TokenTree::Group(group) => group.span_open(),
+        _ => token.span(),
+    }
+}
+
+/// Syn's separator error at an option's value: the released derive reads no
+/// value there, so its option loop fails on one with "expected `,`".
+fn separator_error(raw: &Raw<'_>) -> Error {
+    let span = raw.value.first().map_or(raw.key.span, token_span);
+    Error::new(span, "expected `,`")
 }
 
 /// A span covering a variant, starting at its first attribute when present.

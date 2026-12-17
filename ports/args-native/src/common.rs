@@ -1,4 +1,4 @@
-//! Native winnow-syn helpers for the from-scratch args derives.
+//! Native winnow-syn helpers for the args derives.
 //!
 //! No syn-shaped AST, cursor or literal layer is defined here: everything is
 //! read from `winnow_syn::{attrs, derive, ty, expr}` and emitted through
@@ -203,18 +203,29 @@ pub fn split_for_impl(
 // ---- native type inspection ------------------------------------------------
 
 pub fn last_ident(ty: &Type) -> Option<String> {
-    match ty {
-        Type::Path(path) => path.segments.last().map(|s| s.ident.to_string()),
-        _ => None,
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    // A qualified path's last segment is not the type's own name; the
+    // released derive's last_segment requires no qself.
+    if path.qself.is_some() {
+        return None;
     }
+    path.segments.last().map(|s| s.ident.to_string())
+}
+
+fn path_args(ty: &Type) -> Option<&winnow_syn::path::GenericArgs> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    if path.qself.is_some() {
+        return None;
+    }
+    path.segments.last().map(|s| &s.args)
 }
 
 pub fn generic_args(ty: &Type) -> impl Iterator<Item = &Type> {
-    let args = match ty {
-        Type::Path(path) => path.segments.last().map(|s| &s.args),
-        _ => None,
-    };
-    args.into_iter().flat_map(|args| args.types())
+    path_args(ty).into_iter().flat_map(|args| args.types())
 }
 
 pub fn inner_of<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
