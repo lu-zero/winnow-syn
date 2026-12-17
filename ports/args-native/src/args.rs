@@ -6,7 +6,7 @@
 
 use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote};
-use winnow_syn::attrs::{unquote, Attribute, MetaKind};
+use winnow_syn::attrs::{eq, unquote, Attribute, MetaKind};
 use winnow_syn::derive::{Data, DeriveInput, Field as SynField, Fields};
 use winnow_syn::emit::type_tokens;
 use winnow_syn::path::GenericArgs;
@@ -436,8 +436,6 @@ enum OverrideSelf {
     Error,
 }
 
-impl OverrideSelf {}
-
 /// `deprecated`, `deprecated = "…"`, `deprecated_warn_at` and
 /// `deprecated_remove_at`.
 #[derive(Clone, Default)]
@@ -586,7 +584,7 @@ impl Field {
     fn short(&self) -> Option<char> {
         match self.role {
             Role::Flag { short, .. } => short,
-            _ => None,
+            Role::Positional { .. } | Role::Subcommand => None,
         }
     }
 
@@ -610,7 +608,7 @@ impl Field {
             Role::Flag { long, aliases, .. } => {
                 long.iter().chain(aliases).map(String::as_str).collect()
             }
-            _ => Vec::new(),
+            Role::Positional { .. } | Role::Subcommand => Vec::new(),
         }
     }
 
@@ -1324,13 +1322,18 @@ fn index_of(fields: &[Field], f: &Field) -> usize {
 
 // ---- struct-level options --------------------------------------------------
 
-/// `spec = "Name"` on a type, field or variant.
+/// `spec = "Name"` on a type, field or variant.  The last one wins, its text
+/// is a string literal or `env!("VAR")`, and it is a file name.
 fn spec_name(attrs: &[Attribute]) -> Result<Option<String>> {
-    let options = grammar::raw_options(attrs)?;
-    let Some(spec) = options.iter().find(|raw| raw.key.is("spec")) else {
+    let mut name: Option<(String, Span)> = None;
+    for raw in grammar::raw_options(attrs)? {
+        if raw.key.is("spec") {
+            name = Some((raw.text_value()?, raw.value_span()));
+        }
+    }
+    let Some((name, span)) = name else {
         return Ok(None);
     };
-    let (name, span) = spec.parse(value_or(spec.key.span, TEXT_EXPECTED, grammar::string))?;
     if name.is_empty() || name.contains(['/', '\\', ':', '.']) {
         return Err(err(
             span,
@@ -1340,7 +1343,7 @@ fn spec_name(attrs: &[Attribute]) -> Result<Option<String>> {
     Ok(Some(name))
 }
 
-fn filed(input: &DeriveInput) -> String {
+fn filed(input: &DeriveInput) -> Result<String> {
     common::filed(input)
 }
 
@@ -1765,9 +1768,8 @@ fn output_option(
         help: String::new(),
     };
     parens(|input: &mut Tokens<'_>| {
-        if !input.is_empty() {
-            output.name = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
-        }
+        output.name =
+            item_or(TEXT_EXPECTED, grammar::text.map(|(text, _)| text)).parse_next(input)?;
         while P(',').parse_next(input).is_ok() && !input.is_empty() {
             let at = input[0].span();
             let name = grammar::ident
@@ -1874,11 +1876,12 @@ fn exit_code_option(
         if input.is_empty() {
             return grammar::fail(key, "expected a number");
         }
-        let code = item_or("expected a number", grammar::usize_lit).parse_next(input)? as u8;
-        let mut help = String::new();
-        if P(',').parse_next(input).is_ok() && !input.is_empty() {
-            help = item_or(TEXT_EXPECTED, text_only).parse_next(input)?;
+        let code = item_or("expected a number", grammar::uint_lit::<u8>).parse_next(input)?;
+        if P(',').parse_next(input).is_err() {
+            let span = input.first().map_or(key, TokenTree::span);
+            return grammar::fail(span, "expected `,`");
         }
+        let help = item_or(TEXT_EXPECTED, grammar::text.map(|(text, _)| text)).parse_next(input)?;
         grammar::skip_rest(input)?;
         exit_codes.push((code, help));
         Ok(())
@@ -1941,8 +1944,11 @@ fn struct_option(input: &mut Tokens<'_>, o: &mut StructOptions) -> grammar::Pars
     let key = winnow_syn::attrs::key(input)?;
     let k = key.span;
     let is = |name: &str| key.is(name);
-    if is("spec") || is("verbatim_doc_comment") {
-        skip_value(input)?;
+    if is("verbatim_doc_comment") {
+        // A flag, read from the raw options by `common::flag`.
+    } else if is("spec") {
+        // Read by `common::filed`; read here too, so a bad value errors here.
+        eq(grammar::text).void().parse_next(input)?;
     } else if is("restart_token") {
         o.restart_token = Some(text_of(k).parse_next(input)?);
     } else if is("default_subcommand") {
@@ -2069,7 +2075,6 @@ fn struct_option(input: &mut Tokens<'_>, o: &mut StructOptions) -> grammar::Pars
             }
         };
         *flag = true;
-        skip_value(input)?;
     }
     Ok(())
 }
@@ -2163,7 +2168,7 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
             [words.iter().position(|w| *w == name).expect("checked")];
         o.hint = Some(hint.to_owned());
     } else if is("complete") {
-        o.complete = Some(expression(k).parse_next(input)?);
+        o.complete = Some(grammar::path_expression(k).parse_next(input)?);
     } else if is("short") {
         let c = match input.first() {
             Some(TokenTree::Punct(p)) if p.as_char() == '=' => char_value(input)?,
@@ -2252,7 +2257,7 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
     } else if is("parse_with") {
         o.parse_with = Some(expression(k).parse_next(input)?);
     } else if is("default_fn") {
-        o.default_fn = Some(expression(k).parse_next(input)?);
+        o.default_fn = Some(grammar::path_expression(k).parse_next(input)?);
     } else if is("display_order") {
         needs_value(input, k)?;
         o.display_order =
@@ -2443,8 +2448,11 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
             return grammar::fail(at, "a delimiter is one ASCII character");
         }
         o.delimiter = Some(c as u8);
-    } else if is("spec") || is("verbatim_doc_comment") {
-        skip_value(input)?;
+    } else if is("verbatim_doc_comment") {
+        // A flag, read from the raw options by `common::flag`.
+    } else if is("spec") {
+        // Read by `spec_name`; read here too, so a bad value errors here.
+        eq(grammar::text).void().parse_next(input)?;
     } else {
         let flag = match () {
             _ if is("positional") => &mut o.positional,
@@ -2477,7 +2485,6 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
             }
         };
         *flag = true;
-        skip_value(input)?;
     }
     Ok(())
 }
@@ -6695,7 +6702,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         (false, Some(default)) => Some(quote!(const SIGNED_FIRST: bool = #default;)),
         (false, None) => None,
     };
-    let filed = filed(input);
+    let filed = filed(input)?;
     #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
     #[cfg(doc_fragments)]

@@ -5,7 +5,7 @@
 //! own message at the value's first token, as the released derive does.
 
 use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
-use winnow::combinator::{alt, opt, preceded};
+use winnow::combinator::{alt, eof, opt, preceded, terminated};
 use winnow::error::ModalError;
 use winnow::prelude::*;
 use winnow::stream::Stream;
@@ -52,16 +52,45 @@ pub fn skip_value(input: &mut Tokens<'_>) -> Parsed<()> {
         .parse_next(input)
 }
 
-/// Each of `attr`'s options, read by `option`.  `#[arg]` alone has none.
+/// Each of `attr`'s options, read by `option`.  A bare `#[arg]` is an error,
+/// as it is for the released derive.
 pub fn options<'a, T>(
     attr: &'a Attribute,
     option: impl Parser<Tokens<'a>, T, SpanError>,
 ) -> crate::common::Result<Vec<T>> {
     if let Ok(MetaKind::Flag) = attr.kind() {
-        return Ok(Vec::new());
+        return Err(crate::common::Error::new(
+            attr.span,
+            "expected attribute arguments in parentheses: #[arg(...)]",
+        ));
     }
-    attr.parse_args(list(option))
+    attr.parse_args(options_list(option))
         .map_err(crate::common::parse_error)
+}
+
+/// `item (, item)* ,?` with the released derive's separator error: after an
+/// item, a token that is neither `,` nor the end is "expected `,`" at it.
+pub fn options_list<'t, T>(
+    mut item: impl Parser<Tokens<'t>, T, SpanError>,
+) -> impl Parser<Tokens<'t>, Vec<T>, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        let mut items = Vec::new();
+        loop {
+            if input.is_empty() {
+                return Ok(items);
+            }
+            items.push(item.parse_next(input).map_err(SpanError::cut)?);
+            let after = input.checkpoint();
+            if P(',').parse_next(input).is_err() {
+                input.reset(&after);
+                if input.is_empty() {
+                    return Ok(items);
+                }
+                let span = input.first().map_or_else(Span::call_site, TokenTree::span);
+                return Err(SpanError::new(span, "expected `,`").cut());
+            }
+        }
+    }
 }
 
 /// An option as written: its key, all of its tokens, and those after the key.
@@ -100,16 +129,6 @@ pub fn has_option(attrs: &[Attribute], name: &str) -> bool {
 }
 
 impl<'a> Raw<'a> {
-    /// Reads the value with `value`, to its end.
-    pub fn parse<T>(
-        &self,
-        value: impl Parser<Tokens<'a>, T, SpanError>,
-    ) -> crate::common::Result<T> {
-        winnow::combinator::terminated(value, winnow::combinator::eof)
-            .parse_next(&mut Tokens::new(self.value))
-            .map_err(crate::common::parse_error)
-    }
-
     pub fn span(&self) -> Span {
         winnow_syn::attrs::span_over(self.tokens)
     }
@@ -142,6 +161,19 @@ impl<'a> Raw<'a> {
             [literal @ TokenTree::Literal(_)] => strings(std::slice::from_ref(literal))?.pop(),
             _ => None,
         }
+    }
+
+    /// The text of `key = value` as the released derive's `lit_text` reads
+    /// it: a string literal or `env!("VAR")`, read at derive time; anything
+    /// else is an error with TEXT_EXPECTED.
+    pub fn text_value(&self) -> crate::common::Result<String> {
+        let Some(value) = self.eq_value() else {
+            return Err(crate::common::Error::new(self.key.span, TEXT_EXPECTED));
+        };
+        terminated(text, eof)
+            .parse_next(&mut Tokens::new(value))
+            .map(|(text, _)| text)
+            .map_err(crate::common::parse_error)
     }
 
     /// The character of `key = 'c'`.
@@ -326,17 +358,39 @@ pub fn char_lit(input: &mut Tokens<'_>) -> Parsed<char> {
     .parse_next(input)
 }
 
-/// An integer literal, with any suffix.
+/// A decimal integer literal as syn's `LitInt::base10_parse` reads it:
+/// underscores in the digits and a suffix are allowed, a float is not.
+/// Not an integer fails without committing, so `opt` and `alt` can try
+/// another form; an overflow commits with the parse error's own message,
+/// which is what syn says.
+pub fn uint_lit<T: std::str::FromStr>(input: &mut Tokens<'_>) -> Parsed<T>
+where
+    T::Err: std::fmt::Display,
+{
+    let span = input.first().map_or_else(Span::call_site, TokenTree::span);
+    let Some(TokenTree::Literal(lit)) = input.first() else {
+        return Err(SpanError::new(span, "an integer"));
+    };
+    let text = lit.to_string();
+    let end = text
+        .find(|c: char| c != '_' && !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (digits, rest) = text.split_at(end);
+    if digits.is_empty() || rest.starts_with(['.', 'e', 'E']) {
+        return Err(SpanError::new(span, "an integer"));
+    }
+    match digits.replace('_', "").parse::<T>() {
+        Ok(value) => {
+            any.parse_next(input)?;
+            Ok(value)
+        }
+        Err(error) => Err(SpanError::new_owned(span, error.to_string()).cut()),
+    }
+}
+
+/// An integer literal that fits in a `usize`.
 pub fn usize_lit(input: &mut Tokens<'_>) -> Parsed<usize> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(lit) => lit
-            .to_string()
-            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
-            .parse()
-            .ok(),
-        _ => None,
-    })
-    .parse_next(input)
+    uint_lit(input)
 }
 
 /// A value the derive does not read, kept as tokens: a literal, `env!`, or any expression.
@@ -349,5 +403,27 @@ pub fn expression<'t>(key: Span) -> impl Parser<Tokens<'t>, TokenStream, SpanErr
             .parse_next(input)
             .map_err(|error| error.cut())?;
         Ok(tokens.iter().cloned().collect())
+    }
+}
+
+/// `= path`, kept as tokens: what the released derive accepts for `complete`
+/// and `default_fn`, where any expression would be too much.
+pub fn path_expression<'t>(key: Span) -> impl Parser<Tokens<'t>, TokenStream, SpanError> {
+    move |input: &mut Tokens<'t>| {
+        if !input.first().is_some_and(|t| is_punct(t, '=')) {
+            return fail(key, "expected a value");
+        }
+        P('=').parse_next(input)?;
+        let rest: &[TokenTree] = input;
+        let mut slice = rest;
+        let span = rest.first().map_or(key, TokenTree::span);
+        match winnow_syn::path::expr_path(&mut slice) {
+            Ok(_) => {
+                let consumed = rest.len() - slice.len();
+                let tokens = winnow::token::take(consumed).parse_next(input)?;
+                Ok(tokens.iter().cloned().collect())
+            }
+            Err(_) => fail(span, "expected identifier"),
+        }
     }
 }

@@ -2,14 +2,13 @@
 //!
 //! Its `#[arg(...)]` options are read in one pass by the grammars below.
 
-use proc_macro2::{Delimiter, Group, Literal, Span, TokenStream as TokenStream2, TokenTree};
+use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
-use winnow::combinator::{alt, cut_err, eof, opt, preceded, terminated};
+use winnow::combinator::{alt, cut_err, eof, opt, terminated};
 use winnow::prelude::*;
-use winnow::token::any;
 use winnow_syn::attrs::{eq, key, list, lit_str, opaque, parens, AttrPath, Attribute};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
-use winnow_syn::{SpanError, Tokens, P};
+use winnow_syn::{SpanError, Tokens};
 
 use crate::common::{self, Case, Error, Result};
 use crate::grammar::{self, skip_value};
@@ -64,22 +63,11 @@ fn constant(expr: &TokenStream2) -> TokenStream2 {
 
 type Parsed<T> = winnow_syn::Result<T>;
 
-fn any_group<'t>(input: &mut Tokens<'t>) -> Parsed<&'t Group> {
-    any.verify_map(|token: &'t TokenTree| match token {
-        TokenTree::Group(group) => Some(group),
-        _ => None,
-    })
-    .parse_next(input)
-}
-
-/// `"..."`, or `env!("VAR")`, whose value is a string.
+/// `"..."`, or `env!("VAR")`, whose value is read at derive time.
 fn text_value(input: &mut Tokens<'_>) -> Parsed<String> {
-    let env = any.verify(
-        |token: &TokenTree| matches!(token, TokenTree::Ident(i) if winnow_syn::ident_is(i, "env")),
-    );
-    alt((lit_str, preceded((env, P('!')), parens(lit_str))))
-        .map(|text| text.to_string())
-        .context("a string")
+    alt((grammar::string, grammar::env_text))
+        .map(|(text, _)| text)
+        .context(grammar::TEXT_EXPECTED)
         .parse_next(input)
 }
 
@@ -87,19 +75,9 @@ fn string_list(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
     list(lit_str.map(|s| s.to_string())).parse_next(input)
 }
 
-/// `["a", "b"]`
-fn bracketed_strings(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
-    let group = any_group
-        .verify(|group: &&Group| group.delimiter() == Delimiter::Bracket)
-        .parse_next(input)?;
-    let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
-    let names = terminated(string_list, eof).parse_next(&mut Tokens::new(&tokens));
-    names
-}
-
-/// `= "a"`, `= ["a", "b"]` or `("a", "b")`.
+/// `= "a"` or `("a", "b")`.
 fn aliases(input: &mut Tokens<'_>) -> Parsed<Vec<String>> {
-    let value = alt((lit_str.map(|s| vec![s.to_string()]), bracketed_strings));
+    let value = lit_str.map(|s| vec![s.to_string()]);
     alt((eq(value), parens(string_list))).parse_next(input)
 }
 
@@ -112,25 +90,24 @@ fn rest_of_entry<'t>(key: &AttrPath, input: &mut Tokens<'t>) -> Parsed<(&'t [Tok
 enum EnumOpt {
     IgnoreCase,
     RenameAll(Span, String),
-    Spec(Option<String>),
+    Spec,
 }
 
 fn enum_option(input: &mut Tokens<'_>) -> Parsed<EnumOpt> {
     let key = key(input)?;
     if key.is("ignore_case") {
-        skip_value.map(|()| EnumOpt::IgnoreCase).parse_next(input)
+        Ok(EnumOpt::IgnoreCase)
     } else if key.is("rename_all") {
         let span = input.get(1).map_or(key.span, TokenTree::span);
         cut_err(eq(lit_str))
             .map(|s| EnumOpt::RenameAll(span, s.to_string()))
             .parse_next(input)
     } else if key.is("spec") {
-        // Only a plain string names the `SPEC`; `env!` is checked but not read.
-        let spec = alt((
-            lit_str.map(|s| Some(s.to_string())),
-            text_value.map(|_| None),
-        ));
-        cut_err(eq(spec)).map(EnumOpt::Spec).parse_next(input)
+        // The name itself is read by `common::filed`; read it here too, so a
+        // bad value errors here.
+        cut_err(eq(text_value))
+            .map(|_| EnumOpt::Spec)
+            .parse_next(input)
     } else {
         Err(SpanError::new_owned(key.span, "expected `rename_all`, `ignore_case` or `spec`").cut())
     }
@@ -140,21 +117,16 @@ fn enum_option(input: &mut Tokens<'_>) -> Parsed<EnumOpt> {
 fn enum_options(input: &DeriveInput) -> Result<(Case, bool, String)> {
     let mut case = Case::Kebab;
     let mut ignore_case = false;
-    let mut filed = None;
     for attr in common::ours_attrs(&input.attrs) {
         for option in grammar::options(attr, enum_option)? {
             match option {
                 EnumOpt::IgnoreCase => ignore_case = true,
                 EnumOpt::RenameAll(span, rule) => case = common::parse_case(span, &rule)?,
-                EnumOpt::Spec(name) => filed = filed.or(name),
+                EnumOpt::Spec => {}
             }
         }
     }
-    Ok((
-        case,
-        ignore_case,
-        filed.unwrap_or_else(|| input.ident.to_string()),
-    ))
+    Ok((case, ignore_case, common::filed(input)?))
 }
 
 enum VariantOpt {
@@ -183,7 +155,7 @@ fn variant_option(input: &mut Tokens<'_>) -> Parsed<VariantOpt> {
         cut_err(eq(text_value))
             .map(VariantOpt::Name)
             .parse_next(input)
-    } else if key.is("alias") || key.is("visible_alias") || key.is("alias_hidden") {
+    } else if key.is("alias") || key.is("alias_hidden") {
         let hidden = key.is("alias_hidden");
         let (value, end) = rest_of_entry(&key, input)?;
         Ok(
@@ -197,7 +169,7 @@ fn variant_option(input: &mut Tokens<'_>) -> Parsed<VariantOpt> {
             },
         )
     } else if key.is("hide") {
-        skip_value.map(|()| VariantOpt::Hide).parse_next(input)
+        Ok(VariantOpt::Hide)
     } else if key.is("help") {
         if let Some(text) = opt(eq(text_value)).parse_next(input)? {
             return Ok(VariantOpt::Help(first_paragraph(&text)));
@@ -213,13 +185,11 @@ fn variant_option(input: &mut Tokens<'_>) -> Parsed<VariantOpt> {
             .map(|_| VariantOpt::Ignored)
             .parse_next(input)
     } else if key.is("verbatim_doc_comment") {
-        skip_value.map(|()| VariantOpt::Verbatim).parse_next(input)
+        Ok(VariantOpt::Verbatim)
     } else if key.is("available_if") {
-        skip_value.map(|()| VariantOpt::Ignored).parse_next(input)
+        Ok(VariantOpt::Ignored)
     } else if key.is("deprecated") {
-        skip_value
-            .map(|()| VariantOpt::Deprecated)
-            .parse_next(input)
+        Ok(VariantOpt::Deprecated)
     } else {
         Ok(VariantOpt::Invalid(Error::new_ranged(
             key.span,

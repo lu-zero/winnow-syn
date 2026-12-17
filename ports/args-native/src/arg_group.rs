@@ -166,7 +166,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         }
     }
     let group_name = group_name.unwrap_or_else(|| Case::Kebab.apply(&ident.to_string()));
-    let filed = common::filed(input);
+    let filed = common::filed(input)?;
     #[cfg(doc_fragments)]
     let spec = crate::spec::Spec::current(input.ident.span())?;
     #[cfg(doc_fragments)]

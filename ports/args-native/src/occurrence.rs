@@ -527,7 +527,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     });
     let is_long = matches_name(&single_dash);
     let name = &input.ident;
-    let filed = common::filed(input);
+    let filed = common::filed(input)?;
     #[cfg(doc_fragments)]
     let identity = spec.identity(&filed);
     #[cfg(not(doc_fragments))]

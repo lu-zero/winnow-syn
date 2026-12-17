@@ -96,9 +96,9 @@ pub fn finish(result: Result<TokenStream2>) -> TokenStream2 {
     }
 }
 
-/// `#[arg(...)]` and `#[winnow_args(...)]`, qualified or bare.
+/// `#[arg(...)]` and `#[winnow_args(...)]`, as the released derive reads them.
 pub fn ours(attr: &Attribute) -> bool {
-    attr.path == "arg" || attr.path == "winnow_args" || attr.path.ends_with("::winnow_args")
+    attr.path == "arg" || attr.path == "winnow_args"
 }
 
 pub fn ours_attrs<'a>(attrs: &'a [Attribute]) -> impl Iterator<Item = &'a Attribute> {
@@ -143,8 +143,8 @@ impl Case {
         let ident = name.strip_prefix("r#").unwrap_or(name);
         match self {
             Case::Kebab => apply_variant_style(Some("kebab-case"), ident),
-            Case::Lower => ident.to_ascii_lowercase(),
-            Case::Upper => ident.to_ascii_uppercase(),
+            Case::Lower => ident.to_lowercase(),
+            Case::Upper => ident.to_uppercase(),
             Case::Snake => apply_variant_style(Some("snake_case"), ident),
             Case::Verbatim => ident.to_string(),
         }
@@ -166,16 +166,31 @@ pub fn parse_case(span: Span, rule: &str) -> Result<Case> {
     }
 }
 
-/// The `SPEC` identity when `WINNOW_ARGS_SPEC` is not in play: just the type.
-pub fn filed(input: &DeriveInput) -> String {
-    let options = crate::grammar::raw_options(&input.attrs).unwrap_or_default();
-    match options
-        .iter()
-        .find(|raw| raw.key.is("spec"))
-        .and_then(|raw| raw.str_value())
-    {
-        Some(name) => name,
-        None => winnow_syn::emit::unraw(&input.ident.to_string()).to_owned(),
+/// The name a derived type is filed under: its `spec`, or its own, as the
+/// released derive's `filed` reads it.  The last `spec` wins; its text is a
+/// string literal or `env!("VAR")`; the name is a file name, so it may not be
+/// empty or contain `/ \ : .`.
+pub fn filed(input: &DeriveInput) -> Result<String> {
+    let mut name: Option<(String, Span)> = None;
+    for attr in ours_attrs(&input.attrs) {
+        // Each derive's own grammar has already rejected what it does not know.
+        for raw in crate::grammar::options(attr, crate::grammar::raw).unwrap_or_default() {
+            if raw.key.is("spec") {
+                name = Some((raw.text_value()?, raw.value_span()));
+            }
+        }
+    }
+    match name {
+        Some((text, span)) => {
+            if text.is_empty() || text.contains(['/', '\\', ':', '.']) {
+                return Err(Error::new(
+                    span,
+                    "`spec` is a name as a type's is: a file is named after it",
+                ));
+            }
+            Ok(text)
+        }
+        None => Ok(winnow_syn::emit::unraw(&input.ident.to_string()).to_owned()),
     }
 }
 
