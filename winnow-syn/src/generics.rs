@@ -339,7 +339,8 @@ pub enum GenericParamExt {
         ty: TokenStream,
         /// The value after `=`.
         default: Option<TokenStream>,
-        /// Bounds after the type or the default: not Rust, but the parser reads them.
+        /// Always empty: a bound after a const parameter is rejected as syn
+        /// rejects it.  Kept so that the variant's shape does not change.
         bounds: Vec<Bound>,
     },
 }
@@ -489,6 +490,40 @@ fn take_until(input: &mut Tokens<'_>, stops: &[char]) -> TokenStream {
         input.next_token();
     }
     out
+}
+
+/// A `:` in a const parameter's default that is not part of a path or of a
+/// closure's typed parameters, as in `const N: usize = 3: Clone`.
+fn stray_colon(tokens: &TokenStream) -> Option<Span> {
+    let all: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut closure_params = false;
+    let mut i = 0;
+    while i < all.len() {
+        match &all[i] {
+            TokenTree::Punct(p) if p.as_char() == '|' => {
+                if closure_params {
+                    closure_params = false;
+                } else if i == 0 || matches!(&all[i - 1], TokenTree::Ident(word) if word == "move")
+                {
+                    closure_params = true;
+                }
+            }
+            TokenTree::Punct(p) if p.as_char() == ':' => {
+                let path_sep = p.spacing() == Spacing::Joint
+                    && matches!(all.get(i + 1), Some(TokenTree::Punct(next)) if next.as_char() == ':');
+                if path_sep {
+                    i += 2;
+                    continue;
+                }
+                if !closure_params {
+                    return Some(p.span());
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Find a top-level single `:` (skipping `::` and angle-bracketed colons),
@@ -644,22 +679,24 @@ fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
             if value.is_empty() {
                 return Err(SpanError::at(whole, "const parameter default"));
             }
+            if let Some(span) = stray_colon(&value) {
+                return Err(SpanError::new(span, "`,`").cut());
+            }
             Some(value)
         } else {
             None
         };
-        let bounds = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
-            input.next_token();
-            bounds_ext_tokens(&mut input)?
-        } else {
-            Vec::new()
-        };
+        // `const N: usize: Clone` is not Rust: a const parameter has a type and
+        // a default, nothing after them.
+        if !input.is_empty() && !is_punct(&input[0], ',') {
+            return Err(SpanError::at(&input, "`,`").cut());
+        }
         return Ok(GenericParamExt::Const {
             attrs,
             ident: name,
             ty,
             default,
-            bounds,
+            bounds: Vec::new(),
         });
     }
     let name = crate::tokens::ident(&mut input)?.clone();
@@ -1048,12 +1085,8 @@ mod tests {
 
     #[test]
     fn lifetime_bounds_on_every_kind() {
-        let ext = parse_generics_ext(
-            "<'a: 'b + 'c, T: 'a, const N: usize: 'static>"
-                .parse()
-                .unwrap(),
-        )
-        .unwrap();
+        let ext =
+            parse_generics_ext("<'a: 'b + 'c, T: 'a, const N: usize>".parse().unwrap()).unwrap();
         match &ext.params[0] {
             GenericParamExt::Lifetime { ident, bounds, .. } => {
                 assert_eq!(ident.to_string(), "a");
@@ -1070,20 +1103,25 @@ mod tests {
             }
             _ => panic!(),
         }
-        match &ext.params[2] {
-            GenericParamExt::Const { bounds, .. } => {
-                assert_eq!(bounds.len(), 1);
-                assert!(matches!(&bounds[0], Bound::Lifetime(_)));
-            }
-            _ => panic!(),
-        }
+        assert!(matches!(&ext.params[2], GenericParamExt::Const { .. }));
         assert_eq!(
             ext.idents()
                 .into_iter()
                 .map(|i| i.to_string())
                 .collect::<Vec<_>>(),
-            ["a", "b", "c", "T", "a", "N", "usize", "static"]
+            ["a", "b", "c", "T", "a", "N", "usize"]
         );
+    }
+
+    #[test]
+    fn const_params_reject_bounds_like_syn() {
+        for bad in ["<const N: usize: Clone>", "<const N: usize = 3: Clone>"] {
+            let error = parse_generics(bad.parse().unwrap()).unwrap_err();
+            assert_eq!(error.expected, "`,`", "{bad}: {error:?}");
+        }
+        // A const parameter after a type parameter still reads its type.
+        let ext = parse_generics_ext("<T, const N: usize>".parse().unwrap()).unwrap();
+        assert_eq!(ext.params.len(), 2);
     }
 
     #[test]
