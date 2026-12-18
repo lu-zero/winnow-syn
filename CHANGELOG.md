@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.2.1 (2026-12-18)
+
+### Added
+
+- `Data::as_struct`, `Data::as_enum` and `Data::as_union`, the fields or
+  variants of one kind, as syn's `DataStruct`, `DataEnum` and `DataUnion`
+  payloads give them.
+- `Field::whole_span`, the span of a whole field, attributes, visibility,
+  name and type included, as syn's `Spanned` gives it.
+- `ParseQuote` for `Attribute`, behind `parse-quote`.
+- `SpanError::at_eof` and `SpanError::unexpected`, which word an error at the
+  end of the input and a leftover token as syn does
+  (`unexpected end of input, expected X` and
+  `unexpected token, expected X`).
+
+### Changed
+
+- `Attribute::parse_args` reads an attribute's arguments from `(...)`,
+  `[...]` and `{...}`, as syn does; an invisible group stays rejected.
+- `Expr::span` of a compound expression starts at its first token, as syn's
+  `Spanned` does, instead of at the operator.
+
+### Fixed
+
+- The generics parser rejects a bound after a const parameter, as syn and
+  rustc do. `GenericParamExt::Const::bounds` stays for API compatibility and
+  is always empty.
+- A chained range operator (`a..b..c`, or a range after a leading or open
+  range) is an error at the second operator, as syn rejects it.
+- `AttrPath::is` matches a raw identifier by its name, so `#[r#on_error]`
+  matches `on_error`.
+- Every clippy warning in the workspace.
+
+The `Lit` token shape (byte and C strings keeping their token) and the
+`Type` span shape (`Self`, `!`, `_` and `()`) are deferred to 0.3.0, since
+both change a public shape.
+
 ## 0.2.0 (2026-12-17)
 
 ### Added
