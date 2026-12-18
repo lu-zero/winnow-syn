@@ -112,6 +112,31 @@ fn push_punct(out: &mut TokenStream, c: char) {
     ))));
 }
 
+/// Appends punctuation with an explicit span.
+fn push_punct_at(out: &mut TokenStream, c: char, span: Span) {
+    let mut p = Punct::new(c, Spacing::Alone);
+    p.set_span(span);
+    out.extend(std::iter::once(TokenTree::Punct(p)));
+}
+
+/// Appends a lifetime identifier, apostrophe included, with its span.
+fn push_lifetime(out: &mut TokenStream, l: &Ident) {
+    let mut apostrophe = Punct::new('\'', Spacing::Joint);
+    apostrophe.set_span(l.span());
+    let mut ident = l.clone();
+    ident.set_span(l.span());
+    out.extend([TokenTree::Punct(apostrophe), TokenTree::Ident(ident)]);
+}
+
+/// Appends `::` with joint spacing.
+fn push_colon_pair(out: &mut TokenStream, span: Span) {
+    let mut first = Punct::new(':', Spacing::Joint);
+    first.set_span(span);
+    let mut second = Punct::new(':', Spacing::Alone);
+    second.set_span(span);
+    out.extend([TokenTree::Punct(first), TokenTree::Punct(second)]);
+}
+
 /// Appends an identifier with `call_site`, as `quote!` did.
 fn push_ident(out: &mut TokenStream, name: &str) {
     out.extend(std::iter::once(TokenTree::Ident(Ident::new(
@@ -145,7 +170,7 @@ pub(crate) fn path_tokens_into(path: &Path, out: &mut TokenStream) {
 /// Appends a path; in an expression or a pattern generic arguments need `::<`: `Vec<u8>::new()` does not parse.
 pub(crate) fn path_tokens_with_into(path: &Path, expr: bool, out: &mut TokenStream) {
     if let Some(q) = &path.qself {
-        out.extend(punct_tokens('<', q.span));
+        push_punct_at(out, '<', q.span);
         type_tokens_into(&q.ty, out);
         if let Some(t) = &q.trait_ {
             push_ident(out, "as");
@@ -154,11 +179,11 @@ pub(crate) fn path_tokens_with_into(path: &Path, expr: bool, out: &mut TokenStre
         push_punct(out, '>');
     }
     if path.leading_colon || path.qself.is_some() {
-        out.extend(colon_pair_tokens(path.span()));
+        push_colon_pair(out, path.span());
     }
     for (index, segment) in path.segments.iter().enumerate() {
         if index > 0 {
-            out.extend(colon_pair_tokens(segment.ident.span()));
+            push_colon_pair(out, segment.ident.span());
         }
         out.extend(std::iter::once(TokenTree::Ident(segment.ident.clone())));
         generic_args_tokens_into(&segment.args, expr, segment.ident.span(), out);
@@ -182,9 +207,9 @@ pub(crate) fn generic_args_tokens_into(
         return;
     }
     if args.turbofish || expr {
-        out.extend(colon_pair_tokens(span));
+        push_colon_pair(out, span);
     }
-    out.extend(punct_tokens('<', args.open_span.unwrap_or(span)));
+    push_punct_at(out, '<', args.open_span.unwrap_or(span));
     for (index, arg) in args.args.iter().enumerate() {
         if index > 0 {
             push_punct(out, ',');
@@ -196,13 +221,13 @@ pub(crate) fn generic_args_tokens_into(
 
 fn generic_arg_tokens_into(arg: &GenericArg, out: &mut TokenStream) {
     match arg {
-        GenericArg::Lifetime(l) => out.extend(lifetime_tokens(l)),
+        GenericArg::Lifetime(l) => push_lifetime(out, l),
         GenericArg::Type(ty) => type_tokens_into(ty, out),
         GenericArg::Const(c) => out.extend(c.tokens()),
         GenericArg::Binding(b) => {
             out.extend(std::iter::once(TokenTree::Ident(b.ident.clone())));
             generic_args_tokens_into(&b.args, false, b.ident.span(), out);
-            out.extend(punct_tokens('=', b.eq_span));
+            push_punct_at(out, '=', b.eq_span);
             type_tokens_into(&b.value, out);
         }
         GenericArg::Bound(b) => {
@@ -247,7 +272,7 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
         } => {
             push_punct(out, '&');
             if let Some(l) = lifetime {
-                out.extend(lifetime_tokens(l));
+                push_lifetime(out, l);
             }
             if *mutable {
                 push_ident(out, "mut");
@@ -314,7 +339,7 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
                 type_tokens_into(output, out);
             }
         }
-        Type::Lifetime(ident) => out.extend(lifetime_tokens(ident)),
+        Type::Lifetime(ident) => push_lifetime(out, ident),
         Type::PreciseCapture(args) => {
             push_ident(out, "use");
             push_punct(out, '<');
@@ -379,7 +404,7 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
             args,
         } => {
             path_tokens_into(path, out);
-            out.extend(punct_tokens('!', *bang));
+            push_punct_at(out, '!', *bang);
             let mut group = Group::new(*delimiter, args.clone());
             group.set_span(*bang);
             out.extend(std::iter::once(TokenTree::Group(group)));
@@ -397,10 +422,10 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
             type_tokens_into(inner, out);
         }
         Type::Maybe(inner) => {
-            out.extend(punct_tokens('?', ty.span()));
+            push_punct_at(out, '?', ty.span());
             type_tokens_into(inner, out);
         }
-        Type::Never => out.extend(punct_tokens('!', ty.span())),
+        Type::Never => push_punct_at(out, '!', ty.span()),
         Type::Infer => {
             let mut ident = Ident::new("_", ty.span());
             ident.set_span(ty.span());
@@ -498,7 +523,7 @@ pub(crate) fn bound_tokens_into(ty: &Type, lifetimes: &HashSet<String>, out: &mu
             && path.segments[0].args.is_empty()
             && lifetimes.contains(&path.segments[0].ident.to_string())
         {
-            out.extend(lifetime_tokens(&path.segments[0].ident));
+            push_lifetime(out, &path.segments[0].ident);
             return;
         }
     }
@@ -534,16 +559,37 @@ pub(crate) fn where_predicate_tokens_with_into(
     lifetimes: &HashSet<String>,
     out: &mut TokenStream,
 ) {
-    let mut tokens = TokenStream::new();
-    bound_tokens_into(&pred.bounded, lifetimes, &mut tokens);
-    push_punct(&mut tokens, ':');
+    if pred.bounds.last().is_some_and(ends_with_semi) {
+        let mut tokens = TokenStream::new();
+        predicate_body_into(pred, lifetimes, &mut tokens);
+        out.extend(without_trailing_semi(tokens));
+    } else {
+        predicate_body_into(pred, lifetimes, out);
+    }
+}
+
+/// Whether emitting this bound would end with the `;` the grammar keeps.
+#[cfg(feature = "generics")]
+fn ends_with_semi(ty: &Type) -> bool {
+    match ty {
+        Type::Opaque(tokens) => matches!(
+            tokens.clone().into_iter().last(),
+            Some(TokenTree::Punct(p)) if p.as_char() == ';'
+        ),
+        _ => false,
+    }
+}
+
+#[cfg(feature = "generics")]
+fn predicate_body_into(pred: &WherePredicate, lifetimes: &HashSet<String>, out: &mut TokenStream) {
+    bound_tokens_into(&pred.bounded, lifetimes, out);
+    push_punct(out, ':');
     for (index, bound) in pred.bounds.iter().enumerate() {
         if index > 0 {
-            push_punct(&mut tokens, '+');
+            push_punct(out, '+');
         }
-        bound_tokens_into(bound, lifetimes, &mut tokens);
+        bound_tokens_into(bound, lifetimes, out);
     }
-    out.extend(without_trailing_semi(tokens));
 }
 
 /// Render a `where` clause, or nothing when there are no predicates.
@@ -589,7 +635,7 @@ fn generic_param_tokens_into(
             for attr in attrs {
                 attr.to_tokens(out);
             }
-            out.extend(lifetime_tokens(ident));
+            push_lifetime(out, ident);
             bounds_into(bounds, lifetimes, out);
         }
         GenericParam::Type {
@@ -669,18 +715,15 @@ pub fn generics_declaration(g: &Generics) -> TokenStream {
 #[cfg(feature = "generics")]
 pub(crate) fn generics_declaration_into(g: &Generics, out: &mut TokenStream) {
     let lifetimes = lifetime_names(Some(g));
-    let mut params = TokenStream::new();
-    let mut first = true;
-    for param in declaration_params(g) {
-        if !first {
-            push_punct(&mut params, ',');
-        }
-        first = false;
-        generic_param_tokens_into(param, &lifetimes, &mut params);
-    }
-    if !first {
+    let mut params = declaration_params(g).peekable();
+    if params.peek().is_some() {
         push_punct(out, '<');
-        out.extend(params);
+        for (index, param) in params.enumerate() {
+            if index > 0 {
+                push_punct(out, ',');
+            }
+            generic_param_tokens_into(param, &lifetimes, out);
+        }
         push_punct(out, '>');
     }
     if let Some(clause) = &g.where_clause {
@@ -741,20 +784,19 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
     let lifetimes = lifetime_names(Some(g));
     let mut decl_params = TokenStream::new();
     let mut ty_args = TokenStream::new();
-    let mut decl_first = true;
-    let mut args_first = true;
+    let mut first = true;
 
     // A lifetime must come first in a generic parameter list, and its bounds
     // stay on it rather than moving to the `where` clause.
     for param in declaration_params(g) {
-        if !decl_first {
+        if first {
+            push_punct(&mut decl_params, '<');
+            push_punct(&mut ty_args, '<');
+        } else {
             push_punct(&mut decl_params, ',');
-        }
-        decl_first = false;
-        if !args_first {
             push_punct(&mut ty_args, ',');
         }
-        args_first = false;
+        first = false;
         match param {
             // As syn's `ImplGenerics`, the declaration keeps the attributes; the arguments do not.
             GenericParam::Lifetime {
@@ -765,9 +807,9 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
                 for attr in attrs {
                     attr.to_tokens(&mut decl_params);
                 }
-                decl_params.extend(lifetime_tokens(ident));
+                push_lifetime(&mut decl_params, ident);
                 bounds_into(bounds, &lifetimes, &mut decl_params);
-                ty_args.extend(lifetime_tokens(ident));
+                push_lifetime(&mut ty_args, ident);
             }
             GenericParam::Type {
                 attrs,
@@ -797,24 +839,16 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
         }
     }
 
-    let bracketed = |inner: TokenStream, first: bool| {
-        if first {
-            return TokenStream::new();
-        }
-        let mut out = TokenStream::new();
-        push_punct(&mut out, '<');
-        out.extend(inner);
-        push_punct(&mut out, '>');
-        out
-    };
-    let impl_generics = bracketed(decl_params, decl_first);
-    let ty_generics = bracketed(ty_args, args_first);
+    if !first {
+        push_punct(&mut decl_params, '>');
+        push_punct(&mut ty_args, '>');
+    }
     let mut where_clause = TokenStream::new();
     if let Some(clause) = &g.where_clause {
         where_clause_into(&clause.predicates, &lifetimes, &mut where_clause);
     }
 
-    (impl_generics, ty_generics, where_clause)
+    (decl_params, ty_args, where_clause)
 }
 
 /// A name without its `r#`, as serde names raw identifiers.
