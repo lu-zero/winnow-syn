@@ -1356,7 +1356,7 @@ mod tests {
         let mut cursor = MetaValueCursor::from_value(items[2].value().unwrap());
         assert_eq!(cursor.next_int().unwrap(), "42");
         let mut cursor = MetaValueCursor::from_value(items[3].value().unwrap());
-        assert_eq!(cursor.next_bool().unwrap(), true);
+        assert!(cursor.next_bool().unwrap());
         let mut cursor = MetaValueCursor::from_value(items[4].value().unwrap());
         assert_eq!(cursor.next_path().unwrap(), "foo::Bar");
 

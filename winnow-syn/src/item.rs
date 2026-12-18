@@ -2534,7 +2534,7 @@ mod tests {
         let ItemKind::Macro(m) = qualified.kind else {
             panic!()
         };
-        assert!(m.path.leading_colon == false);
+        assert!(!m.path.leading_colon);
         assert_eq!(m.path.segments.len(), 2);
         assert!(m.semicolon);
         assert!(!m.is_macro_rules());
