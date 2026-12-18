@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- `emit::lifetime_names` returns `HashSet<&Ident>`, borrowed from the
+  generics, instead of `HashSet<String>`, and `emit::bound_tokens` and
+  `emit::where_predicate_tokens_with` take that borrowed set. `static` is
+  always recognised as a lifetime by `bound_tokens`, so it is no longer in
+  the set (0.3.0, breaking).
+
 ### Removed
 
 - `derive::Field::ty_tokens` (0.3.0, breaking): emit `Field::ty` with

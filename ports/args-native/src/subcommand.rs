@@ -522,7 +522,7 @@ fn variant_struct(
 
 fn generic_param_tokens(
     param: &GenericParam,
-    lifetimes: &std::collections::HashSet<String>,
+    lifetimes: &std::collections::HashSet<&Ident>,
 ) -> TokenStream2 {
     match param {
         GenericParam::Lifetime {
