@@ -578,7 +578,7 @@ fn ends_with_semi(bound: &Bound) -> bool {
             Some(TokenTree::Punct(p)) if p.as_char() == ';'
         ),
         Bound::Maybe { bound, .. } => ends_with_semi(bound),
-        _ => false,
+        Bound::Lifetime(_) | Bound::Trait(_) | Bound::For { .. } => false,
     }
 }
 

@@ -133,8 +133,9 @@ measure it with `just bench`.
 - [ ] One attribute API: `MetaItem`, `meta::NestedMeta` and `meta::Attr` overlap
       with the attribute grammars. A helper name given to
       `derive_input_with_helpers` is read as a meta list before the grammar.
-- [x] One generics type: `Generics` keeps parameters, bounds, defaults, the
-      `where` clause and written tokens; `Bound` converts to and from `Type`.
+- [x] One generics type: `Generics` keeps parameters, bounds, defaults and
+      the `where` clause; `Bound` keeps `?`/`for<...>` structure and converts
+      to and from `Type`.
 - [ ] One emission trait for every node; some only have `*_tokens` functions.
 - [ ] A `Parse` trait or plain parsers: try both on the same code first.
 - [ ] Which of `value_or`, `item_or`, `parens_list` and the `attr-values`
@@ -159,6 +160,13 @@ measure it with `just bench`.
 - **A fn-pointer parameter is a subset of syn 3's `NamedArg`.** `fn(#[allow(x)] u8)`
   is held as `Type::Opaque`, and `args: ...` is an ordinary input where syn 3
   has `NamedArg.attrs` and `FnPtrVariadic`.
+- **A bound keeps its kind.** `Bound` has a `Lifetime` variant, so emitting a
+  bound no longer guesses a lifetime from a bare `Type::Path` name. The
+  `lifetime_names` heuristic stays for `WherePredicate::bounded` and
+  `bound_tokens` callers.
+- **Written bound spacing is not compared directly.** `Bound::Trait` holds the
+  parsed `Type`, so `syn_roundtrip` compares the impl header after both sides
+  go through syn instead of comparing the emitted strings.
 - **`args-native` error texts and spans can drift from the released derive.**
   A bare value option (`spec`, `name`, `alias`) reports the port's own message
   at the key, where the released derive errors at the next token ("expected

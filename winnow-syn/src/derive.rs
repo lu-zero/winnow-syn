@@ -1208,7 +1208,7 @@ mod tests {
         // The `;` ends the item, not the last bound.
         let bounds = &tuple.generics.where_clause.unwrap().predicates[0].bounds;
         assert!(
-            matches!(bounds[0], crate::generics::Bound::Trait(_)),
+            matches!(&bounds[0], crate::generics::Bound::Trait(ty) if !matches!(ty, crate::ty::Type::Opaque(_))),
             "{bounds:?}"
         );
     }

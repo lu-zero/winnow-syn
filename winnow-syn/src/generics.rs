@@ -164,11 +164,11 @@ impl GenericParam {
     /// The default of a type parameter, parsed.
     pub fn default_type(&self) -> Result<Option<Type>> {
         match self {
-            GenericParam::Type {
-                default: Some(tokens),
-                ..
-            } => crate::ty::parse_type(tokens.clone()).map(Some),
-            _ => Ok(None),
+            GenericParam::Type { default, .. } => match default {
+                Some(tokens) => crate::ty::parse_type(tokens.clone()).map(Some),
+                None => Ok(None),
+            },
+            GenericParam::Lifetime { .. } | GenericParam::Const { .. } => Ok(None),
         }
     }
 
@@ -176,11 +176,11 @@ impl GenericParam {
     #[cfg(feature = "expr")]
     pub fn const_default(&self) -> Result<Option<crate::expr::Expr>> {
         match self {
-            GenericParam::Const {
-                default: Some(tokens),
-                ..
-            } => crate::expr::parse_expr(tokens.clone()).map(Some),
-            _ => Ok(None),
+            GenericParam::Const { default, .. } => match default {
+                Some(tokens) => crate::expr::parse_expr(tokens.clone()).map(Some),
+                None => Ok(None),
+            },
+            GenericParam::Lifetime { .. } | GenericParam::Type { .. } => Ok(None),
         }
     }
 
@@ -313,6 +313,9 @@ impl Bound {
     }
 
     /// The bound for a [`Type`], the other view of the same grammar.
+    ///
+    /// A [`Type::Maybe`] has no span for its `?`, so the `?` takes the span of
+    /// the type it wraps.
     pub fn from_type(ty: Type) -> Bound {
         match ty {
             Type::Lifetime(ident) => Bound::Lifetime(ident),
