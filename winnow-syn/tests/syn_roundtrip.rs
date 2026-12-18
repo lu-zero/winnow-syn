@@ -300,8 +300,8 @@ fn macro_fragments_arrive_in_invisible_groups() {
     }
     let meta = invisible("deser(rename = \"x\")");
     let parsed = derive_input(quote::quote! { #[#meta] struct S; }).unwrap();
-    assert_eq!(parsed.attrs[0].path, "deser");
-    assert!(parsed.attrs[0].meta[0].path.is("rename"));
+    assert_eq!(parsed.attrs[0].path(), "deser");
+    assert!(parsed.attrs[0].meta()[0].path.is("rename"));
 }
 
 fn with_deser(source: &str) -> Result<DeriveInput> {
@@ -309,7 +309,7 @@ fn with_deser(source: &str) -> Result<DeriveInput> {
 }
 
 #[test]
-fn only_helper_attributes_must_be_meta_lists() {
+fn helper_attributes_are_kept_as_tokens() {
     let source = r#"
         #[error("bad {0}")]
         #[deser(rename = "x")]
@@ -317,15 +317,21 @@ fn only_helper_attributes_must_be_meta_lists() {
     "#;
     assert!(derive_input(tokens(source)).is_err());
     let parsed = with_deser(source).unwrap();
-    assert_eq!(parsed.attrs[0].path, "error");
-    assert!(parsed.attrs[0].meta.is_empty());
-    assert!(parsed.attrs[1].meta[0].path.is("rename"));
+    assert_eq!(parsed.attrs[0].path(), "error");
+    assert!(parsed.attrs[0].meta().is_empty());
+    // A helper is the derive's own: it keeps its tokens, and no meta is parsed.
+    assert_eq!(parsed.attrs[1].path(), "deser");
+    assert!(parsed.attrs[1].meta().is_empty());
+    let items = winnow_syn::attrs::meta_list_tokens(parsed.attrs[1].args().unwrap()).unwrap();
+    assert!(items[0].path.is("rename"));
 
+    // Even contents that are not a meta list are kept for the helper's grammar.
     for source in [
         "#[deser(\"x\")] struct S;",
-        "#[a::deser(\"x\")] struct S;",
         "struct S { #[deser(1)] a: u8 }",
     ] {
-        assert!(with_deser(source).is_err(), "{source}");
+        assert!(with_deser(source).is_ok(), "{source}");
     }
+    // Only a first path segment counts as the helper's name.
+    assert!(with_deser("#[a::deser(\"x\")] struct S;").is_err());
 }

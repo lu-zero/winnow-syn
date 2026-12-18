@@ -93,7 +93,7 @@ fn fallback(item: TokenStream) -> TokenStream {
                 }
 
                 for attr in attrs {
-                    if !attr.is_doc() && attr.path != "builder" {
+                    if !attr.is_doc() && attr.path() != "builder" {
                         output.extend(attr.to_token_stream());
                     }
                 }

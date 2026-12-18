@@ -48,7 +48,7 @@ pub(crate) fn generate(impl_params: &ImplInputParams, mut orig_item: Item) -> Re
                 };
                 let _ = fn_item;
 
-                item.attrs.iter().any(|attr| attr.path == "builder")
+                item.attrs.iter().any(|attr| attr.path() == "builder")
             });
 
     if builder_fns.is_empty() {
@@ -182,15 +182,15 @@ fn no_builder_attrs_error(other_items: &[Item]) -> Error {
         let builder_like = item
             .attrs
             .iter()
-            .find(|attr| attr.path.ends_with("builder"))?;
+            .find(|attr| attr.path().ends_with("builder"))?;
 
-        let builder_like_str = builder_like.path.to_string();
+        let builder_like_str = builder_like.path().to_string();
         let builder_like_prefix = builder_like_str
             .strip_suffix("builder")
             .unwrap_or(&builder_like_str);
 
         Some(err!(
-            &builder_like.span,
+            &builder_like.span(),
             "#[bon] macro found no #[builder] attributes in the impl block, but \
             it looks like this attribute was meant for #[bon]; note that #[bon] \
             expects a bare #[builder] attribute without the `{builder_like_prefix}` \

@@ -163,7 +163,7 @@ impl super::BuilderGenCtx {
             .finish_fn
             .special_attrs
             .iter()
-            .find_map(|attr| (attr.path == "target_feature").then(|| quote! { #[inline] }))
+            .find_map(|attr| (attr.path() == "target_feature").then(|| quote! { #[inline] }))
             .unwrap_or_else(|| quote! { #[inline(always)] });
 
         quote! {

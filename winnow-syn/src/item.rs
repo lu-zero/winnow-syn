@@ -2040,7 +2040,7 @@ mod tests {
         };
         let variadic = f.sig.variadic.as_ref().unwrap();
         assert_eq!(variadic.attrs.len(), 1);
-        assert_eq!(variadic.attrs[0].path, "cfg");
+        assert_eq!(variadic.attrs[0].path(), "cfg");
 
         let c = parse_item_stream("const fn zero() -> u8 { 0 }".parse().unwrap()).unwrap();
         let ItemKind::Fn(f) = c.kind else { panic!() };

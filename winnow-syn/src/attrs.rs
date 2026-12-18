@@ -4,9 +4,21 @@
 //! [`Tokens`]: [`key`] for an option's name, then [`eq`], [`parens`] or nothing,
 //! with [`list`] around them.  See the [crate documentation](crate) for an example.
 //! [`MetaItem`] and [`meta_list`] are the older API, which reads every entry the same way.
+//!
+//! # One attribute API
+//!
+//! [`Attribute`] is the one attribute type, and [`MetaItem`] the one entry type.
+//! The `meta` feature builds its richer views on them: `meta::Attr` and
+//! `meta::NestedMeta` are type aliases, and `cfg_attr`, the attribute form and
+//! the nested-list typing are parsed on demand from the tokens.
+//!
+//! An attribute's [`tokens`](Attribute::tokens) are its only source of truth.
+//! The parsed views ([`path`](Attribute::path), [`kind`](Attribute::kind),
+//! [`meta`](Attribute::meta) and [`args`](Attribute::args)) are rebuilt by
+//! [`set_tokens`](Attribute::set_tokens), so they cannot go stale.
 
+use crate::grammar::name;
 pub use crate::grammar::*;
-use crate::grammar::{name, segments};
 pub use crate::lit::{unescape, unquote};
 use crate::tokens::{at, borrowed, eat, group, next, parse_inside, Next, Tokens, P};
 use crate::{
@@ -14,50 +26,203 @@ use crate::{
     TokenStream, TokenTree,
 };
 use quote::ToTokens;
-use winnow::combinator::{alt, cut_err, dispatch, empty, eof, peek, preceded, terminated};
+use winnow::combinator::{alt, cut_err, dispatch, eof, peek, preceded, terminated};
 use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::token::any;
 
-/// A parsed `#[path(...)]` attribute.
+/// `#` vs `#!`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttrStyle {
+    /// `#[...]`
+    Outer,
+    /// `#![...]`
+    Inner,
+}
+
+/// How a whole attribute was written: `#[path]`, `#[path = value]` or
+/// `#[path(...)]`.
+#[derive(Debug, Clone)]
+pub enum AttrKind {
+    /// `#[path]`
+    Flag,
+    /// `#[path = value]`, with the tokens after the `=`.
+    Value(TokenStream),
+    /// `#[path(...)]`, with the group.  Any delimiter is allowed here.
+    List(Group),
+}
+
+/// An attribute, parsed from its tokens.
+///
+/// Its [`tokens`](Attribute::tokens) are the only source of truth: the parsed
+/// views ([`path`](Attribute::path), [`kind`](Attribute::kind),
+/// [`meta`](Attribute::meta) and [`args`](Attribute::args)) are rebuilt by
+/// [`set_tokens`](Attribute::set_tokens) whenever the tokens change, so they
+/// cannot go stale.
 #[derive(Debug, Clone)]
 pub struct Attribute {
-    /// The name as written, `a::b` for a qualified one: compare it with `==`.
-    pub path: SharedStr,
-    /// The entries of `#[path(...)]`, read as [`MetaItem`]s; empty for other forms and other macros' attributes.
-    pub meta: Vec<MetaItem>,
-    /// The whole attribute as it was written, from the `#`.  [`ToTokens`]
-    /// emits this, so a changed attribute replaces it.
-    pub tokens: TokenStream,
+    tokens: TokenStream,
+    parsed: AttrBody,
+}
+
+#[derive(Debug, Clone)]
+struct AttrBody {
     /// The `#`.
-    pub span: Span,
-    /// The tokens inside `#[path(...)]`, kept so that [`Attribute::parse_args`] can lend them.
+    span: Span,
+    style: AttrStyle,
+    /// The path, with the spans of its segments.
+    path: AttrPath,
+    /// The path as written, `a::b` for a qualified one: compare it with `==`.
+    path_text: SharedStr,
+    kind: AttrKind,
+    /// The entries of `#[path(...)]`, read as [`MetaItem`]s; empty for a flag,
+    /// a value, and other macros' attributes.
+    meta: Vec<MetaItem>,
+    /// The tokens inside `#[path(...)]`, kept so that
+    /// [`Attribute::parse_args`] can lend them.
     args: Option<Vec<TokenTree>>,
     /// The closing `)`, or the `]` without a list: where errors at the end point.
     close: Span,
-    /// The path parsed, with the spans of its segments.
-    path_ast: AttrPath,
 }
 
 impl Attribute {
-    /// The tokens inside the argument group of `#[path(...)]`.
-    ///
-    /// This is a view of the parsed attribute, not its source of truth: to
-    /// change it, replace [`Attribute::tokens`] with the rebuilt stream.
-    pub fn args(&self) -> Option<&[TokenTree]> {
-        self.args.as_deref()
+    /// The attribute as written, from the `#`.  This is its source of truth.
+    pub fn tokens(&self) -> &TokenStream {
+        &self.tokens
     }
 
-    /// The tokens inside the argument group, as a stream.
-    pub fn args_tokens(&self) -> Option<TokenStream> {
-        self.args
-            .as_ref()
-            .map(|args| args.iter().cloned().collect())
+    /// Replaces the attribute's tokens and re-parses every view from them.
+    ///
+    /// On error the attribute is left as it was: a view never describes
+    /// different tokens than the ones it was parsed from.
+    pub fn set_tokens(&mut self, tokens: TokenStream) -> Result<()> {
+        let all = crate::flatten_invisible_vec(tokens.clone());
+        let mut input = Tokens::new(&all);
+        let parsed = attribute(&mut input)?;
+        if !input.is_empty() {
+            return Err(SpanError::at(&input, "end of input"));
+        }
+        self.tokens = tokens;
+        self.parsed = parsed.parsed;
+        Ok(())
+    }
+
+    /// Replaces the entries of a list attribute and rebuilds its tokens.
+    ///
+    /// This is for the visit and fold traits.  It leaves the attribute as it
+    /// was when it has no meta list, or when the rebuilt tokens do not parse.
+    pub(crate) fn set_meta(&mut self, meta: Vec<MetaItem>) {
+        let path = &self.parsed.path;
+        let mut inner = TokenStream::new();
+        for (index, item) in meta.iter().enumerate() {
+            if index > 0 {
+                inner.extend(quote::quote!(,));
+            }
+            item.to_tokens(&mut inner);
+        }
+        let group = match &self.parsed.kind {
+            AttrKind::List(group) => Group::new(group.delimiter(), inner),
+            AttrKind::Flag | AttrKind::Value(_) => return,
+        };
+        let mut tokens = TokenStream::new();
+        tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
+            '#',
+            proc_macro2::Spacing::Alone,
+        ))]);
+        if self.parsed.style == AttrStyle::Inner {
+            tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
+                '!',
+                proc_macro2::Spacing::Alone,
+            ))]);
+        }
+        tokens.extend(quote::quote!([#path #group]));
+        let _ = self.set_tokens(tokens);
+    }
+
+    /// The name as written, `a::b` for a qualified one: compare it with `==`.
+    pub fn path(&self) -> &SharedStr {
+        &self.parsed.path_text
+    }
+
+    /// The path parsed, with the spans of its segments.
+    pub fn path_ast(&self) -> &AttrPath {
+        &self.parsed.path
+    }
+
+    /// How the attribute was written.  Unlike an entry, its list can use any
+    /// delimiter.
+    pub fn kind(&self) -> &AttrKind {
+        &self.parsed.kind
+    }
+
+    /// The entries of `#[path(...)]`; empty for a flag, a value, other
+    /// macros' attributes and the derive's helper attributes, which are kept
+    /// as tokens for the derive's own grammar.
+    pub fn meta(&self) -> &[MetaItem] {
+        &self.parsed.meta
+    }
+
+    /// The tokens inside the argument group of `#[path(...)]`.
+    pub fn args(&self) -> Option<&[TokenTree]> {
+        self.parsed.args.as_deref()
+    }
+
+    /// The argument group of `#[path(...)]`, with its delimiter.
+    pub fn args_group(&self) -> Option<&Group> {
+        match &self.parsed.kind {
+            AttrKind::List(group) => Some(group),
+            AttrKind::Flag | AttrKind::Value(_) => None,
+        }
     }
 
     /// The closing `)`, or the `]` of an attribute without a list.
     pub fn close_span(&self) -> Span {
-        self.close
+        self.parsed.close
+    }
+
+    /// The `#`.
+    pub fn span(&self) -> Span {
+        self.parsed.span
+    }
+
+    /// `#` or `#!`.
+    pub fn style(&self) -> AttrStyle {
+        self.parsed.style
+    }
+
+    /// Whether this is an inner attribute, `#![...]`.
+    pub fn is_inner(&self) -> bool {
+        self.parsed.style == AttrStyle::Inner
+    }
+
+    /// Whether the name is exactly the unqualified `name`.
+    pub fn is(&self, name: &str) -> bool {
+        self.parsed.path.is(name)
+    }
+
+    /// True when the first path segment is one of the declared helper names.
+    pub fn is_helper(&self, declared: &[&str]) -> bool {
+        self.parsed
+            .path
+            .first()
+            .is_some_and(|ident| declared.iter().any(|name| ident == name))
+    }
+
+    /// True for `#[doc = "..."]` (including `///` comments).
+    pub fn is_doc(&self) -> bool {
+        self.parsed.path_text == "doc"
+            && self
+                .parsed
+                .meta
+                .first()
+                .is_some_and(|m| m.value().is_some())
+    }
+
+    /// The unquoted text of a `#[doc = "..."]` attribute.
+    pub fn doc_text(&self) -> Option<SharedStr> {
+        self.is_doc()
+            .then(|| self.parsed.meta.first()?.unquoted())
+            .flatten()
     }
 
     /// The attribute itself as one meta item: its path and its flag, value or
@@ -67,28 +232,37 @@ impl Attribute {
     /// `#[path(...)]`, this is the whole attribute, so `#[a(b = 1)]` gives
     /// `a(b = 1)`.
     pub fn meta_item(&self) -> Result<MetaItem> {
-        let kind = self.kind()?;
-        let span = match &kind {
-            MetaKind::Flag => self.path_ast.span,
-            MetaKind::Value(value) => {
+        let path = &self.parsed.path;
+        let (kind, span) = match &self.parsed.kind {
+            AttrKind::Flag => (MetaKind::Flag, path.span),
+            AttrKind::Value(value) => {
                 let end = value
                     .clone()
                     .into_iter()
                     .next()
-                    .map_or(self.path_ast.span, |token| token.span());
-                self.path_ast.span.join(end).unwrap_or(self.path_ast.span)
+                    .map_or(path.span, |token| token.span());
+                (
+                    MetaKind::Value(MetaValue {
+                        kind: value_kind(&token_vec(value.clone()), value),
+                        tokens: value.clone(),
+                    }),
+                    path.span.join(end).unwrap_or(path.span),
+                )
             }
-            MetaKind::List(group) => self
-                .path_ast
-                .span
-                .join(group.span_close())
-                .unwrap_or(self.path_ast.span),
+            AttrKind::List(group) => (
+                MetaKind::List(group.clone()),
+                path.span.join(group.span_close()).unwrap_or(path.span),
+            ),
         };
-        Ok(MetaItem {
-            path: self.path_ast.clone(),
+        let mut item = MetaItem {
+            path: path.clone(),
             kind,
-            span,
-        })
+            raw: TokenStream::new(),
+            span: path.span,
+            full_span: span,
+        };
+        item.raw = item.to_token_stream();
+        Ok(item)
     }
 }
 
@@ -184,15 +358,95 @@ pub fn attr_path(input: &mut Input<'_>) -> Result<AttrPath> {
     borrowed(input, name)
 }
 
+/// What kind of value a `key = value` entry carries.
+#[derive(Debug, Clone)]
+pub enum MetaValueKind {
+    /// A string literal, already unquoted (raw strings and escapes handled).
+    Str(SharedStr),
+    /// Another literal, kept as source text.
+    Lit(String),
+    /// A delimited group (`(...)`, `[...]`, `{...}`), tokens kept verbatim.
+    Group(Delimiter),
+    /// A parsed expression (only with feature `expr`).
+    #[cfg(feature = "expr")]
+    Expr(Box<crate::expr::Expr>),
+    /// Anything outside the subset, kept verbatim.
+    Opaque,
+}
+
+/// A `key = value` value: parsed view plus the untouched original tokens.
+#[derive(Debug, Clone)]
+pub struct MetaValue {
+    /// The exact source tokens, for `quote!` emission.
+    pub tokens: TokenStream,
+    /// The typed view of the tokens.
+    pub kind: MetaValueKind,
+}
+
+impl MetaValue {
+    /// The value as a string, when it is a string literal.
+    pub fn as_str(&self) -> Option<&str> {
+        match &self.kind {
+            MetaValueKind::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Decode a character literal such as `short = 'o'`.
+    pub fn as_char(&self) -> Option<char> {
+        unquote_char(&self.tokens)
+    }
+
+    /// Decode a parenthesised, comma-separated list of string literals such as
+    /// `alias("a", "b")`.  Every element must be a string literal.
+    pub fn as_str_list(&self) -> Option<Vec<SharedStr>> {
+        string_list_tokens(&self.tokens)
+    }
+
+    /// The value as one typed literal, when it is exactly one.
+    pub fn lit(&self) -> Option<crate::grammar::Lit> {
+        let tokens = token_vec(self.tokens.clone());
+        let mut input = crate::Tokens::new(&tokens);
+        let lit = crate::grammar::lit(&mut input).ok()?;
+        input.is_empty().then_some(lit)
+    }
+
+    /// The value as a parsed expression, when it is one.
+    #[cfg(feature = "expr")]
+    pub fn as_expr(&self) -> Option<&crate::expr::Expr> {
+        match &self.kind {
+            MetaValueKind::Expr(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Span of the value's first token.
+    pub fn span(&self) -> Span {
+        self.tokens
+            .clone()
+            .into_iter()
+            .next()
+            .map(|tt: TokenTree| tt.span())
+            .unwrap_or_else(Span::call_site)
+    }
+
+    /// Span covering every token of the value, not just the first one.
+    pub fn full_span(&self) -> Span {
+        span_over(&token_vec(self.tokens.clone()))
+    }
+}
+
 /// How a [`MetaItem`] was written.
 #[derive(Debug, Clone)]
 pub enum MetaKind {
     /// `name`
     Flag,
-    /// `name = value`, with the tokens after the `=`.
-    Value(TokenStream),
-    /// `name(...)`, with the group.  Only an attribute can use `[...]` or `{...}`.
+    /// `name = value`, with the value's tokens and typed view.
+    Value(MetaValue),
+    /// `name(...)`, with the group as written.
     List(Group),
+    /// Tokens after the name that are not a meta entry, as in `T: Clone`.
+    Opaque(TokenStream),
 }
 
 /// One `name`, `name = value` or `name(...)` entry inside an attribute.
@@ -202,87 +456,129 @@ pub struct MetaItem {
     pub path: AttrPath,
     /// How it was written, with its value or list.
     pub kind: MetaKind,
+    /// The exact source tokens of the entry, for code that needs them verbatim.
+    pub raw: TokenStream,
+    /// Span of the key.
+    pub span: Span,
     /// Span covering the whole entry (`flag`, `key = value` or `key(...)`),
     /// not only the key.  Joins the first and last token when the compiler
     /// supports it and falls back to the first token's span otherwise.
-    pub span: Span,
+    pub full_span: Span,
 }
 
 /// Emits the entry in the form it was written in.
 impl ToTokens for MetaItem {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let path = &self.path;
-        tokens.extend(match &self.kind {
-            MetaKind::Flag => quote::quote!(#path),
-            MetaKind::Value(value) => quote::quote!(#path = #value),
-            MetaKind::List(group) => quote::quote!(#path #group),
-        });
+        match &self.kind {
+            MetaKind::Flag => path.to_tokens(tokens),
+            MetaKind::Value(value) => {
+                let value = &value.tokens;
+                tokens.extend(quote::quote!(#path = #value));
+            }
+            MetaKind::List(group) => tokens.extend(quote::quote!(#path #group)),
+            MetaKind::Opaque(rest) => {
+                path.to_tokens(tokens);
+                tokens.extend(rest.clone());
+            }
+        }
     }
 }
 
 impl MetaItem {
-    /// The tokens after the `=`.  `None` for `name` and for `name(...)`.
-    pub fn value(&self) -> Option<&TokenStream> {
+    /// The value of `name = value`.  `None` for `name` and for `name(...)`.
+    pub fn value(&self) -> Option<&MetaValue> {
         match &self.kind {
             MetaKind::Value(value) => Some(value),
-            MetaKind::Flag | MetaKind::List(_) => None,
+            MetaKind::Flag | MetaKind::List(_) | MetaKind::Opaque(_) => None,
         }
     }
 
-    /// The value as an unquoted string, if it is a string literal.
-    pub fn value_str(&self) -> Option<SharedStr> {
-        let raw = self.value()?;
-        let mut iter = raw.clone().into_iter();
-        match iter.next()? {
-            TokenTree::Literal(lit) => {
-                let s = lit.to_string();
-                Some(SharedStr::Owned(
-                    s.strip_prefix('"')
-                        .and_then(|s| s.strip_suffix('"'))
-                        .unwrap_or(&s)
-                        .to_string(),
-                ))
-            }
-            _ => None,
-        }
+    /// The tokens after the `=`.
+    pub fn value_tokens(&self) -> Option<&TokenStream> {
+        self.value().map(|value| &value.tokens)
     }
 
-    /// Like `value_str`, but also understands raw strings and escapes.
+    /// The value as a string, when it is a string literal.
+    pub fn value_str(&self) -> Option<&str> {
+        self.value().and_then(MetaValue::as_str)
+    }
+
+    /// Like [`MetaItem::value_str`], but owned and also understanding raw
+    /// strings and escapes.
     pub fn unquoted(&self) -> Option<SharedStr> {
-        unquote(self.value()?)
+        unquote(self.value_tokens()?)
     }
 
     /// The value as a decoded character, for forms like `short = 'o'`.
     pub fn as_char(&self) -> Option<char> {
-        unquote_char(self.value()?)
+        self.value().and_then(MetaValue::as_char)
     }
 
-    /// The string literals of a list like `alias("a", "b")` or
+    /// The string literals of a list such as `alias("a", "b")` or
     /// `alias = ["a", "b"]`.  Returns `None` unless every element is a string
     /// literal; a trailing comma is allowed.
-    pub fn value_str_list(&self) -> Option<Vec<SharedStr>> {
+    pub fn as_str_list(&self) -> Option<Vec<SharedStr>> {
         match &self.kind {
-            MetaKind::Flag => None,
-            // `= ("a", "b")` is an expression, not a list.
-            MetaKind::Value(value) => match value.clone().into_iter().next() {
-                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => {
-                    string_list_tokens(value)
-                }
-                _ => None,
-            },
+            MetaKind::Flag | MetaKind::Opaque(_) => None,
+            MetaKind::Value(value) => value.as_str_list(),
             MetaKind::List(group) => string_list_tokens(&group.to_token_stream()),
         }
     }
 
-    /// The whole entry's span, as syn's `Spanned` gives it.
-    pub fn full_span(&self) -> Span {
-        self.span
+    /// The value as one typed literal, when it is exactly one.
+    pub fn lit(&self) -> Option<crate::grammar::Lit> {
+        self.value().and_then(MetaValue::lit)
     }
 
-    /// Syn-style alias of [`MetaItem::full_span`].
+    /// The entries of `name(...)`, parsed on demand.
     ///
-    /// Note: `error::Spanned::span` still reports the key's span for
-    /// compatibility; use `Spanned::span(&item)` explicitly to get that.
+    /// An error when this is not a list, or when the group's contents are not
+    /// meta entries.
+    pub fn items(&self) -> Result<Vec<MetaItem>> {
+        match &self.kind {
+            MetaKind::List(group) => {
+                parse_meta_entries(&token_vec(group.stream()), group.span_close())
+            }
+            _ => Err(SpanError::new(self.span, "`(...)`")),
+        }
+    }
+
+    /// The group of `name(...)`, with its delimiter and exact tokens.
+    pub fn list_group(&self) -> Option<&Group> {
+        match &self.kind {
+            MetaKind::List(group) => Some(group),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a `name` entry.
+    pub fn is_flag(&self) -> bool {
+        matches!(self.kind, MetaKind::Flag)
+    }
+
+    /// Whether the key is exactly the unqualified `name`.
+    pub fn is(&self, name: &str) -> bool {
+        self.path.is(name)
+    }
+
+    /// The key, if it is not qualified.
+    pub fn ident(&self) -> Option<&Ident> {
+        self.path.ident()
+    }
+
+    /// The value as a parsed expression, when it is one.
+    #[cfg(feature = "expr")]
+    pub fn as_expr(&self) -> Option<&crate::expr::Expr> {
+        self.value().and_then(MetaValue::as_expr)
+    }
+
+    /// The whole entry's span.
+    pub fn full_span(&self) -> Span {
+        self.full_span
+    }
+
+    /// The key's span, as syn's `Spanned` gives it.
     pub fn span(&self) -> Span {
         self.span
     }
@@ -384,10 +680,6 @@ fn unmatched_opens(tokens: &[TokenTree]) -> Vec<usize> {
     open
 }
 
-fn value(input: &mut Tokens<'_>) -> Result<TokenStream> {
-    Ok(input.next_slice(value_len(input)).iter().cloned().collect())
-}
-
 /// Like [`crate::raw_until_comma`], but commas inside `|a, b|` closure
 /// parameters do not end the value.  Used for meta values that may be
 /// closures or lists of closures.
@@ -421,81 +713,23 @@ pub fn consumed_span(start: &[TokenTree], rest: &[TokenTree]) -> Span {
 }
 
 impl Attribute {
-    /// True for `#[doc = "..."]` (including `///` comments).
-    pub fn is_doc(&self) -> bool {
-        self.path == "doc" && self.meta.first().is_some_and(|m| m.value().is_some())
-    }
-
-    /// The unquoted text of a `#[doc = "..."]` attribute.
-    pub fn doc_text(&self) -> Option<SharedStr> {
-        self.is_doc()
-            .then(|| self.meta.first()?.unquoted())
-            .flatten()
-    }
-
-    /// How the attribute was written: `#[path]`, `#[path = value]` or
-    /// `#[path(...)]`.  Unlike an entry, its list can use any delimiter.
-    pub fn kind(&self) -> Result<MetaKind> {
-        let Some(TokenTree::Group(brackets)) = self.tokens.clone().into_iter().last() else {
-            return Err(SpanError::new(self.span, "`#[...]`"));
-        };
-        let body = attribute_body(&brackets);
-        parse_inside(
-            &body,
-            brackets.span_close(),
-            "end of attribute",
-            |input: &mut Tokens<'_>| {
-                segments(input)?;
-                dispatch! { next;
-                    Next::Punct('=') => preceded(P('='), rest).map(MetaKind::Value),
-                    Next::Group(_) => any_group.map(MetaKind::List),
-                    _ => empty.map(|()| MetaKind::Flag),
-                }
-                .parse_next(input)
-            },
-        )
-    }
-}
-
-impl Attribute {
     /// The arguments of `#[path(...)]`, all read by `parser`, which can borrow them.
     /// An error for `#[path]` and `#[path = ...]`.
     pub fn parse_args<'a, T>(&'a self, parser: impl Parser<Tokens<'a>, T, SpanError>) -> Result<T> {
-        let Some(args) = &self.args else {
-            return Err(SpanError::new(self.close, "`(`"));
+        let Some(args) = &self.parsed.args else {
+            return Err(SpanError::new(self.parsed.close, "`(`"));
         };
         terminated(parser, eof.context("end of arguments"))
             .parse_next(&mut Tokens::new(args))
-            .map_err(|error| error.or_at(self.close).cut())
-    }
-}
-
-/// The tokens of `path(...)`, `path[...]` or `path{...}` and the closing
-/// delimiter, or none and `end` for the other forms.
-fn arguments(body: &[TokenTree], end: Span) -> (Option<Vec<TokenTree>>, Span) {
-    let mut input = Tokens::new(body);
-    let list = preceded(segments, meta_group).parse_next(&mut input);
-    match list {
-        Ok(group) => (Some(token_vec(group.stream())), group.span_close()),
-        Err(_) => (None, end),
+            .map_err(|error| error.or_at(self.parsed.close).cut())
     }
 }
 
 /// The argument group of an attribute or entry: any delimiter but an
 /// invisible one, which is no meta list.
 fn meta_group(input: &mut Tokens<'_>) -> Result<Group> {
-    any_group
-        .verify(|group: &Group| group.delimiter() != Delimiter::None)
-        .parse_next(input)
-}
-
-fn rest(input: &mut Tokens<'_>) -> Result<TokenStream> {
-    Ok(input.finish().iter().cloned().collect())
-}
-
-fn any_group(input: &mut Tokens<'_>) -> Result<Group> {
     any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Group(group) => Some(group.clone()),
+        TokenTree::Group(group) if group.delimiter() != Delimiter::None => Some(group.clone()),
         _ => None,
     })
     .parse_next(input)
@@ -506,28 +740,83 @@ pub fn doc_texts(attrs: &[Attribute]) -> Vec<SharedStr> {
     attrs.iter().filter_map(Attribute::doc_text).collect()
 }
 
-/// Nothing, `= value` or `(...)`
-fn kind(input: &mut Tokens<'_>) -> Result<MetaKind> {
-    dispatch! { next;
-        Next::Punct('=') => preceded(P('='), value).map(MetaKind::Value),
-        Next::Group(Delimiter::Parenthesis) => group(Delimiter::Parenthesis)
-            .map(|group: &Group| MetaKind::List(group.clone())),
-        _ => empty.map(|()| MetaKind::Flag),
-    }
-    .parse_next(input)
+/// The tokens of a value up to the next entry, with a typed view.
+///
+/// Commas inside `|a, b|` closure parameters and angle-bracketed generic
+/// arguments do not end the value.  An unparsable expression is never fatal:
+/// its tokens are kept as [`MetaValueKind::Opaque`].
+pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
+    let start = input.peek_finish();
+    let tokens = raw_until_comma_closure_tokens(input);
+    let flat = &start[..start.len() - input.len()];
+    let kind = value_kind(flat, &tokens);
+    Ok(MetaValue { tokens, kind })
 }
 
-/// `name`, `name = value` or `name(...)`
+/// The typed view of a value's tokens.
+fn value_kind(flat: &[TokenTree], tokens: &TokenStream) -> MetaValueKind {
+    if let [TokenTree::Literal(lit)] = flat {
+        let text = lit.to_string();
+        if is_string_literal_text(&text) {
+            MetaValueKind::Str(unquote(tokens).unwrap_or(SharedStr::Owned(text)))
+        } else {
+            MetaValueKind::Lit(text)
+        }
+    } else if let [TokenTree::Group(group)] = flat {
+        MetaValueKind::Group(group.delimiter())
+    } else if flat.is_empty() {
+        MetaValueKind::Opaque
+    } else {
+        #[cfg(feature = "expr")]
+        {
+            let mut sub = Tokens::new(flat);
+            match crate::expr::expr_tokens(&mut sub) {
+                Ok(expr) if sub.is_empty() => MetaValueKind::Expr(Box::new(expr)),
+                _ => MetaValueKind::Opaque,
+            }
+        }
+        #[cfg(not(feature = "expr"))]
+        {
+            MetaValueKind::Opaque
+        }
+    }
+}
+
+/// One `name`, `name = value` or `name(...)` entry.
 pub(crate) fn entry(input: &mut Tokens<'_>) -> Result<MetaItem> {
     let start = input.peek_finish();
     let path = name(input)?;
-    let kind = kind(input)?;
-    let span = consumed_span(start, input);
-    Ok(MetaItem { path, kind, span })
+    let span = path.span;
+    let kind = dispatch! { next;
+        Next::Punct('=') => |input: &mut Tokens<'_>| {
+            preceded(P('='), meta_value_tokens)
+                .parse_next(input)
+                .map(MetaKind::Value)
+        },
+        Next::Group(_) => |input: &mut Tokens<'_>| meta_group(input).map(MetaKind::List),
+        _ => |input: &mut Tokens<'_>| {
+            let rest = crate::tokens::raw_until_comma(input)?;
+            Ok(if rest.is_empty() {
+                MetaKind::Flag
+            } else {
+                MetaKind::Opaque(rest)
+            })
+        },
+    }
+    .parse_next(input)?;
+    let raw = start[..start.len() - input.len()].iter().cloned().collect();
+    let full_span = consumed_span(start, input);
+    Ok(MetaItem {
+        path,
+        kind,
+        raw,
+        span,
+        full_span,
+    })
 }
 
 /// Entries up to the end of the input, with an optional trailing comma.
-fn entries(input: &mut Tokens<'_>) -> Result<Vec<MetaItem>> {
+pub(crate) fn entries(input: &mut Tokens<'_>) -> Result<Vec<MetaItem>> {
     let mut entries = Vec::new();
     while !input.is_empty() {
         entries.push(entry(input)?);
@@ -538,9 +827,47 @@ fn entries(input: &mut Tokens<'_>) -> Result<Vec<MetaItem>> {
     Ok(entries)
 }
 
+/// Entries read out of `tokens`, which must end after them.
+fn parse_meta_entries(tokens: &[TokenTree], end: Span) -> Result<Vec<MetaItem>> {
+    let mut input = Tokens::new(tokens);
+    let entries = entries(&mut input).map_err(|error| error.at_eof(end).cut())?;
+    match input.first() {
+        None => Ok(entries),
+        Some(token) => Err(SpanError::unexpected(token.span(), "end of meta list")),
+    }
+}
+
+/// Entries of an attribute: unlike [`entries`], an entry with tokens after it
+/// that are not a meta item is an error, and the attribute is kept as a whole
+/// instead.
+fn attribute_entries(input: &mut Tokens<'_>) -> Result<Vec<MetaItem>> {
+    let mut entries = Vec::new();
+    while !input.is_empty() {
+        let item = entry(input)?;
+        if let MetaKind::Opaque(rest) = &item.kind {
+            let span = rest
+                .clone()
+                .into_iter()
+                .next()
+                .map_or(item.full_span, |token| token.span());
+            return Err(SpanError::new(span, "`,`"));
+        }
+        entries.push(item);
+        if !input.is_empty() {
+            P(',').context("`,`").parse_next(input)?;
+        }
+    }
+    Ok(entries)
+}
+
 /// Parse a comma-separated meta list (`rename = "x", skip, default`).
 pub fn meta_list(input: &mut Input<'_>) -> Result<Vec<MetaItem>> {
     borrowed(input, entries)
+}
+
+/// Parse a comma-separated meta list from tokens the caller already has.
+pub fn meta_list_tokens(input: &[TokenTree]) -> Result<Vec<MetaItem>> {
+    entries(&mut Tokens::new(input))
 }
 
 /// The tokens inside `#[...]`.  A `$meta:meta` fragment wraps all of them in
@@ -573,6 +900,21 @@ fn attribute_body(group: &Group) -> Vec<TokenTree> {
     out
 }
 
+/// Whether the first path segment of the attribute in `tokens` is one of
+/// `helpers`, without parsing the rest of it.
+#[cfg(feature = "types")]
+pub(crate) fn is_helper_attribute(tokens: &[TokenTree], helpers: &[&str]) -> bool {
+    let Some(TokenTree::Group(group)) = tokens.last() else {
+        return false;
+    };
+    let inner = attribute_body(group);
+    let Some(path) = name(&mut Tokens::new(&inner)).ok() else {
+        return false;
+    };
+    path.first()
+        .is_some_and(|segment| helpers.iter().any(|helper| segment == helper))
+}
+
 /// The path as text: `a::b`, or `::a::b` as in `#[::core::prelude::v1::derive(Clone)]`.
 fn path_text(path: &AttrPath) -> SharedStr {
     let mut text = String::new();
@@ -594,7 +936,8 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
         return None;
     };
     let inner = attribute_body(group);
-    let path = name(&mut Tokens::new(&inner)).ok()?;
+    let mut input = Tokens::new(&inner);
+    let path = name(&mut input).ok()?;
     if path
         .segments
         .iter()
@@ -602,65 +945,121 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
     {
         return None;
     }
-    let (args, close) = arguments(&inner, group.span_close());
+    let (kind, args, close) = match next(&mut input).ok()? {
+        Next::Punct('=') => {
+            input.next_token();
+            let value: TokenStream = input.finish().iter().cloned().collect();
+            input.next_slice(input.len());
+            (AttrKind::Value(value), None, group.span_close())
+        }
+        Next::Group(_) => {
+            let group = meta_group(&mut input).ok()?;
+            let args = token_vec(group.stream());
+            let close = group.span_close();
+            (AttrKind::List(group), Some(args), close)
+        }
+        _ => (AttrKind::Flag, None, group.span_close()),
+    };
+    if !input.is_empty() {
+        return None;
+    }
     Some(Attribute {
-        path: path_text(&path),
-        meta: Vec::new(),
         tokens: tokens.iter().cloned().collect(),
-        span: hash.span(),
-        args,
-        close,
-        path_ast: path,
+        parsed: AttrBody {
+            span: hash.span(),
+            style: AttrStyle::Outer,
+            path_text: path_text(&path),
+            path,
+            kind,
+            meta: Vec::new(),
+            args,
+            close,
+        },
     })
 }
 
+/// What [`body`] read from the inside of `#[...]`.
+struct Body {
+    path: AttrPath,
+    kind: AttrKind,
+    meta: Vec<MetaItem>,
+    args: Option<Vec<TokenTree>>,
+    close: Span,
+}
+
 /// What is inside `#[...]`: a path, then `= value`, `(entries)` or entries.
-fn body(input: &mut Tokens<'_>) -> Result<(AttrPath, Vec<MetaItem>)> {
+fn body(input: &mut Tokens<'_>, end: Span) -> Result<Body> {
     let start = input.peek_finish();
     let path = name(input)?;
     // `#[doc = "..."]` or a qualified helper `#[serde::rename = "..."]`: the
     // last path segment is the meta key.
     let key = &path.segments[path.segments.len() - 1];
-    let meta = dispatch! { next;
-        Next::Punct('=') => |input: &mut Tokens<'_>| {
-            let value = preceded(P('='), value).parse_next(input)?;
-            Ok(vec![MetaItem {
+    let mut kind = AttrKind::Flag;
+    let mut meta = Vec::new();
+    let mut args = None;
+    let mut close = end;
+    match next(input)? {
+        Next::Punct('=') => {
+            P('=').parse_next(input)?;
+            let value = meta_value_tokens(input)?;
+            kind = AttrKind::Value(value.tokens.clone());
+            meta.push(MetaItem {
                 path: key.clone().into(),
                 kind: MetaKind::Value(value),
-                span: consumed_span(start, input),
-            }])
-        },
-        Next::Group(_) => |input: &mut Tokens<'_>| {
+                raw: start[..start.len() - input.len()].iter().cloned().collect(),
+                span: key.span(),
+                full_span: consumed_span(start, input),
+            });
+        }
+        Next::Group(_) => {
             let group = meta_group(input)?;
-            parse_inside(
-                &token_vec(group.stream()),
+            let inner = token_vec(group.stream());
+            meta = parse_inside(
+                &inner,
                 group.span_close(),
                 "end of attribute",
-                entries,
-            )
-        },
-        _ => entries,
+                attribute_entries,
+            )?;
+            args = Some(inner);
+            close = group.span_close();
+            kind = AttrKind::List(group);
+        }
+        _ => meta = attribute_entries(input)?,
     }
-    .parse_next(input)?;
-    Ok((path, meta))
-}
-
-fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
-    let start = input.peek_finish();
-    let hash = P('#').parse_next(input)?;
-    eat(input, '!');
-    let group = cut_err(group(Delimiter::Bracket)).parse_next(input)?;
-    let tokens = attribute_body(group);
-    let (path, meta) = parse_inside(&tokens, group.span_close(), "end of attribute", body)?;
-    let (args, close) = arguments(&tokens, group.span_close());
-    Ok(Attribute {
-        path: path_text(&path),
+    Ok(Body {
+        path,
+        kind,
         meta,
-        tokens: start[..start.len() - input.len()].iter().cloned().collect(),
-        span: hash.span(),
         args,
         close,
-        path_ast: path,
+    })
+}
+
+pub(crate) fn attribute(input: &mut Tokens<'_>) -> Result<Attribute> {
+    let start = input.peek_finish();
+    let hash = P('#').parse_next(input)?;
+    let style = if eat(input, '!') {
+        AttrStyle::Inner
+    } else {
+        AttrStyle::Outer
+    };
+    let group = cut_err(group(Delimiter::Bracket)).parse_next(input)?;
+    let tokens = attribute_body(group);
+    let body = parse_inside(&tokens, group.span_close(), "end of attribute", |input| {
+        body(input, group.span_close())
+    })?;
+    Ok(Attribute {
+        tokens: start[..start.len() - input.len()].iter().cloned().collect(),
+        parsed: AttrBody {
+            span: hash.span(),
+            style,
+            path_text: path_text(&body.path),
+            path: body.path,
+            kind: body.kind,
+            meta: body.meta,
+            args: body.args,
+            close: body.close,
+        },
     })
 }
 
@@ -687,7 +1086,7 @@ pub(crate) fn attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attribute>
 /// use winnow_syn::attrs::parse_attribute;
 ///
 /// let attr = parse_attribute("#[serde(rename = \"x\")]".parse().unwrap()).unwrap();
-/// assert_eq!(attr.path, "serde");
+/// assert_eq!(attr.path(), "serde");
 /// assert!(parse_attribute("#[a] #[b]".parse().unwrap()).is_err());
 /// assert!(parse_attribute("struct S;".parse().unwrap()).is_err());
 /// ```
@@ -718,14 +1117,21 @@ pub fn doc_attribute(text: &str) -> Attribute {
     let literal = Literal::string(text);
     let tokens = quote::quote!(#[doc = #literal]);
     let doc = Ident::new("doc", Span::call_site());
-    let path_ast = AttrPath::from(doc.clone());
+    let path = AttrPath::from(doc.clone());
+    let value: TokenStream = std::iter::once(TokenTree::Literal(literal.clone())).collect();
+    let full_span = doc
+        .span()
+        .join(literal.span())
+        .unwrap_or_else(|| doc.span());
     let meta = MetaItem {
-        path: path_ast.clone(),
-        kind: MetaKind::Value(std::iter::once(TokenTree::Literal(literal.clone())).collect()),
-        span: doc
-            .span()
-            .join(literal.span())
-            .unwrap_or_else(|| doc.span()),
+        path: path.clone(),
+        kind: MetaKind::Value(MetaValue {
+            kind: MetaValueKind::Str(SharedStr::Owned(text.to_owned())),
+            tokens: value.clone(),
+        }),
+        raw: quote::quote!(doc = #value),
+        span: doc.span(),
+        full_span,
     };
     let span = tokens
         .clone()
@@ -737,13 +1143,17 @@ pub fn doc_attribute(text: &str) -> Attribute {
         _ => Span::call_site(),
     };
     Attribute {
-        path: path_text(&path_ast),
-        meta: vec![meta],
+        parsed: AttrBody {
+            span,
+            style: AttrStyle::Outer,
+            path_text: path_text(&path),
+            path,
+            kind: AttrKind::Value(value),
+            meta: vec![meta],
+            args: None,
+            close,
+        },
         tokens,
-        span,
-        args: None,
-        close,
-        path_ast,
     }
 }
 
@@ -778,9 +1188,8 @@ pub fn deser_meta(input: TokenStream) -> Result<Vec<MetaItem>> {
 
 #[cfg(feature = "meta")]
 pub use crate::meta::{
-    attr, attr_with_helpers, attrs, attrs_with_helpers, parse_attr, parse_attrs, parse_nested_meta,
-    Attr, AttrForm, AttrStyle, CfgAttr, MetaAtom, MetaValue, MetaValueCursor, MetaValueKind,
-    NestedMeta, NestedMetaKind,
+    attr, attrs, parse_attr, parse_attrs, parse_nested_meta, Attr, AttrForm, CfgAttr, MetaAtom,
+    MetaValueCursor, NestedMeta, NestedMetaKind,
 };
 
 #[cfg(test)]
@@ -798,19 +1207,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(attrs.len(), 4);
-        assert_eq!(attrs[0].value_str().as_deref(), Some("camelCase"));
+        assert_eq!(attrs[0].value_str(), Some("camelCase"));
         assert!(matches!(attrs[2].kind, MetaKind::Flag));
         assert_eq!(
-            attrs[3].value().unwrap().to_string(),
+            attrs[3].value_tokens().unwrap().to_string(),
             "adapters :: Wrap < u32 , u8 >"
         );
 
         let attrs =
             deser_meta("check = |x| x < 3, next = 1, last = a < b".parse().unwrap()).unwrap();
         assert_eq!(attrs.len(), 3);
-        assert_eq!(attrs[0].value().unwrap().to_string(), "| x | x < 3");
-        assert_eq!(attrs[1].value().unwrap().to_string(), "1");
-        assert_eq!(attrs[2].value().unwrap().to_string(), "a < b");
+        assert_eq!(attrs[0].value_tokens().unwrap().to_string(), "| x | x < 3");
+        assert_eq!(attrs[1].value_tokens().unwrap().to_string(), "1");
+        assert_eq!(attrs[2].value_tokens().unwrap().to_string(), "a < b");
     }
 
     #[test]
@@ -828,7 +1237,7 @@ mod tests {
             let attrs = deser_meta(source.parse().unwrap()).unwrap();
             let values: Vec<String> = attrs
                 .iter()
-                .map(|item| item.value().unwrap().to_string())
+                .map(|item| item.value_tokens().unwrap().to_string())
                 .collect();
             assert_eq!(values, want, "{source}");
         }
@@ -844,23 +1253,23 @@ mod tests {
         let mut input: Input<'_> = &all;
         let attrs = attributes(&mut input).unwrap();
         assert_eq!(attrs.len(), 2);
-        assert_eq!(attrs[0].path, "derive");
-        assert_eq!(attrs[1].path, "deser");
-        assert_eq!(attrs[1].meta[0].value_str().as_deref(), Some("x"));
+        assert_eq!(attrs[0].path(), "derive");
+        assert_eq!(attrs[1].path(), "deser");
+        assert_eq!(attrs[1].meta()[0].value_str(), Some("x"));
         assert_eq!(input[0].to_string(), "struct");
     }
 
     #[test]
     fn parse_attribute_reads_exactly_one() {
         let attr = parse_attribute("#[serde(rename = \"x\")]".parse().unwrap()).unwrap();
-        assert_eq!(attr.path, "serde");
-        assert_eq!(attr.meta[0].value_str().as_deref(), Some("x"));
+        assert_eq!(attr.path(), "serde");
+        assert_eq!(attr.meta()[0].value_str(), Some("x"));
 
         // An inner attribute is still an attribute.
         assert_eq!(
             parse_attribute("#![allow(dead_code)]".parse().unwrap())
                 .unwrap()
-                .path,
+                .path(),
             "allow"
         );
 
@@ -890,7 +1299,7 @@ mod tests {
             "",
         ] {
             let attr = doc_attribute(text);
-            assert_eq!(attr.path, "doc");
+            assert_eq!(attr.path(), "doc");
             assert!(attr.is_doc());
             assert_eq!(attr.doc_text().as_deref(), Some(text), "{text:?}");
 
@@ -898,7 +1307,7 @@ mod tests {
             let reparsed = parse_attribute(quote::quote!(#attr)).unwrap();
             assert_eq!(reparsed.doc_text().as_deref(), Some(text), "{text:?}");
             // It is a normal string literal, not one holding a raw newline.
-            assert!(!reparsed.tokens.to_string().contains('\n'), "{text:?}");
+            assert!(!reparsed.tokens().to_string().contains('\n'), "{text:?}");
         }
     }
 
@@ -922,7 +1331,8 @@ mod tests {
         let attrs = attributes(&mut all.as_slice()).unwrap();
         let attr = &attrs[0];
         assert_eq!(attr.args().unwrap().len(), 5);
-        assert_eq!(attr.args_tokens().unwrap().to_string(), "b , c = 1");
+        let args: TokenStream = attr.args().unwrap().iter().cloned().collect();
+        assert_eq!(args.to_string(), "b , c = 1");
         assert_eq!(attr.close_span().source_text().as_deref(), Some(")"));
         let attr = &attrs[1];
         assert!(attr.args().is_none());
@@ -958,8 +1368,8 @@ mod tests {
         assert!(matches!(item.kind, MetaKind::List(_)));
         assert_eq!(item.path.span.source_text().as_deref(), Some("a"));
         // `Attribute::meta` is the entries inside, not the attribute.
-        assert_eq!(attrs[0].meta.len(), 1);
-        assert_eq!(attrs[0].meta[0].path.to_string(), "x");
+        assert_eq!(attrs[0].meta().len(), 1);
+        assert_eq!(attrs[0].meta()[0].path.to_string(), "x");
 
         let all = token_vec("#[a = 1] #[flag]".parse().unwrap());
         let attrs = attributes(&mut all.as_slice()).unwrap();
@@ -976,10 +1386,14 @@ mod tests {
         let mut attrs = attributes(&mut all.as_slice()).unwrap();
         let attr = &mut attrs[0];
         let replacement: TokenStream = "#[a(c)]".parse().unwrap();
-        attr.tokens = replacement.clone();
+        attr.set_tokens(replacement.clone()).unwrap();
         assert_eq!(quote::quote!(#attr).to_string(), replacement.to_string());
-        // `args` still describes what was parsed; it is a view, not the source.
-        assert_eq!(attr.args_tokens().unwrap().to_string(), "b");
+        // The views were re-parsed from the new tokens.
+        let args: TokenStream = attr.args().unwrap().iter().cloned().collect();
+        assert_eq!(args.to_string(), "c");
+        // Tokens that are not an attribute are rejected and change nothing.
+        assert!(attr.set_tokens("struct S;".parse().unwrap()).is_err());
+        assert_eq!(quote::quote!(#attr).to_string(), replacement.to_string());
     }
 
     #[test]
@@ -1158,14 +1572,13 @@ mod tests {
     fn kind_of_a_foreign_attribute() {
         let kind = |source: &str| {
             let all = token_vec(source.parse().unwrap());
-            foreign_attribute(&all, &[]).unwrap().kind().unwrap()
+            foreign_attribute(&all, &[]).unwrap().kind().clone()
         };
-        assert!(matches!(kind("#[a::b]"), MetaKind::Flag));
-        assert!(matches!(kind("#[a = b c]"), MetaKind::Value(v) if v.to_string() == "b c"));
-        assert!(matches!(kind("#[a{1}]"), MetaKind::List(g) if g.delimiter() == Delimiter::Brace));
+        assert!(matches!(kind("#[a::b]"), AttrKind::Flag));
+        assert!(matches!(kind("#[a = b c]"), AttrKind::Value(v) if v.to_string() == "b c"));
+        assert!(matches!(kind("#[a{1}]"), AttrKind::List(g) if g.delimiter() == Delimiter::Brace));
         let all = token_vec("#[a(1) 2]".parse().unwrap());
-        let error = foreign_attribute(&all, &[]).unwrap().kind().unwrap_err();
-        assert_eq!(error.expected, "end of attribute");
+        assert!(foreign_attribute(&all, &[]).is_none());
     }
 
     #[test]
@@ -1176,8 +1589,8 @@ mod tests {
                 .unwrap(),
         );
         let attrs = attributes(&mut all.as_slice()).unwrap();
-        assert_eq!(attrs[0].path, "::core::prelude::v1::derive");
-        assert_eq!(attrs[1].path, "::a");
+        assert_eq!(attrs[0].path(), "::core::prelude::v1::derive");
+        assert_eq!(attrs[1].path(), "::a");
     }
 
     #[cfg(feature = "derive")]
@@ -1242,7 +1655,7 @@ mod tests {
         assert!(!items[1].path.is("Serialize"));
         assert!(matches!(items[1].kind, MetaKind::Flag));
         assert_eq!(items[2].path.to_string(), "::a::b");
-        assert_eq!(items[2].value_str().as_deref(), Some("x"));
+        assert_eq!(items[2].value_str(), Some("x"));
         assert_eq!(items[3].path.to_string(), "serde::de::Deserialize");
     }
 
@@ -1256,10 +1669,10 @@ mod tests {
         let mut input: Input<'_> = &all;
         let attrs = attributes(&mut input).unwrap();
         assert_eq!(attrs.len(), 1);
-        assert_eq!(attrs[0].path, "derive");
-        assert_eq!(attrs[0].meta.len(), 3);
-        assert_eq!(attrs[0].meta[1].path.to_string(), "serde::Serialize");
-        assert_eq!(attrs[0].meta[2].path.to_string(), "serde::Deserialize");
+        assert_eq!(attrs[0].path(), "derive");
+        assert_eq!(attrs[0].meta().len(), 3);
+        assert_eq!(attrs[0].meta()[1].path.to_string(), "serde::Serialize");
+        assert_eq!(attrs[0].meta()[2].path.to_string(), "serde::Deserialize");
         assert_eq!(input[0].to_string(), "struct");
     }
 
@@ -1270,10 +1683,10 @@ mod tests {
         let mut input: Input<'_> = &all;
         let attrs = attributes(&mut input).unwrap();
         assert_eq!(attrs.len(), 1);
-        assert_eq!(attrs[0].path, "serde::rename");
-        assert_eq!(attrs[0].meta.len(), 1);
-        assert!(attrs[0].meta[0].path.is("rename"));
-        assert_eq!(attrs[0].meta[0].value_str().as_deref(), Some("x"));
+        assert_eq!(attrs[0].path(), "serde::rename");
+        assert_eq!(attrs[0].meta().len(), 1);
+        assert!(attrs[0].meta()[0].path.is("rename"));
+        assert_eq!(attrs[0].meta()[0].value_str(), Some("x"));
     }
 
     #[test]
@@ -1310,31 +1723,25 @@ mod tests {
         assert_eq!(items[1].as_char(), Some('\n'));
         assert_eq!(items[2].as_char(), Some('😀'));
         assert_eq!(items[3].as_char(), None);
-        assert_eq!(
-            items[3].value_str_list(),
-            Some(vec!["a".into(), "b!".into()])
-        );
-        assert_eq!(items[4].value_str_list(), Some(vec!["c".into()]));
-        assert_eq!(items[5].value_str_list(), None);
+        assert_eq!(items[3].as_str_list(), Some(vec!["a".into(), "b!".into()]));
+        assert_eq!(items[4].as_str_list(), Some(vec!["c".into()]));
+        assert_eq!(items[5].as_str_list(), None);
         assert_eq!(items[5].as_char(), None);
         assert_eq!(items[4].value_str(), None);
         let items = deser_meta("a = [\"x\"], b = (\"x\")".parse().unwrap()).unwrap();
-        assert_eq!(items[0].value_str_list(), Some(vec!["x".into()]));
-        assert_eq!(items[1].value_str_list(), None);
+        assert_eq!(items[0].as_str_list(), Some(vec!["x".into()]));
+        assert_eq!(items[1].as_str_list(), Some(vec!["x".into()]));
     }
 
     #[test]
     fn meta_item_spans_cover_the_whole_entry() {
         let items = deser_meta("rename = \"x\", alias(\"a\"), skip".parse().unwrap()).unwrap();
         let span_key = |span: Span| format!("{span:?}");
-        for item in &items {
-            assert_eq!(span_key(item.span()), span_key(item.full_span()));
-        }
-        // A bare flag covers exactly its identifier.
-        assert_eq!(span_key(items[2].span), span_key(items[2].path.span));
-        // `key = value` covers the value token too, when joining is supported.
+        // `span` is the key, and `full_span` the whole entry.
+        assert_eq!(span_key(items[2].span()), span_key(items[2].path.span));
+        assert_eq!(span_key(items[2].full_span()), span_key(items[2].span()));
         let value_span = items[0]
-            .value()
+            .value_tokens()
             .unwrap()
             .clone()
             .into_iter()
@@ -1346,7 +1753,7 @@ mod tests {
             .span
             .join(value_span)
             .unwrap_or_else(|| items[0].path.span);
-        assert_eq!(span_key(items[0].span), span_key(expected));
+        assert_eq!(span_key(items[0].full_span()), span_key(expected));
         let attrs: Vec<TokenTree> = "#[serde::rename = \"x\"] struct X;"
             .parse::<TokenStream>()
             .unwrap()
@@ -1358,8 +1765,8 @@ mod tests {
             panic!("expected attribute bracket group")
         };
         let inner: Vec<TokenTree> = bracket.stream().into_iter().collect();
-        let value_span = parsed[0].meta[0]
-            .value()
+        let value_span = parsed[0].meta()[0]
+            .value_tokens()
             .unwrap()
             .clone()
             .into_iter()
@@ -1371,7 +1778,7 @@ mod tests {
             .span()
             .join(value_span)
             .unwrap_or_else(|| inner[0].span());
-        assert_eq!(span_key(parsed[0].meta[0].span), span_key(expected));
+        assert_eq!(span_key(parsed[0].meta()[0].full_span), span_key(expected));
     }
 
     #[test]
@@ -1475,8 +1882,8 @@ mod tests {
         let mut input: Input<'_> = &all;
         let attrs = attributes(&mut input).unwrap();
         assert_eq!(attrs.len(), 1);
-        assert_eq!(attrs[0].path, "serde");
-        assert!(attrs[0].meta[0].path.is("rename"));
+        assert_eq!(attrs[0].path(), "serde");
+        assert!(attrs[0].meta()[0].path.is("rename"));
         assert!(input.is_empty());
 
         // `$meta:meta` wraps the whole body.
@@ -1484,7 +1891,7 @@ mod tests {
         let all = token_vec(quote::quote! { #[#meta] });
         let mut input: Input<'_> = &all;
         let attrs = attributes(&mut input).unwrap();
-        assert_eq!(attrs[0].path, "serde");
-        assert!(attrs[0].meta[0].path.is("rename"));
+        assert_eq!(attrs[0].path(), "serde");
+        assert!(attrs[0].meta()[0].path.is("rename"));
     }
 }

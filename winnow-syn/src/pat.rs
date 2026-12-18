@@ -420,7 +420,7 @@ fn collect_path_idents(path: &PatPath, out: &mut Vec<Ident>) {
 impl FieldPat {
     pub fn span(&self) -> Span {
         if let Some(attr) = self.attrs.first() {
-            return attr.span;
+            return attr.span();
         }
         match &self.kind {
             FieldPatKind::Field { span, .. } => *span,

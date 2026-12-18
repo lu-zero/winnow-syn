@@ -30,7 +30,7 @@ impl Help {
             field
                 .attrs
                 .iter()
-                .any(|attr| attr.path == "help")
+                .any(|attr| attr.path() == "help")
                 .then(|| Help::Field(Member::of(i, field), field.ty.clone()))
         })
     }

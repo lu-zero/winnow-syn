@@ -8,7 +8,7 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::quote;
 use winnow::prelude::*;
 use winnow::stream::Stream;
-use winnow_syn::attrs::{Attribute, MetaKind};
+use winnow_syn::attrs::{AttrKind, Attribute};
 use winnow_syn::derive::Fields;
 use winnow_syn::ty::Type;
 use winnow_syn::Tokens;
@@ -33,10 +33,10 @@ const INVALID: &str = "Invalid argument to label() attribute. The argument must 
 
 /// `#[label]`, `#[label = "text"]` or `#[label(primary?|collection?, "format", args...)]`.
 fn label_attr(attr: &Attribute) -> Result<(LabelType, Option<Display>)> {
-    Ok(match attr.kind()? {
-        MetaKind::Flag => (LabelType::Default, None),
-        MetaKind::Value(value) => {
-            let tokens = winnow_syn::token_vec(value);
+    Ok(match attr.kind() {
+        AttrKind::Flag => (LabelType::Default, None),
+        AttrKind::Value(value) => {
+            let tokens = winnow_syn::token_vec(value.clone());
             let fmt = lit_str.parse_next(&mut Tokens::new(&tokens))?;
             if let Some(token) = tokens.get(1) {
                 return Err(Error::new(token.span(), "unexpected token"));
@@ -44,11 +44,11 @@ fn label_attr(attr: &Attribute) -> Result<(LabelType, Option<Display>)> {
             let args = TokenStream::new();
             (LabelType::Default, Some(Display { fmt, args }))
         }
-        MetaKind::List(group) if group.delimiter() == Delimiter::Parenthesis => {
+        AttrKind::List(group) if group.delimiter() == Delimiter::Parenthesis => {
             let tokens = winnow_syn::token_vec(group.stream());
             label_args.parse_next(&mut Tokens::new(&tokens))?
         }
-        MetaKind::List(group) => return Err(Error::new(group.span(), "unexpected token")),
+        AttrKind::List(group) => return Err(Error::new(group.span(), "unexpected token")),
     })
 }
 
@@ -81,7 +81,7 @@ impl Labels {
     pub fn from_fields(fields: &Fields) -> Result<Option<Self>> {
         let mut labels = Vec::new();
         for (i, field) in fields.iter().enumerate() {
-            for attr in field.attrs.iter().filter(|attr| attr.path == "label") {
+            for attr in field.attrs.iter().filter(|attr| attr.path() == "label") {
                 let (lbl_ty, label) = label_attr(attr)?;
                 if lbl_ty == LabelType::Primary
                     && labels

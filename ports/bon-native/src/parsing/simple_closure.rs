@@ -70,7 +70,7 @@ impl FromMeta for SimpleClosure {
             .map(|param| {
                 for attr in &param.attrs {
                     bail!(
-                        &attr.span,
+                        &attr.span(),
                         "attributes on closure parameters are not allowed here"
                     );
                 }

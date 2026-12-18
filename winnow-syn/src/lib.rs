@@ -25,9 +25,9 @@
 //!
 //! # Writing a derive
 //!
-//! 1. Parse the input with [`derive::derive_input_with_helpers`].  Give it no helper names when
-//!    the derive reads its attributes with grammars: a named helper is read as
-//!    [`attrs::MetaItem`]s first, and its errors would come before the grammar's.
+//! 1. Parse the input with [`derive::derive_input_with_helpers`], naming the helper attributes from
+//!    `#[proc_macro_derive(..., attributes(...))]`.  A helper attribute is kept as tokens, and the
+//!    derive reads it with its own grammar ([`attrs::Attribute::parse_args`]).
 //! 2. Read each helper attribute with [`attrs::Attribute::parse_args`] and a
 //!    grammar made of [`attrs::key`], [`attrs::eq`], [`attrs::list`],
 //!    [`attrs::lit_str`], [`attrs::parens`] and winnow's combinators.
@@ -75,7 +75,7 @@
 //!     for (index, field) in fields.iter().enumerate() {
 //!         let mut name = field.ident.as_ref().map_or(index.to_string(), ToString::to_string);
 //!         let mut skip = false;
-//!         for attr in field.attrs.iter().filter(|attr| attr.path == "name") {
+//!         for attr in field.attrs.iter().filter(|attr| attr.path() == "name") {
 //!             for opt in attr.parse_args(list(opt))? {
 //!                 match opt {
 //!                     Opt::Skip => skip = true,

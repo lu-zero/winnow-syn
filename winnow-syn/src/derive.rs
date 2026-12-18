@@ -211,7 +211,7 @@ impl Variant {
     /// different files (or from a stable proc-macro), in which case the
     /// ident's span is returned unchanged.
     pub fn full_span(&self) -> Span {
-        join_with_attrs(self.attrs.first().map(|attr| attr.span), self.span)
+        join_with_attrs(self.attrs.first().map(|attr| attr.span()), self.span)
     }
 }
 
@@ -222,7 +222,7 @@ impl Field {
     /// See [`Variant::full_span`] for the fallback behaviour when spans cannot
     /// be joined.
     pub fn full_span(&self) -> Span {
-        join_with_attrs(self.attrs.first().map(|attr| attr.span), self.span)
+        join_with_attrs(self.attrs.first().map(|attr| attr.span()), self.span)
     }
 
     /// Span covering the enclosing parentheses of a tuple field, when the
@@ -249,7 +249,7 @@ impl Field {
         let first = self
             .attrs
             .first()
-            .map(|attr| attr.span)
+            .map(|attr| attr.span())
             .or_else(|| {
                 self.vis
                     .clone()
@@ -509,15 +509,24 @@ fn attributes_recover(input: &mut Tokens<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<A
         }
         end += 1;
         let part = &all[..end];
-        let mut part_input = Tokens::new(part);
-        let mut result = crate::attrs::attributes_tokens(&mut part_input);
-        if result.is_err() {
-            let foreign = match ctx.helpers {
-                Helpers::Strict => None,
-                Helpers::Declared(helpers) => foreign_attribute(part, helpers),
-            };
-            if let Some(attr) = foreign {
-                result = Ok(vec![attr]);
+        let helper = match ctx.helpers {
+            Helpers::Strict => false,
+            Helpers::Declared(helpers) => crate::attrs::is_helper_attribute(part, helpers),
+        };
+        let mut result = if helper {
+            // A helper attribute is the derive's own: keep it as tokens even
+            // when it is not a meta list, so that its grammar reads it.
+            foreign_attribute(part, &[])
+                .map(|attr| vec![attr])
+                .ok_or_else(|| SpanError::at(part, "attribute body"))
+        } else {
+            crate::attrs::attributes_tokens(&mut Tokens::new(part))
+        };
+        if result.is_err() && !helper {
+            if let Helpers::Declared(helpers) = ctx.helpers {
+                if let Some(attr) = foreign_attribute(part, helpers) {
+                    result = Ok(vec![attr]);
+                }
             }
         }
         match recover(result, ctx)? {
@@ -976,14 +985,15 @@ pub fn derive_input(input: TokenStream) -> Result<DeriveInput> {
     strict_derive_input(input, Helpers::Strict)
 }
 
-/// Like [`derive_input`], but only attributes whose path names one of
-/// `helpers` must be a meta list.  Pass the names from
-/// `#[proc_macro_derive(..., attributes(...))]` for attributes read through
-/// [`Attribute::meta`]; pass none for attributes read with a grammar, whose
-/// errors the meta parser would otherwise replace.
+/// Like [`derive_input`], but attributes whose first path segment is one of
+/// `helpers` are kept as tokens instead of being read as meta lists: their
+/// [`Attribute::meta`] is empty and the derive reads them with its own grammar
+/// ([`Attribute::parse_args`], [`Attribute::args`] or
+/// [`meta_list_tokens`](crate::attrs::meta_list_tokens)).  Pass the names from
+/// `#[proc_macro_derive(..., attributes(...))]`.
 ///
 /// An attribute of another macro that is not a meta list, such as
-/// `#[error("...")]`, is kept with an empty [`Attribute::meta`].
+/// `#[error("...")]`, is also kept with an empty [`Attribute::meta`].
 pub fn derive_input_with_helpers(input: TokenStream, helpers: &[&str]) -> Result<DeriveInput> {
     strict_derive_input(input, Helpers::Declared(helpers))
 }
@@ -1302,7 +1312,16 @@ mod tests {
         let input: TokenStream = r#"#[error("{0}", .x)] struct S;"#.parse().unwrap();
         assert!(derive_input(input.clone()).is_err());
         assert!(derive_input_with_helpers(input.clone(), &[]).is_ok());
-        assert!(derive_input_with_helpers(input, &["error"]).is_err());
+
+        // A helper is the derive's own: it is kept as tokens, so the derive's
+        // grammar reads it, and it need not be a meta list.
+        let parsed = derive_input_with_helpers(input, &["error"]).unwrap();
+        assert!(parsed.attrs[0].meta().is_empty());
+        assert!(parsed.attrs[0].args().is_some());
+
+        let input: TokenStream = r#"#[error(rename = "x")] struct S;"#.parse().unwrap();
+        let parsed = derive_input_with_helpers(input, &["error"]).unwrap();
+        assert!(parsed.attrs[0].meta().is_empty());
     }
 
     #[test]

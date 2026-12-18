@@ -22,7 +22,7 @@ pub(crate) fn require_embeddable_const_expr(expr: &Expr) -> Result {
 
     fn reject_attrs(attrs: &[Attribute]) -> Result {
         match attrs.first() {
-            Some(attr) => bail!(&attr.span, "attributes are not allowed here"),
+            Some(attr) => bail!(&attr.span(), "attributes are not allowed here"),
             None => Ok(()),
         }
     }

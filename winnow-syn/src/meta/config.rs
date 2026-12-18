@@ -425,6 +425,11 @@ pub fn parse_meta_list(tokens: TokenStream) -> ConfigResult<Vec<NestedMeta>> {
     crate::meta::parse_nested_meta(tokens).map_err(ConfigError::from)
 }
 
+/// Parses a comma-separated meta list from tokens the caller already has.
+pub fn parse_meta_list_tokens(tokens: &[proc_macro2::TokenTree]) -> ConfigResult<Vec<NestedMeta>> {
+    crate::attrs::meta_list_tokens(tokens).map_err(ConfigError::from)
+}
+
 /// The delimiter and tokens of the group that follows a meta item's path.
 pub fn meta_group_tokens(meta: &NestedMeta) -> Option<(Delimiter, TokenStream)> {
     meta.raw.clone().into_iter().find_map(|tt| match tt {
@@ -615,16 +620,16 @@ macro_rules! impl_from_meta {
                 let mut __errors = $crate::meta::ConfigError::accumulator();
 
                 for __attr in __attrs {
-                    if __attr.path != $attr_name {
+                    if __attr.path() != $attr_name {
                         continue;
                     }
 
-                    let __tokens = match __attr.args_tokens() {
+                    let __tokens = match __attr.args() {
                         ::core::option::Option::Some(__tokens) => __tokens,
                         ::core::option::Option::None => continue,
                     };
 
-                    match $crate::meta::parse_meta_list(__tokens) {
+                    match $crate::meta::parse_meta_list_tokens(__tokens) {
                         ::core::result::Result::Ok(__parsed) => {
                             if !__parsed.is_empty() {
                                 __items.extend(__parsed);

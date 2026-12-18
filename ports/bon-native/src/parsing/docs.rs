@@ -14,7 +14,7 @@ pub(crate) fn parse_docs(meta: &NestedMeta) -> Result<SpannedKey<Vec<Attribute>>
 
     for attr in &attrs {
         if !attr.is_doc() {
-            bail!(&attr.span, "expected a doc comment");
+            bail!(&attr.span(), "expected a doc comment");
         }
     }
 
@@ -46,7 +46,7 @@ pub(crate) fn reject_self_mentions_in_docs(context: &'static str, attrs: &[Attri
             .any(|self_ref| doc.contains(self_ref))
         {
             bail!(
-                &attr.span,
+                &attr.span(),
                 "the documentation should not reference `Self` because it will \
                 be moved to the {context} where `Self` changes meaning, which \
                 may confuse the reader of this code; use explicit type names instead.",

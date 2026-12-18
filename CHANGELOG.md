@@ -9,6 +9,23 @@
   `emit::where_predicate_tokens_with` take that borrowed set. `static` is
   always recognised as a lifetime by `bound_tokens`, so it is no longer in
   the set (0.3.0, breaking).
+- One attribute API (0.3.0, breaking): `attrs::Attribute` is the attribute
+  type and `attrs::MetaItem` the entry type. `meta::Attr` is now an alias of
+  `Attribute`, `meta::NestedMeta` an alias of `MetaItem`, and `meta::AttrForm`
+  a view returned by `Attribute::form(helpers)`. `Attribute`'s fields are
+  private: `tokens()` is the source of truth, and `set_tokens` re-parses
+  `path()`, `kind()`, `meta()` and `args()`. `args_tokens()` is removed in
+  favour of `args()`, which lends a slice. `Attribute::kind()` returns
+  `&AttrKind` instead of `Result<MetaKind>`.
+- `MetaKind` is the entry kind for both APIs: `Value` holds a `MetaValue`,
+  `List` a `Group` whose entries `MetaItem::items()` parses on demand, and
+  `Opaque` keeps entries that are not meta items. `MetaValue`,
+  `MetaValueKind` and `MetaItem::span` (the key; `full_span` covers the entry)
+  follow the nested meta API. `MetaItem::value_str_list` becomes
+  `as_str_list`, and `MetaItem::as_meta_item` is gone: the types are the same.
+- `derive::derive_input_with_helpers` keeps helper attributes as tokens
+  instead of reading them as meta lists, so the derive reads them with its
+  own grammar. Their `Attribute::meta` is empty.
 
 ### Removed
 

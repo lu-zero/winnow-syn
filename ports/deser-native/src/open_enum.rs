@@ -88,7 +88,7 @@ pub struct VariantArgs {
 }
 
 fn value_tokens(item: &MetaItem) -> Result<TokenStream, SpanError> {
-    item.value()
+    item.value_tokens()
         .cloned()
         .ok_or_else(|| SpanError::new(item.path.span, "expected a value"))
 }

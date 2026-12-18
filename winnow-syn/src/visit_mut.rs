@@ -951,14 +951,22 @@ pub fn visit_bound_lifetimes_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut [ForLi
 
 /// The default body of [`VisitMut::visit_attribute_mut`].
 pub fn visit_attribute_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Attribute) {
-    for meta in &mut i.meta {
-        v.visit_meta_mut(meta);
+    if i.meta().is_empty() {
+        return;
     }
+    let mut meta = i.meta().to_vec();
+    for entry in &mut meta {
+        v.visit_meta_mut(entry);
+    }
+    i.set_meta(meta);
 }
 
 /// The default body of [`VisitMut::visit_meta_mut`].
 pub fn visit_meta_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut crate::attrs::MetaItem) {
-    if matches!(&i.kind, crate::attrs::MetaKind::Flag) {
+    if matches!(
+        &i.kind,
+        crate::attrs::MetaKind::Flag | crate::attrs::MetaKind::Opaque(_)
+    ) {
         v.visit_meta_path_mut(&mut i.path);
     } else if matches!(&i.kind, crate::attrs::MetaKind::Value(_)) {
         v.visit_meta_name_value_mut(i);
