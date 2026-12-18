@@ -77,6 +77,10 @@ pub struct Field {
     /// its type, or its last kept token when it has none.
     /// [`Field::whole_span`] ends here.
     pub close_span: Span,
+    /// The span of the type's first token as written.  [`Type::span`] is not
+    /// always it: a reference starts at its inner type, so `&'a u8` would
+    /// start at `u8`.  [`Field::whole_span`] starts here.
+    pub ty_span: Span,
     /// Its attributes, doc comments included.
     pub attrs: Vec<Attribute>,
     /// The visibility as written, empty when inherited.
@@ -302,7 +306,7 @@ impl Field {
                     .map(|token| token.span())
             })
             .or_else(|| self.ident.as_ref().map(Ident::span))
-            .unwrap_or_else(|| self.ty.span());
+            .unwrap_or(self.ty_span);
         first.join(self.close_span).unwrap_or(first)
     }
 }
@@ -810,6 +814,9 @@ fn field_from_stream(
         return Ok(None);
     }
     let before = input.clone();
+    let ty_span = before
+        .first()
+        .map_or_else(Span::call_site, TokenTree::span);
     let ty = ty_tokens(input)?;
     let consumed = before.len() - input.len();
     // The last token of the field, closing delimiters of the type included.
@@ -826,6 +833,7 @@ fn field_from_stream(
         span,
         delim_span: None,
         close_span,
+        ty_span,
         attrs,
         vis: vis.tokens,
         ident: name,
@@ -1303,6 +1311,16 @@ mod tests {
         assert_eq!(
             fields[0].whole_span().source_text().as_deref(),
             Some("pub u8")
+        );
+
+        // A reference's Type span starts at its inner type.
+        let parsed = derive_input("struct R(&'a u8);".parse().unwrap()).unwrap();
+        let Data::Struct(Fields::Unnamed(fields)) = parsed.data else {
+            panic!()
+        };
+        assert_eq!(
+            fields[0].whole_span().source_text().as_deref(),
+            Some("&'a u8")
         );
     }
 
