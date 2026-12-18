@@ -399,7 +399,8 @@ pub trait Visit {
         visit_receiver(self, i);
     }
 
-    /// `pat: Type`, syn's `PatType`.
+    /// `pat: Type` of a fn argument, syn's `PatType`.  The pattern form is
+    /// [`visit_type_pat`](Visit::visit_type_pat).
     #[cfg(feature = "item")]
     fn visit_pat_type(&mut self, i: &TypedArg) {
         visit_pat_type(self, i);
@@ -619,7 +620,8 @@ pub trait Visit {
         visit_pat_macro(self, i);
     }
 
-    /// A `pat: Type` pattern, syn's `PatType`.
+    /// A `pat: Type` pattern, syn's `PatType`.  The fn-argument form is
+    /// [`visit_pat_type`](Visit::visit_pat_type).
     #[cfg(feature = "pat")]
     fn visit_type_pat(&mut self, i: &TypePat) {
         visit_type_pat(self, i);
