@@ -2057,8 +2057,7 @@ mod tests {
     #[cfg(feature = "item")]
     #[test]
     fn rewrites_a_fn_arg_pattern() {
-        let mut item =
-            crate::item::parse_item_stream("fn f(x: u8) {}".parse().unwrap()).unwrap();
+        let mut item = crate::item::parse_item_stream("fn f(x: u8) {}".parse().unwrap()).unwrap();
         RenameBinding.visit_item_mut(&mut item);
         let text = crate::emit::item_tokens(&item).to_string();
         assert!(text.contains("fn f (renamed : u8)"), "{text}");

@@ -2438,8 +2438,7 @@ mod tests {
     #[cfg(feature = "item")]
     #[test]
     fn folds_a_derive_items_attributes_once() {
-        let item =
-            crate::item::parse_item_stream("#[a] #[b] struct S;".parse().unwrap()).unwrap();
+        let item = crate::item::parse_item_stream("#[a] #[b] struct S;".parse().unwrap()).unwrap();
         let mut folder = FoldedAttributes::default();
         let item = folder.fold_item(item);
         assert_eq!(folder.0, ["a", "b"]);
@@ -2477,8 +2476,7 @@ mod tests {
     #[cfg(feature = "item")]
     #[test]
     fn folds_a_fn_arg_pattern() {
-        let item =
-            crate::item::parse_item_stream("fn f(x: u8) {}".parse().unwrap()).unwrap();
+        let item = crate::item::parse_item_stream("fn f(x: u8) {}".parse().unwrap()).unwrap();
         let item = RenameBinding.fold_item(item);
         let text = crate::emit::item_tokens(&item).to_string();
         assert!(text.contains("fn f (renamed : u8)"), "{text}");

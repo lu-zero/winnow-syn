@@ -139,7 +139,8 @@ impl Attribute {
         };
         let old = self.parsed.args.as_deref().unwrap_or(&[]);
         // The entries are the tokens, so a trailing comma is kept too.
-        if matches!(old.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') && !meta.is_empty() {
+        if matches!(old.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') && !meta.is_empty()
+        {
             inner.extend(quote::quote!(,));
         }
         let old_inner: TokenStream = old.iter().cloned().collect();

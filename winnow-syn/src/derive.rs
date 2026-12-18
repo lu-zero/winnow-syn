@@ -814,9 +814,7 @@ fn field_from_stream(
         return Ok(None);
     }
     let before = input.clone();
-    let ty_span = before
-        .first()
-        .map_or_else(Span::call_site, TokenTree::span);
+    let ty_span = before.first().map_or_else(Span::call_site, TokenTree::span);
     let ty = ty_tokens(input)?;
     let consumed = before.len() - input.len();
     // The last token of the field, closing delimiters of the type included.

@@ -1957,8 +1957,7 @@ mod tests {
     #[cfg(feature = "item")]
     #[test]
     fn visits_a_derive_items_attributes_once() {
-        let item =
-            crate::item::parse_item_stream("#[a] #[b] struct S;".parse().unwrap()).unwrap();
+        let item = crate::item::parse_item_stream("#[a] #[b] struct S;".parse().unwrap()).unwrap();
         let mut visitor = Attributes::default();
         visitor.visit_item(&item);
         assert_eq!(visitor.0, ["a", "b"]);
