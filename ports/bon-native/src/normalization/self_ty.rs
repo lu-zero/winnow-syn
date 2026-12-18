@@ -65,7 +65,7 @@ impl VisitMut for WinnowNormalizeSelfTy<'_> {
         winnow_syn::visit_mut::visit_type_mut(self, ty);
 
         match ty {
-            Type::SelfType => *ty = self.self_ty.clone(),
+            Type::SelfType(_) => *ty = self.self_ty.clone(),
             Type::Path(path) if path.is_ident("Self") => *ty = self.self_ty.clone(),
             _ => {}
         }

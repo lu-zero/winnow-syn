@@ -95,7 +95,7 @@ fn match_token_streams(scrutinee: &TokenStream, pattern: &TokenStream) -> bool {
 pub(crate) fn match_types(scrutinee: &Type, pattern: &Type) -> Result<bool> {
     let pattern = pattern.peel();
 
-    if let Type::Infer = pattern {
+    if let Type::Infer(_) = pattern {
         return Ok(true);
     }
 
@@ -172,8 +172,15 @@ pub(crate) fn match_types(scrutinee: &Type, pattern: &Type) -> Result<bool> {
             };
             match_types(scrutinee_inner, pattern_inner)?
         }
-        Type::Tuple(pattern_elems) => {
-            let Type::Tuple(scrutinee_elems) = scrutinee else {
+        Type::Tuple {
+            elems: pattern_elems,
+            ..
+        } => {
+            let Type::Tuple {
+                elems: scrutinee_elems,
+                ..
+            } = scrutinee
+            else {
                 return Ok(false);
             };
             scrutinee_elems
@@ -181,7 +188,7 @@ pub(crate) fn match_types(scrutinee: &Type, pattern: &Type) -> Result<bool> {
                 .try_equals_with(pattern_elems, match_types)?
         }
 
-        Type::Never => matches!(scrutinee, Type::Never),
+        Type::Never(_) => matches!(scrutinee, Type::Never(_)),
 
         _ => return Err(unsupported_syntax_error(pattern.span(), "this syntax")),
     };

@@ -139,16 +139,6 @@ impl Path {
             .unwrap_or_else(Span::call_site)
     }
 
-    /// The last token the AST keeps: the last segment's, or the qself type's
-    /// when there is no segment.
-    pub(crate) fn last_span(&self) -> Span {
-        self.segments
-            .last()
-            .map(PathSegment::last_span)
-            .or_else(|| self.qself.as_ref().map(|q| q.ty.last_span()))
-            .unwrap_or_else(|| self.span())
-    }
-
     /// Every identifier in the path, lifetimes and argument types included.
     pub fn idents(&self) -> Vec<Ident> {
         let mut out = Vec::new();
@@ -174,14 +164,6 @@ impl PathSegment {
     /// The name's span.
     pub fn span(&self) -> Span {
         self.ident.span()
-    }
-
-    /// The last generic argument's kept span, or the name's.
-    pub(crate) fn last_span(&self) -> Span {
-        self.args
-            .args
-            .last()
-            .map_or_else(|| self.ident.span(), GenericArg::last_span)
     }
 }
 
@@ -215,25 +197,6 @@ impl GenericArg {
             GenericArg::Const(c) => c.span(),
             GenericArg::Binding(b) => b.ident.span(),
             GenericArg::Bound(b) => b.ident.span(),
-            GenericArg::Infer(s) => *s,
-        }
-    }
-
-    /// The last token the AST keeps for the argument.
-    pub(crate) fn last_span(&self) -> Span {
-        match self {
-            GenericArg::Lifetime(i) => i.span(),
-            GenericArg::Type(ty) => ty.last_span(),
-            GenericArg::Const(c) => c
-                .tokens()
-                .into_iter()
-                .last()
-                .map_or_else(|| c.span(), |tt| tt.span()),
-            GenericArg::Binding(b) => b.value.last_span(),
-            GenericArg::Bound(b) => b
-                .bounds
-                .last()
-                .map_or_else(|| b.ident.span(), Type::last_span),
             GenericArg::Infer(s) => *s,
         }
     }

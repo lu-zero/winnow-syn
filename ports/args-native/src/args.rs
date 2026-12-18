@@ -369,7 +369,7 @@ fn is_bytes(ty: &Type) -> bool {
 
 /// `T` of a `(bool, T)` tuple.
 fn signed(ty: &Type) -> Option<Type> {
-    let Type::Tuple(elems) = ty else {
+    let Type::Tuple { elems, .. } = ty else {
         return None;
     };
     match &elems[..] {

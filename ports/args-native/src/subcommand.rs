@@ -494,6 +494,7 @@ fn variant_struct(
     let derived = DeriveInput {
         span: variant.span,
         keyword_span: variant.span,
+        close_span: variant.close_span,
         attrs,
         vis: TokenStream2::new(),
         ident: name.clone(),

@@ -279,7 +279,7 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
             }
             type_tokens_into(inner, out);
         }
-        Type::Tuple(tys) => {
+        Type::Tuple { elems: tys, .. } => {
             let mut inner = TokenStream::new();
             for ty in tys {
                 type_tokens_into(ty, &mut inner);
@@ -379,16 +379,19 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
                 inner_tokens,
             ))));
         }
+        Type::Group { span, elem } => {
+            let mut inner_tokens = TokenStream::new();
+            type_tokens_into(elem, &mut inner_tokens);
+            let mut group = Group::new(Delimiter::None, inner_tokens);
+            group.set_span(*span);
+            out.extend(std::iter::once(TokenTree::Group(group)));
+        }
         Type::Ptr { mutable, inner } => {
             push_punct(out, '*');
             push_ident(out, if *mutable { "mut" } else { "const" });
             type_tokens_into(inner, out);
         }
-        Type::SelfType => {
-            let mut self_ident = Ident::new("Self", ty.span());
-            self_ident.set_span(ty.span());
-            out.extend(std::iter::once(TokenTree::Ident(self_ident)));
-        }
+        Type::SelfType(ident) => out.extend(std::iter::once(TokenTree::Ident(ident.clone()))),
         Type::Slice(inner) => {
             let mut inner_tokens = TokenStream::new();
             type_tokens_into(inner, &mut inner_tokens);
@@ -425,10 +428,10 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
             push_punct_at(out, '?', ty.span());
             type_tokens_into(inner, out);
         }
-        Type::Never => push_punct_at(out, '!', ty.span()),
-        Type::Infer => {
-            let mut ident = Ident::new("_", ty.span());
-            ident.set_span(ty.span());
+        Type::Never(span) => push_punct_at(out, '!', *span),
+        Type::Infer(span) => {
+            let mut ident = Ident::new("_", *span);
+            ident.set_span(*span);
             out.extend(std::iter::once(TokenTree::Ident(ident)));
         }
         Type::Opaque(tokens) => out.extend(tokens.clone()),

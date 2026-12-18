@@ -298,11 +298,13 @@ impl TokenSpans for crate::ty::Type {
             Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Paren(inner) => {
                 inner.collect_token_spans(out)
             }
+            Type::Group { elem, .. } => elem.collect_token_spans(out),
+            Type::SelfType(ident) => ident.collect_token_spans(out),
             // These variants carry no token of their own beyond their span.
-            Type::SelfType | Type::Never | Type::Infer => {}
-            Type::Tuple(tys) | Type::TraitObject { bounds: tys, .. } | Type::ImplTrait(tys) => {
-                tys.collect_token_spans(out)
-            }
+            Type::Never(_) | Type::Infer(_) => {}
+            Type::Tuple { elems: tys, .. }
+            | Type::TraitObject { bounds: tys, .. }
+            | Type::ImplTrait(tys) => tys.collect_token_spans(out),
             Type::Array { elem, len } => {
                 elem.collect_token_spans(out);
                 len.collect_token_spans(out);
@@ -367,8 +369,8 @@ impl TokenSpans for crate::expr::Lit {
         use crate::expr::Lit;
         match self {
             Lit::Other(tokens) => tokens.collect_token_spans(out),
-            Lit::ByteStr { span, .. } | Lit::Byte { span, .. } | Lit::CStr { span, .. } => {
-                out.push(*span);
+            Lit::ByteStr { token, .. } | Lit::Byte { token, .. } | Lit::CStr { token, .. } => {
+                out.push(token.span());
             }
             // These literals only keep their decoded value, not tokens.
             Lit::Str(_) | Lit::Int(_) | Lit::Float(_) | Lit::Char(_) | Lit::Bool(_) => {}
@@ -565,6 +567,10 @@ impl TokenSpans for crate::expr::Expr {
                 expr.collect_token_spans(out);
             }
             Expr::Infer { span } | Expr::Paren { span, .. } => span.collect_token_spans(out),
+            Expr::Group { span, expr } => {
+                span.collect_token_spans(out);
+                expr.collect_token_spans(out);
+            }
             Expr::Tuple { span, elems } | Expr::Array { span, elems } => {
                 span.collect_token_spans(out);
                 elems.collect_token_spans(out);

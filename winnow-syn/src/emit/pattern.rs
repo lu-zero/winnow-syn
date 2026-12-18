@@ -47,6 +47,12 @@ pub fn pat_tokens(pat: &Pat) -> TokenStream {
             group(Delimiter::Parenthesis, span, quote! { #(#pats),* #comma })
         }
         PatKind::Grouped(pat) => group(Delimiter::Parenthesis, span, pat_tokens(pat)),
+        PatKind::Type(t) => {
+            let pat = pat_tokens(&t.pat);
+            let colon = punct_tokens(':', t.colon);
+            let ty = type_tokens(&t.ty);
+            quote! { #pat #colon #ty }
+        }
         PatKind::Slice(pats) => {
             let pats = pats.iter().map(pat_tokens);
             group(Delimiter::Bracket, span, quote! { #(#pats),* })

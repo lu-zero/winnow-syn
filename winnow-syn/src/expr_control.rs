@@ -725,10 +725,11 @@ fn pattern(input: &mut Tokens<'_>, top_alt: bool) -> Result<TokenStream> {
     let start = input.peek_finish();
     #[cfg(feature = "pat")]
     {
+        // The type after `:` is parsed by the caller, into its own field.
         if top_alt {
-            crate::tokens::from_input(crate::pat::pat).parse_next(input)?;
+            crate::pat::pat_without_type_tokens(input)?;
         } else {
-            crate::tokens::from_input(crate::pat::pat_alt).parse_next(input)?;
+            crate::pat::pat_alt_without_type_tokens(input)?;
         }
     }
     #[cfg(not(feature = "pat"))]

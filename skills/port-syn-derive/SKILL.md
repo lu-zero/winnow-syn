@@ -144,10 +144,9 @@ Changing winnow-syn itself is a separate decision.
 - **`attrs::lit_str` gives the value only.** When the span or the suffix
   matters, keep the token: `input.first()` before parsing it.
 - **Spans that are not syn's.** A field's span is its name; syn's runs from
-  the first token to the end of the type. `Type::span` is one token and the
-  type's closing delimiters are not kept, so `Field::whole_span` ends at the
-  last kept token. Join `attr.tokens` with the emitted type where an
-  underline matters.
+  the first token to the end of the type, which `Field::whole_span` gives.
+  `Type::span` is the first token's. Join `attr.tokens` with the emitted type
+  where an underline matters beyond the field.
 - **Raw identifiers.** `ident.to_string()` keeps `r#`; use `emit::unraw`,
   and `winnow_syn::ident_is` to compare without allocating.
 - **Invisible groups.** Tokens from a `macro_rules!` fragment come inside a

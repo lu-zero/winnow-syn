@@ -45,7 +45,7 @@ use crate::item::{
 #[cfg(feature = "pat")]
 use crate::pat::{
     Binding as PatBinding, FieldPat, FieldPatKind, Guard, MacroPat, Pat, PatKind, PatWithGuard,
-    RangePat, RefPat, StructPat, TupleStructPat,
+    RangePat, RefPat, StructPat, TupleStructPat, TypePat,
 };
 #[cfg(feature = "types")]
 use crate::path::{AssocBound, Binding, GenericArg, GenericArgs, Path, PathSegment, QSelf};
@@ -167,6 +167,12 @@ pub trait Visit<'ast> {
     #[cfg(feature = "types")]
     fn visit_type_paren(&mut self, i: &'ast Type) {
         visit_type_paren(self, i);
+    }
+
+    /// `Type::Group`: an invisible group around a type.
+    #[cfg(feature = "types")]
+    fn visit_type_group(&mut self, i: &'ast Type) {
+        visit_type_group(self, i);
     }
 
     // ---- paths ----
@@ -598,6 +604,12 @@ pub trait Visit<'ast> {
         visit_pat_macro(self, i);
     }
 
+    /// A `pat: Type` pattern, syn's `PatType`.
+    #[cfg(feature = "pat")]
+    fn visit_type_pat(&mut self, i: &'ast TypePat) {
+        visit_type_pat(self, i);
+    }
+
     /// A pattern with its `if` guard.
     #[cfg(feature = "pat")]
     fn visit_pat_with_guard(&mut self, i: &'ast PatWithGuard) {
@@ -626,7 +638,7 @@ pub fn visit_type<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Type) {
         Type::Path(p) => v.visit_type_path(p),
         Type::Ref { .. } => v.visit_type_reference(i),
         Type::Ptr { .. } => v.visit_type_ptr(i),
-        Type::Tuple(tys) => v.visit_type_tuple(tys),
+        Type::Tuple { elems, .. } => v.visit_type_tuple(elems),
         Type::Array { .. } => v.visit_type_array(i),
         Type::Slice(_) => v.visit_type_slice(i),
         Type::Macro { .. } => v.visit_type_macro(i),
@@ -639,7 +651,9 @@ pub fn visit_type<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Type) {
         Type::ImplTrait(_) => v.visit_type_impl_trait(i),
         Type::PreciseCapture(_) => v.visit_type_precise_capture(i),
         Type::Paren(_) => v.visit_type_paren(i),
-        Type::SelfType | Type::Never | Type::Infer | Type::Opaque(_) => {}
+        Type::Group { .. } => v.visit_type_group(i),
+        Type::SelfType(ident) => v.visit_ident(ident),
+        Type::Never(_) | Type::Infer(_) | Type::Opaque(_) => {}
     }
 }
 
@@ -802,6 +816,14 @@ pub fn visit_type_precise_capture<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &
 pub fn visit_type_paren<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Type) {
     if let Type::Paren(inner) = i {
         v.visit_type(inner);
+    }
+}
+
+#[cfg(feature = "types")]
+/// The default body of [`Visit::visit_type_group`].
+pub fn visit_type_group<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Type) {
+    if let Type::Group { elem, .. } = i {
+        v.visit_type(elem);
     }
 }
 
@@ -1386,6 +1408,7 @@ pub fn visit_expr<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Expr) {
         | Expr::Borrow { expr, .. }
         | Expr::RawAddr { expr, .. }
         | Expr::Paren { expr, .. }
+        | Expr::Group { expr, .. }
         | Expr::TryBlock { expr, .. }
         | Expr::Unsafe { expr, .. }
         | Expr::Async { expr, .. } => v.visit_expr(expr),
@@ -1670,6 +1693,7 @@ pub fn visit_pat<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Pat) {
             }
         }
         PatKind::Grouped(pat) => v.visit_pat(pat),
+        PatKind::Type(t) => v.visit_type_pat(t),
         PatKind::Ref(p) => v.visit_ref_pat(p),
         PatKind::Range(p) => v.visit_pat_range(p),
         PatKind::Macro(p) => v.visit_pat_macro(p),
@@ -1739,6 +1763,13 @@ pub fn visit_pat_range<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast RangeP
 /// The default body of [`Visit::visit_pat_macro`].
 pub fn visit_pat_macro<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast MacroPat) {
     v.visit_path(&i.path);
+}
+
+#[cfg(feature = "pat")]
+/// The default body of [`Visit::visit_type_pat`].
+pub fn visit_type_pat<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast TypePat) {
+    v.visit_pat(&i.pat);
+    v.visit_type(&i.ty);
 }
 
 #[cfg(feature = "pat")]
@@ -1899,5 +1930,37 @@ mod tests {
         let mut visitor = Labels::default();
         visitor.visit_expr(&expr);
         assert_eq!(visitor.0, ["a", "b"]);
+    }
+
+    #[cfg(feature = "types")]
+    #[derive(Default)]
+    struct Idents(Vec<String>);
+
+    #[cfg(feature = "types")]
+    impl<'ast> Visit<'ast> for Idents {
+        fn visit_ident(&mut self, i: &'ast Ident) {
+            self.0.push(i.to_string());
+        }
+    }
+
+    #[cfg(feature = "types")]
+    #[test]
+    fn visits_inside_group_nodes() {
+        let tokens: Vec<TokenTree> = crate::test_support::invisible("Vec<u8>")
+            .into_iter()
+            .collect();
+        let mut input: Input<'_> = &tokens;
+        let ty = crate::ty::ty(&mut input).unwrap();
+        let mut visitor = Idents::default();
+        visitor.visit_type(&ty);
+        assert_eq!(visitor.0, ["Vec", "u8"]);
+
+        #[cfg(feature = "pat")]
+        {
+            let pat = crate::pat::parse_pattern("x: u8".parse().unwrap()).unwrap();
+            let mut visitor = Idents::default();
+            visitor.visit_pat(&pat);
+            assert_eq!(visitor.0, ["x", "u8"]);
+        }
     }
 }

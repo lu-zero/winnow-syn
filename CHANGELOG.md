@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `Expr::Group` and `Type::Group`, an invisible group around an expression
+  or type, as a `$e:expr` or `$t:ty` fragment arrives, and `PatKind::Type`
+  (`pat::TypePat`), a `pat: Type` pattern.  Each is parsed, emitted, and
+  walked by `Visit`, `VisitMut` and `Fold`.
+- `DeriveInput::close_span`, `Field::close_span` and `Variant::close_span`,
+  the span of the node's last token as written, and `DeriveInput::whole_span`
+  and `Variant::whole_span`, as syn's `Spanned` gives them.
+
 ### Changed
 
 - `generics::GenericsExt`, `GenericParamExt` and `PredicateExt` are gone:
@@ -15,6 +25,15 @@
   (`where_predicates_ext` is `where_predicates`) (0.3.0, breaking).
 - `Generics::where_clause` holds the `where` predicates as written rather
   than lifetime bounds moved in from the parameters (0.3.0, breaking).
+- `expr::Lit::ByteStr`, `Lit::Byte` and `Lit::CStr` keep their `Literal`
+  token instead of a `Span`; the decoded value stays available from
+  `as_byte_str`, `as_byte` and `as_c_str` (0.3.0, breaking).
+- `ty::Type::SelfType` holds an `Ident`, `Type::Never` and `Type::Infer` hold
+  a `Span`, and `Type::Tuple` is `{ span, elems }`, with the span of the
+  opening parenthesis (0.3.0, breaking).
+- `derive::DeriveInput`, `derive::Field` and `derive::Variant` have a
+  `close_span` field; `Field::whole_span` ends there, so it covers the
+  closing delimiters of the type (0.3.0, breaking).
 - `emit::lifetime_names` returns `HashSet<&Ident>`, borrowed from the
   generics, instead of `HashSet<String>`, and `emit::bound_tokens` and
   `emit::where_predicate_tokens_with` take that borrowed set. `static` is
@@ -37,6 +56,14 @@
 - `derive::derive_input_with_helpers` keeps helper attributes as tokens
   instead of reading them as meta lists, so the derive reads them with its
   own grammar. Their `Attribute::meta` is empty.
+
+### Fixed
+
+- Byte and C string literals are emitted as they were written: a raw or
+  escaped spelling round-trips, and a C string with an interior NUL is no
+  longer turned into a `compile_error!`.
+- `Type::span` is the first token's span for `Self`, `!`, `_` and `()`,
+  instead of the call site.
 
 ### Removed
 

@@ -670,15 +670,22 @@ mod tests {
     fn lit_token_spans_follow_the_token_carrying_variants() {
         use crate::expr::Lit;
         let span = token_vec("x".parse().unwrap())[0].span();
+        let literal = |mut token: Literal, span: Span| {
+            token.set_span(span);
+            token
+        };
         for tokens in [
             Lit::ByteStr {
                 bytes: vec![b'x'],
-                span,
+                token: literal(Literal::byte_string(b"x"), span),
             },
-            Lit::Byte { value: b'x', span },
+            Lit::Byte {
+                value: b'x',
+                token: literal(Literal::byte_character(b'x'), span),
+            },
             Lit::CStr {
                 bytes: vec![b'x'],
-                span,
+                token: literal(Literal::byte_string(b"x"), span),
             },
         ] {
             let spans = token_spans(&tokens);

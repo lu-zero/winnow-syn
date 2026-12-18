@@ -192,14 +192,15 @@ let where_clause = match (where_clause.is_empty(), extra.is_empty()) {
 
 | node | syn | winnow-syn |
 |---|---|---|
-| `Field` | the first token to the end of the type | the name, or the type for a tuple field; `full_span()` adds the attributes |
-| `Type` | the whole type | its first name or nested type (`T` in `&T`); `Self`, `!`, `_` and `()` give the call site |
+| `Field` | the first token to the end of the type | the name, or the type for a tuple field; `full_span()` adds the attributes, `whole_span()` covers the whole field |
+| `Type` | the whole type | its first token's span (`T` in `&T`, `(` in `()`) |
 | `Attribute` | `#` to `]` | the `#`; join it with `attr.tokens`' last token for the whole |
 
 Where a message's underline matters, use `Field::whole_span`: it joins the
-first token with the last token the AST keeps (the closing delimiters of a
-tuple, slice, array or generic path are not stored). When the tokens as
-written are still at hand (`attr.tokens`), join those too.
+first token with the field's last token as written, closing delimiters
+included. `Variant::whole_span` and `DeriveInput::whole_span` do the same for
+their nodes. When the tokens as written are still at hand (`attr.tokens`),
+join those too.
 
 ### A darling config struct
 

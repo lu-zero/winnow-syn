@@ -226,7 +226,7 @@ impl TopLevelConfig {
         }
 
         if let Some(first_on) = me.on.first().filter(|on| on.required.is_present())
-            && !matches!(first_on.type_pattern, winnow_syn::ty::Type::Infer)
+            && !matches!(first_on.type_pattern, winnow_syn::ty::Type::Infer(_))
         {
             bail!(
                 &first_on.type_pattern,

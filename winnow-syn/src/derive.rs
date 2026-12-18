@@ -25,6 +25,10 @@ pub struct DeriveInput {
     /// The span of the `struct`, `enum` or `union` keyword, which syn's
     /// `Spanned` underlines for the item.
     pub keyword_span: Span,
+    /// The span of the item's last token as written: the closing `}` of its
+    /// body, or the `;` of a unit or tuple struct.  [`DeriveInput::whole_span`]
+    /// ends here.
+    pub close_span: Span,
     /// Its outer attributes, doc comments included.
     pub attrs: Vec<Attribute>,
     /// The visibility as written, empty when inherited.  [`visibility`] reads it.
@@ -69,6 +73,10 @@ pub struct Field {
     /// This is additive: [`Field::span`] keeps its original meaning (the name
     /// for a named field, the type otherwise).
     pub delim_span: Option<Span>,
+    /// The span of the field's last token as written: the closing delimiter of
+    /// its type, or its last kept token when it has none.
+    /// [`Field::whole_span`] ends here.
+    pub close_span: Span,
     /// Its attributes, doc comments included.
     pub attrs: Vec<Attribute>,
     /// The visibility as written, empty when inherited.
@@ -84,6 +92,10 @@ pub struct Field {
 pub struct Variant {
     /// The name's span.
     pub span: Span,
+    /// The span of the variant's last token as written: the closing delimiter
+    /// of its fields, or its discriminant or name.  [`Variant::whole_span`]
+    /// ends here.
+    pub close_span: Span,
     /// Its attributes, doc comments included.
     pub attrs: Vec<Attribute>,
     /// The name.
@@ -213,6 +225,44 @@ impl Variant {
     pub fn full_span(&self) -> Span {
         join_with_attrs(self.attrs.first().map(|attr| attr.span()), self.span)
     }
+
+    /// Span covering the leading attributes and the whole variant as written,
+    /// closing delimiter included, as syn's `Spanned` gives it.
+    ///
+    /// [`Variant::full_span`] keeps its older, narrower meaning (the
+    /// attributes and the name).  Joining fails on stable proc macros and
+    /// across files, where the first token's span is returned.
+    pub fn whole_span(&self) -> Span {
+        let first = self
+            .attrs
+            .first()
+            .map(|attr| attr.span())
+            .unwrap_or(self.span);
+        first.join(self.close_span).unwrap_or(first)
+    }
+}
+
+impl DeriveInput {
+    /// Span covering the attributes, visibility and whole item as written,
+    /// closing delimiter included, as syn's `Spanned` gives it.
+    ///
+    /// Joining fails on stable proc macros and across files, where the first
+    /// token's span is returned.
+    pub fn whole_span(&self) -> Span {
+        let first = self
+            .attrs
+            .first()
+            .map(|attr| attr.span())
+            .or_else(|| {
+                self.vis
+                    .clone()
+                    .into_iter()
+                    .next()
+                    .map(|token| token.span())
+            })
+            .unwrap_or(self.keyword_span);
+        first.join(self.close_span).unwrap_or(first)
+    }
 }
 
 impl Field {
@@ -233,18 +283,12 @@ impl Field {
     }
 
     /// Span covering the field, as syn's `Spanned` gives it: from the first
-    /// attribute, visibility, name or type token to the last token the AST
-    /// keeps for the type.
+    /// attribute, visibility, name or type token to the field's last token as
+    /// written, closing delimiters of the type included.
     ///
     /// [`Field::full_span`] keeps its older, narrower meaning (the attributes
     /// and the name, or the type).  Joining fails on stable proc macros and
     /// across files, where the first token's span is returned.
-    ///
-    /// The type is not kept as written, and the parser does not store every
-    /// closing delimiter, so the span ends at the last name, literal or kept
-    /// token of the type: just before the `)`, `]` or `>` of a tuple, slice,
-    /// array, parenthesized type or generic path.  It is narrower than syn's,
-    /// never wider; [`Field::tuple_span`] covers a tuple field's parentheses.
     pub fn whole_span(&self) -> Span {
         let first = self
             .attrs
@@ -259,7 +303,7 @@ impl Field {
             })
             .or_else(|| self.ident.as_ref().map(Ident::span))
             .unwrap_or_else(|| self.ty.span());
-        first.join(self.ty.last_span()).unwrap_or(first)
+        first.join(self.close_span).unwrap_or(first)
     }
 }
 
@@ -765,7 +809,14 @@ fn field_from_stream(
         ctx.fail(err_at(input.peek_finish(), "field type"))?;
         return Ok(None);
     }
+    let before = input.clone();
     let ty = ty_tokens(input)?;
+    let consumed = before.len() - input.len();
+    // The last token of the field, closing delimiters of the type included.
+    let close_span = consumed
+        .checked_sub(1)
+        .map(|last| before[last].span())
+        .unwrap_or_else(|| ty.span());
     let after = input.peek_finish();
     if !after.is_empty() && !crate::is_comma(&after[0]) {
         ctx.fail(err_at(after, "end of field type"))?;
@@ -774,6 +825,7 @@ fn field_from_stream(
     Ok(Some(Field {
         span,
         delim_span: None,
+        close_span,
         attrs,
         vis: vis.tokens,
         ident: name,
@@ -853,8 +905,10 @@ fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Var
         None
     };
     let span = ident.span();
+    let close_span = part.last().map(TokenTree::span).unwrap_or(span);
     Ok(Some(Variant {
         span,
+        close_span,
         attrs,
         ident,
         fields,
@@ -958,9 +1012,16 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         ctx.fail(err_at(&input, "end of item"))?;
     }
     let span = name.span();
+    let consumed = all.len() - input.len();
+    // The last token of the item, its body's closing delimiter included.
+    let close_span = consumed
+        .checked_sub(1)
+        .map(|last| all[last].span())
+        .unwrap_or(span);
     Ok(DeriveInput {
         span,
         keyword_span,
+        close_span,
         attrs,
         vis: vis.tokens,
         ident: name,
@@ -1246,16 +1307,48 @@ mod tests {
     }
 
     #[test]
-    fn whole_field_span_stops_before_unstored_delimiters() {
-        // The closing `>` of the generic arguments is not in the AST, so the
-        // span ends at the last argument: narrower than syn's, never wider.
+    fn whole_field_span_covers_the_type_delimiters() {
+        // The closing `>` of the generic arguments is not in the type AST, but
+        // the field keeps the last token it was written with.
         let parsed = derive_input("struct S { name: Vec<u8> }".parse().unwrap()).unwrap();
         let Data::Struct(Fields::Named(fields)) = parsed.data else {
             panic!()
         };
         assert_eq!(
             fields[0].whole_span().source_text().as_deref(),
-            Some("name: Vec<u8")
+            Some("name: Vec<u8>")
+        );
+
+        let parsed = derive_input("struct T([(u8, u16); 2]);".parse().unwrap()).unwrap();
+        let Data::Struct(Fields::Unnamed(fields)) = parsed.data else {
+            panic!()
+        };
+        assert_eq!(
+            fields[0].whole_span().source_text().as_deref(),
+            Some("[(u8, u16); 2]")
+        );
+    }
+
+    #[test]
+    fn whole_spans_cover_the_closing_delimiters() {
+        let parsed = derive_input("pub enum E { #[a] V(u8) }".parse().unwrap()).unwrap();
+        assert_eq!(
+            parsed.whole_span().source_text().as_deref(),
+            Some("pub enum E { #[a] V(u8) }")
+        );
+        let Data::Enum(variants) = parsed.data else {
+            panic!()
+        };
+        assert_eq!(
+            variants[0].whole_span().source_text().as_deref(),
+            Some("#[a] V(u8)")
+        );
+
+        // A unit struct ends at its `;`.
+        let parsed = derive_input("struct U;".parse().unwrap()).unwrap();
+        assert_eq!(
+            parsed.whole_span().source_text().as_deref(),
+            Some("struct U;")
         );
     }
 

@@ -33,7 +33,7 @@ use crate::item::{
 #[cfg(feature = "pat")]
 use crate::pat::{
     Binding as PatBinding, FieldPat, FieldPatKind, Guard, MacroPat, Pat, PatKind, PatWithGuard,
-    RangePat, RefPat, StructPat, TupleStructPat,
+    RangePat, RefPat, StructPat, TupleStructPat, TypePat,
 };
 #[cfg(feature = "types")]
 use crate::path::{AssocBound, Binding, GenericArg, GenericArgs, Path, PathSegment, QSelf};
@@ -155,6 +155,12 @@ pub trait VisitMut {
     #[cfg(feature = "types")]
     fn visit_type_paren_mut(&mut self, i: &mut Type) {
         visit_type_paren_mut(self, i);
+    }
+
+    /// See [`Visit::visit_type_group`](crate::visit::Visit::visit_type_group).
+    #[cfg(feature = "types")]
+    fn visit_type_group_mut(&mut self, i: &mut Type) {
+        visit_type_group_mut(self, i);
     }
 
     /// See [`Visit::visit_path`](crate::visit::Visit::visit_path).
@@ -572,6 +578,12 @@ pub trait VisitMut {
         visit_pat_macro_mut(self, i);
     }
 
+    /// See [`Visit::visit_type_pat`](crate::visit::Visit::visit_type_pat).
+    #[cfg(feature = "pat")]
+    fn visit_type_pat_mut(&mut self, i: &mut TypePat) {
+        visit_type_pat_mut(self, i);
+    }
+
     /// See [`Visit::visit_pat_with_guard`](crate::visit::Visit::visit_pat_with_guard).
     #[cfg(feature = "pat")]
     fn visit_pat_with_guard_mut(&mut self, i: &mut PatWithGuard) {
@@ -600,7 +612,7 @@ pub fn visit_type_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Type) {
         Type::Path(p) => v.visit_type_path_mut(p),
         Type::Ref { .. } => v.visit_type_reference_mut(i),
         Type::Ptr { .. } => v.visit_type_ptr_mut(i),
-        Type::Tuple(tys) => v.visit_type_tuple_mut(tys),
+        Type::Tuple { elems, .. } => v.visit_type_tuple_mut(elems),
         Type::Array { .. } => v.visit_type_array_mut(i),
         Type::Slice(_) => v.visit_type_slice_mut(i),
         Type::Macro { .. } => v.visit_type_macro_mut(i),
@@ -613,7 +625,9 @@ pub fn visit_type_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Type) {
         Type::ImplTrait(_) => v.visit_type_impl_trait_mut(i),
         Type::PreciseCapture(_) => v.visit_type_precise_capture_mut(i),
         Type::Paren(_) => v.visit_type_paren_mut(i),
-        Type::SelfType | Type::Never | Type::Infer | Type::Opaque(_) => {}
+        Type::Group { .. } => v.visit_type_group_mut(i),
+        Type::SelfType(ident) => v.visit_ident_mut(ident),
+        Type::Never(_) | Type::Infer(_) | Type::Opaque(_) => {}
     }
 }
 
@@ -773,6 +787,14 @@ pub fn visit_type_precise_capture_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut T
 pub fn visit_type_paren_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Type) {
     if let Type::Paren(inner) = i {
         v.visit_type_mut(inner);
+    }
+}
+
+#[cfg(feature = "types")]
+/// The default body of [`VisitMut::visit_type_group_mut`].
+pub fn visit_type_group_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Type) {
+    if let Type::Group { elem, .. } = i {
+        v.visit_type_mut(elem);
     }
 }
 
@@ -1370,6 +1392,7 @@ pub fn visit_expr_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Expr) {
         | Expr::Borrow { expr, .. }
         | Expr::RawAddr { expr, .. }
         | Expr::Paren { expr, .. }
+        | Expr::Group { expr, .. }
         | Expr::TryBlock { expr, .. }
         | Expr::Unsafe { expr, .. }
         | Expr::Async { expr, .. } => v.visit_expr_mut(expr),
@@ -1645,6 +1668,7 @@ pub fn visit_pat_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Pat) {
             }
         }
         PatKind::Grouped(pat) => v.visit_pat_mut(pat),
+        PatKind::Type(t) => v.visit_type_pat_mut(t),
         PatKind::Ref(p) => v.visit_ref_pat_mut(p),
         PatKind::Range(p) => v.visit_pat_range_mut(p),
         PatKind::Macro(p) => v.visit_pat_macro_mut(p),
@@ -1717,6 +1741,13 @@ pub fn visit_pat_macro_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut MacroPat) {
 }
 
 #[cfg(feature = "pat")]
+/// The default body of [`VisitMut::visit_type_pat_mut`].
+pub fn visit_type_pat_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut TypePat) {
+    v.visit_pat_mut(&mut i.pat);
+    v.visit_type_mut(&mut i.ty);
+}
+
+#[cfg(feature = "pat")]
 /// The default body of [`VisitMut::visit_pat_with_guard_mut`].
 pub fn visit_pat_with_guard_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut PatWithGuard) {
     v.visit_pat_mut(&mut i.pat);
@@ -1758,6 +1789,14 @@ mod tests {
             crate::emit::type_tokens(&ty).to_string(),
             "& 'a Vec < u32 >"
         );
+
+        // The walk descends into a group node.
+        let mut ty = Type::Group {
+            span: Span::call_site(),
+            elem: Box::new(crate::ty::parse_type("&'a u8".parse().unwrap()).unwrap()),
+        };
+        ReplaceU8.visit_type_mut(&mut ty);
+        assert_eq!(crate::emit::type_tokens(&ty).to_string(), "& 'a u32");
     }
 
     #[cfg(feature = "types")]

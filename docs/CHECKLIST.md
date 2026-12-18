@@ -4,15 +4,6 @@ Where winnow-syn stands, and what is open. `[x]` is done and tested, `[~]`
 partial, `[ ]` not done. Size and speed against syn are in
 [bench/RESULTS.md](../bench/RESULTS.md).
 
-## Deferred to 0.3.0
-
-Two fixes are ready but change a public shape, so they are held back:
-
-- `Lit` keeps its token, so byte and C strings round-trip and an interior NUL
-  is emitted as written (the `Lit` token shape changes).
-- `Type::span` has real spans for `Self`, `!`, `_` and `()` (the `Type` span
-  shape changes).
-
 ## Grammar
 
 - [~] Derive input: compared with syn 3.0.6 on 169,518 items that carry a
@@ -33,14 +24,16 @@ Two fixes are ready but change a public shape, so they are held back:
       items in blocks (`StmtKind::item()`), const and static initializers
       (`expr_ast()`), generic defaults, and the patterns of `let`, `for`, match
       arms and closures (`pattern()` and the like).
-- [ ] Not represented: `Expr::Group`, `Type::Group`, `Pat::Type` (only as a
-      parameter) and `Pat::Guard` (a guard is `pat::PatWithGuard`). Lifetime
-      and const arguments in `ty::PathSegment::args` are `Type` variants.
+- [x] Represented: `Expr::Group`, `Type::Group` and `Pat::Type`
+      (`PatKind::Type`).  Not represented: `Pat::Guard` (a guard is
+      `pat::PatWithGuard`). Lifetime and const arguments in
+      `ty::PathSegment::args` are `Type` variants.
 - [ ] Boundaries in generics, meta values and match-arm heads come from token
       scans; conditions end where the expression grammar ends. In a meta value,
       `X << 2, next` is ambiguous with a generic list.
-- [ ] Literal spelling: raw byte strings are emitted escaped, and a C string
-      with an interior NUL emits a `compile_error!` (deferred to 0.3.0).
+- [x] Literal spelling: byte and C strings keep their token, so raw byte
+      strings are emitted as written and a C string with an interior NUL is
+      not rewritten.
 - [x] The generics parser rejects bounds after a const parameter, as syn does.
 
 ## Ports
@@ -83,9 +76,9 @@ measure it with `just bench`.
       `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them, and
       `LitStr` keeps its token. `member` has `Index` and `Member`. miette-native
       and thiserror-native still have their own copies.
-- [~] A span over a whole field, as syn's `Spanned` gives: `Field::whole_span`.
-      It ends at the last token the AST keeps, so a closing `)`, `]` or `>` is
-      not covered.
+- [x] A span over a whole field, as syn's `Spanned` gives: `Field::whole_span`,
+      which covers the type's closing delimiters.  `Variant::whole_span` and
+      `DeriveInput::whole_span` do the same for their nodes.
 - [x] `Attribute::parse_args` reads any delimiter, as syn does.
 - [x] An error at the end of the input in the derive's own words:
       `SpanError::at_eof`.
@@ -101,10 +94,9 @@ measure it with `just bench`.
       gives the impl form.
 - [x] `AttrPath::is` matches a raw identifier by its name (`r#on_error` is
       `on_error`) without a downstream workaround.
-- [ ] `DeriveInput`, `Field` and `Variant` do not keep the closing delimiter,
-      so `new_spanned` cannot underline the whole item from the parsed node
-      alone; a downstream port keeps the source tokens in its context and falls
-      back to the last field or variant token (about 60 lines).
+- [x] `DeriveInput`, `Field` and `Variant` keep their closing delimiter as
+      `close_span`, so `whole_span` covers the whole node from the parsed node
+      alone.
 - [x] `Expr::span` of a compound expression is its first token's span, as
       syn's is.
 - [~] `Data` has `as_struct`/`as_enum`/`as_union`; its inherent `fields()`
@@ -113,7 +105,7 @@ measure it with `just bench`.
 - [ ] No `syn::File`, and `visit` does not descend into fn bodies;
       a downstream port's hygiene test scans tokens instead (about 147 lines).
 - [x] `Attribute` is `ParseQuote`.
-- [ ] `Type::Group` is not represented; one match arm is dropped (2 lines).
+- [x] `Type::Group` is represented.
 
 ## API
 
@@ -142,8 +134,7 @@ measure it with `just bench`.
 - [ ] Which of `value_or`, `item_or`, `parens_list` and the `attr-values`
       recogniser a second port uses; the rest belongs in args-native.
 - [ ] Fewer generic copies of the grammar helpers: args-native's add about 20 KB.
-- [ ] `Type::span` is the call site for `Self`, `!`, `_` and `()` (deferred to
-      0.3.0).
+- [x] `Type::span` is the first token's span for `Self`, `!`, `_` and `()`.
 - [x] No clippy warnings.
 
 ## Decisions
@@ -187,11 +178,11 @@ Variant counts. Equal counts do not mean equal coverage.
 
 | enum | syn | winnow-syn | notes |
 |---|---:|---:|---|
-| `Expr` | 40 | 40 | no `Group`, `Let`; ours adds `Labeled`, `Become` and `Attributed` |
+| `Expr` | 40 | 41 | no `Let`; ours adds `Labeled`, `Become` and `Attributed` |
 | `Item` | 16 | 15 | structs, enums and unions share `Derive`; ours adds `Macro2` |
-| `Pat` | 18 | 15 | no `Type`, `Const`, `Guard` |
-| `Type` | 15 | 20 | no `Group`; ours adds `SelfType`, `TraitFn`, `Lifetime`, `PreciseCapture` and others |
-| `Lit` | 9 | 9 | ours keeps decoded text, so the spelling can change |
+| `Pat` | 18 | 16 | no `Const`, `Guard` |
+| `Type` | 15 | 21 | ours adds `SelfType`, `TraitFn`, `Lifetime`, `PreciseCapture` and others |
+| `Lit` | 9 | 9 | ours keeps decoded text for most, and the token for byte and C strings |
 
 syn also has `parse_quote!`, `Punctuated`, lookahead, visitors and
 `syn::File`, and keeps every token and span. The native crate has
