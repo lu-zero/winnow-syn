@@ -214,3 +214,20 @@ owned-token closures, no needless stream copies). What is left:
       `DeferredTokenStream::evaluate_now` -> `ts_concat_trees`), not input
       decoding. A full flat migration (197 signatures, 234 `&mut Tokens`, 51
       `.stream()` sites, a breaking `Attribute::args`) is not worth it.
+
+### Measured at 0.3.0
+
+The saved bon family at `d14bf27` is the baseline: clean build -37.6% dev,
+-37.4% release, -58.9% optimized; expansion -10.6/-8.6/-1.3%; stripped dylib
+3114/2986/2410 KiB.  The emission batch after it (`b39edc1`, `96ccfc5`)
+measures another -0.99% of native instructions and has no saved full run yet.
+
+Re-run `RUSTUP_TOOLCHAIN=1.100.0 just cpus=96-127 bench bon` on the 0.3.0
+candidate and compare with that baseline.  For sub-1% deltas use
+`perf stat -e instructions:u` through `~/.local/bin/perf-node` (interleaved
+A/B, at least 4 runs): task-clock is load-sensitive and has produced false
+alarms before.
+
+Items to measure with the bump: the emission residual, the `Attribute`
+single-source rewrite, `Group` variants, closing-delimiter spans, and the
+generics/attribute API merges.
