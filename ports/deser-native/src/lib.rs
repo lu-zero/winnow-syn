@@ -11,7 +11,6 @@ pub(crate) mod enums;
 pub(crate) mod open_enum;
 pub(crate) mod ser;
 
-
 winnow_syn::impl_spanned!(deser_attrs::Name => |this| match this {
     deser_attrs::Name::Lit(_) => winnow_syn::Span::call_site(),
     deser_attrs::Name::Expr(e) => e.span(),

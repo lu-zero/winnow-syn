@@ -191,7 +191,6 @@ impl GenericTokens {
             helper_ty_args: self.helper_ty_args.clone(),
         }
     }
-
 }
 
 /// Whether an explicit bound attribute was written, even `bound()` with no

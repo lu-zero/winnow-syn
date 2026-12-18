@@ -51,7 +51,6 @@ impl NameValue {
     pub fn as_lit(&self) -> Option<&str> {
         self.value.as_lit()
     }
-
 }
 
 /// A variant name together with its source tokens.
@@ -61,8 +60,7 @@ pub struct VariantNameValue {
     pub tokens: TokenStream,
 }
 
-impl VariantNameValue {
-}
+impl VariantNameValue {}
 
 /// The arguments of `#[deser::open_enum(...)]`.
 #[derive(Debug, Clone)]

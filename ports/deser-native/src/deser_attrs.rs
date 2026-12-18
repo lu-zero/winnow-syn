@@ -40,8 +40,7 @@ pub enum Direction {
     Deserialize,
 }
 
-impl Direction {
-}
+impl Direction {}
 
 /// `name = value` sets both directions; `name(serialize = value,
 /// deserialize = value)` sets one of them.
@@ -60,8 +59,7 @@ impl<T> Default for Directional<T> {
     }
 }
 
-impl<T> Directional<T> {
-}
+impl<T> Directional<T> {}
 
 /// The eight `rename_all` styles of deser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,7 +233,6 @@ impl Name {
             _ => None,
         }
     }
-
 }
 
 #[derive(Debug, Clone)]
@@ -305,7 +302,6 @@ impl Diagnostics {
         }
         out
     }
-
 }
 
 /// Attributes after grammar parsing, with the values resolved for both
@@ -545,7 +541,6 @@ impl DeserAttrs {
     pub fn used(&self, name: &str) -> bool {
         self.seen.iter().any(|(seen, _)| seen == name)
     }
-
 }
 
 /// The entries of every `#[deser(...)]` attribute.
