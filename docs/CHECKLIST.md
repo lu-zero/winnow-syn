@@ -133,7 +133,8 @@ measure it with `just bench`.
 - [ ] One attribute API: `MetaItem`, `meta::NestedMeta` and `meta::Attr` overlap
       with the attribute grammars. A helper name given to
       `derive_input_with_helpers` is read as a meta list before the grammar.
-- [ ] One generics type: `Generics` and `GenericsExt` each lose something.
+- [x] One generics type: `Generics` keeps parameters, bounds, defaults, the
+      `where` clause and written tokens; `Bound` converts to and from `Type`.
 - [ ] One emission trait for every node; some only have `*_tokens` functions.
 - [ ] A `Parse` trait or plain parsers: try both on the same code first.
 - [ ] Which of `value_or`, `item_or`, `parens_list` and the `attr-values`

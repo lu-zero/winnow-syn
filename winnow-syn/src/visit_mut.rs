@@ -23,7 +23,7 @@ use crate::expr::{
     Block, ClosureParam, Cond, Expr, Label, MatchArm, Member, Stmt, StmtKind, StructField,
 };
 #[cfg(feature = "generics")]
-use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
+use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
     ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
@@ -251,6 +251,12 @@ pub trait VisitMut {
     #[cfg(feature = "types")]
     fn visit_bound_lifetimes_mut(&mut self, i: &mut [ForLifetime]) {
         visit_bound_lifetimes_mut(self, i);
+    }
+
+    /// See [`Visit::visit_bound`](crate::visit::Visit::visit_bound).
+    #[cfg(feature = "generics")]
+    fn visit_bound_mut(&mut self, i: &mut Bound) {
+        visit_bound_mut(self, i);
     }
 
     /// See [`Visit::visit_attribute`](crate::visit::Visit::visit_attribute).
@@ -878,7 +884,7 @@ pub fn visit_type_param_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut GenericPara
     }
     v.visit_ident_mut(ident);
     for bound in bounds {
-        v.visit_type_mut(bound);
+        v.visit_bound_mut(bound);
     }
 }
 
@@ -898,7 +904,7 @@ pub fn visit_lifetime_param_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Generic
     }
     v.visit_lifetime_mut(ident);
     for bound in bounds {
-        v.visit_type_mut(bound);
+        v.visit_bound_mut(bound);
     }
 }
 
@@ -931,7 +937,25 @@ pub fn visit_where_clause_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut WhereClau
 pub fn visit_where_predicate_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut WherePredicate) {
     v.visit_type_mut(&mut i.bounded);
     for bound in &mut i.bounds {
-        v.visit_type_mut(bound);
+        v.visit_bound_mut(bound);
+    }
+}
+
+#[cfg(feature = "generics")]
+/// The default body of [`VisitMut::visit_bound_mut`].
+pub fn visit_bound_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Bound) {
+    match i {
+        Bound::Lifetime(ident) => v.visit_lifetime_mut(ident),
+        Bound::Trait(ty) => v.visit_type_mut(ty),
+        Bound::Maybe { bound, .. } => v.visit_bound_mut(bound),
+        Bound::For {
+            lifetimes, bounds, ..
+        } => {
+            v.visit_bound_lifetimes_mut(lifetimes);
+            for bound in bounds {
+                v.visit_bound_mut(bound);
+            }
+        }
     }
 }
 

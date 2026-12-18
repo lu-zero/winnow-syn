@@ -101,16 +101,9 @@ impl ParseQuote for crate::generics::Generics {
 }
 
 #[cfg(feature = "generics")]
-impl ParseQuote for crate::generics::GenericsExt {
-    fn parse_quote(tokens: TokenStream) -> Result<Self> {
-        crate::generics::parse_generics_ext(tokens)
-    }
-}
-
-#[cfg(feature = "generics")]
 impl ParseQuote for Vec<crate::generics::Bound> {
     fn parse_quote(tokens: TokenStream) -> Result<Self> {
-        crate::generics::parse_bounds_ext(tokens)
+        crate::generics::parse_bounds(tokens)
     }
 }
 

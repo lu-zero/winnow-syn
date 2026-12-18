@@ -23,7 +23,7 @@ use crate::expr::{
     Block, ClosureParam, Cond, Expr, Label, MatchArm, Member, Stmt, StmtKind, StructField,
 };
 #[cfg(feature = "generics")]
-use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
+use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
     ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
@@ -249,6 +249,12 @@ pub trait Fold {
     #[cfg(feature = "types")]
     fn fold_bound_lifetimes(&mut self, i: Vec<ForLifetime>) -> Vec<ForLifetime> {
         fold_bound_lifetimes(self, i)
+    }
+
+    /// See [`Visit::visit_bound`](crate::visit::Visit::visit_bound).
+    #[cfg(feature = "generics")]
+    fn fold_bound(&mut self, i: Bound) -> Bound {
+        fold_bound(self, i)
     }
 
     /// See [`Visit::visit_attribute`](crate::visit::Visit::visit_attribute).
@@ -1156,7 +1162,7 @@ pub fn fold_type_param<V: Fold + ?Sized>(v: &mut V, i: GenericParam) -> GenericP
         } => GenericParam::Type {
             attrs: attrs.into_iter().map(|a| v.fold_attribute(a)).collect(),
             ident: v.fold_ident(ident),
-            bounds: bounds.into_iter().map(|b| v.fold_type(b)).collect(),
+            bounds: bounds.into_iter().map(|b| v.fold_bound(b)).collect(),
             default,
         },
         other @ (GenericParam::Lifetime { .. } | GenericParam::Const { .. }) => other,
@@ -1174,7 +1180,7 @@ pub fn fold_lifetime_param<V: Fold + ?Sized>(v: &mut V, i: GenericParam) -> Gene
         } => GenericParam::Lifetime {
             attrs: attrs.into_iter().map(|a| v.fold_attribute(a)).collect(),
             ident: v.fold_lifetime(ident),
-            bounds: bounds.into_iter().map(|b| v.fold_type(b)).collect(),
+            bounds: bounds.into_iter().map(|b| v.fold_bound(b)).collect(),
         },
         other @ (GenericParam::Type { .. } | GenericParam::Const { .. }) => other,
     }
@@ -1214,7 +1220,7 @@ pub fn fold_where_clause<V: Fold + ?Sized>(v: &mut V, mut i: WhereClause) -> Whe
 /// The default body of [`Fold::fold_where_predicate`].
 pub fn fold_where_predicate<V: Fold + ?Sized>(v: &mut V, mut i: WherePredicate) -> WherePredicate {
     i.bounded = v.fold_type(i.bounded);
-    i.bounds = i.bounds.into_iter().map(|b| v.fold_type(b)).collect();
+    i.bounds = i.bounds.into_iter().map(|b| v.fold_bound(b)).collect();
     i
 }
 
@@ -1237,6 +1243,28 @@ pub fn fold_bound_lifetimes<V: Fold + ?Sized>(v: &mut V, i: Vec<ForLifetime>) ->
             lifetime
         })
         .collect()
+}
+
+#[cfg(feature = "generics")]
+/// The default body of [`Fold::fold_bound`].
+pub fn fold_bound<V: Fold + ?Sized>(v: &mut V, i: Bound) -> Bound {
+    match i {
+        Bound::Lifetime(ident) => Bound::Lifetime(v.fold_lifetime(ident)),
+        Bound::Trait(ty) => Bound::Trait(v.fold_type(ty)),
+        Bound::Maybe { question, bound } => Bound::Maybe {
+            question,
+            bound: Box::new(v.fold_bound(*bound)),
+        },
+        Bound::For {
+            for_span,
+            lifetimes,
+            bounds,
+        } => Bound::For {
+            for_span,
+            lifetimes: v.fold_bound_lifetimes(lifetimes),
+            bounds: bounds.into_iter().map(|b| v.fold_bound(b)).collect(),
+        },
+    }
 }
 
 /// The default body of [`Fold::fold_attribute`].

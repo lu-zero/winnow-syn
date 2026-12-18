@@ -35,7 +35,7 @@ use crate::expr::{
     Block, ClosureParam, Cond, Expr, Label, MatchArm, Member, Stmt, StmtKind, StructField,
 };
 #[cfg(feature = "generics")]
-use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
+use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
     ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
@@ -267,6 +267,12 @@ pub trait Visit<'ast> {
     #[cfg(feature = "types")]
     fn visit_bound_lifetimes(&mut self, i: &'ast [ForLifetime]) {
         visit_bound_lifetimes(self, i);
+    }
+
+    /// One bound after `:`, `?` and `for<...>` included.
+    #[cfg(feature = "generics")]
+    fn visit_bound(&mut self, i: &'ast Bound) {
+        visit_bound(self, i);
     }
 
     // ---- attributes and meta ----
@@ -907,7 +913,7 @@ pub fn visit_type_param<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Gener
     }
     v.visit_ident(ident);
     for bound in bounds {
-        v.visit_type(bound);
+        v.visit_bound(bound);
     }
 }
 
@@ -927,7 +933,7 @@ pub fn visit_lifetime_param<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast G
     }
     v.visit_lifetime(ident);
     for bound in bounds {
-        v.visit_type(bound);
+        v.visit_bound(bound);
     }
 }
 
@@ -960,7 +966,25 @@ pub fn visit_where_clause<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Whe
 pub fn visit_where_predicate<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast WherePredicate) {
     v.visit_type(&i.bounded);
     for bound in &i.bounds {
-        v.visit_type(bound);
+        v.visit_bound(bound);
+    }
+}
+
+#[cfg(feature = "generics")]
+/// The default body of [`Visit::visit_bound`].
+pub fn visit_bound<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Bound) {
+    match i {
+        Bound::Lifetime(ident) => v.visit_lifetime(ident),
+        Bound::Trait(ty) => v.visit_type(ty),
+        Bound::Maybe { bound, .. } => v.visit_bound(bound),
+        Bound::For {
+            lifetimes, bounds, ..
+        } => {
+            v.visit_bound_lifetimes(lifetimes);
+            for bound in bounds {
+                v.visit_bound(bound);
+            }
+        }
     }
 }
 

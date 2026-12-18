@@ -116,7 +116,7 @@ impl VisitMut for AssignTypeParams<'_, '_> {
             .predicates
             .push(winnow_syn::generics::WherePredicate {
                 bounded: type_path,
-                bounds,
+                bounds: bounds.into_iter().map(Into::into).collect(),
             });
     }
 }

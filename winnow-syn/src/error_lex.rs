@@ -237,6 +237,32 @@ impl TokenSpans for crate::ty::ArrayLen {
     }
 }
 
+#[cfg(feature = "generics")]
+impl TokenSpans for crate::generics::Bound {
+    fn collect_token_spans(&self, out: &mut Vec<Span>) {
+        use crate::generics::Bound;
+        match self {
+            Bound::Lifetime(ident) => ident.collect_token_spans(out),
+            Bound::Trait(ty) => ty.collect_token_spans(out),
+            Bound::Maybe { question, bound } => {
+                out.push(*question);
+                bound.collect_token_spans(out);
+            }
+            Bound::For {
+                for_span,
+                lifetimes,
+                bounds,
+            } => {
+                out.push(*for_span);
+                lifetimes.collect_token_spans(out);
+                for bound in bounds {
+                    bound.collect_token_spans(out);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(feature = "types")]
 impl TokenSpans for crate::ty::ForLifetime {
     fn collect_token_spans(&self, out: &mut Vec<Span>) {

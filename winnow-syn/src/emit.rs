@@ -17,7 +17,7 @@ mod item;
 pub use item::item_tokens;
 
 #[cfg(feature = "generics")]
-use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
+use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 use crate::path::{GenericArg, GenericArgs, Path};
 use crate::ty::{BareFnArg, Type};
 use crate::*;
@@ -485,6 +485,13 @@ impl ToTokens for WherePredicate {
     }
 }
 
+#[cfg(feature = "generics")]
+impl ToTokens for Bound {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(self.tokens());
+    }
+}
+
 /// The lifetime names declared by `g`, which [`bound_tokens`] also recognises
 /// in bare paths.  `static` is always recognised, so it is not in the set.
 #[cfg(feature = "generics")]
@@ -564,12 +571,13 @@ pub(crate) fn where_predicate_tokens_with_into(
 
 /// Whether emitting this bound would end with the `;` the grammar keeps.
 #[cfg(feature = "generics")]
-fn ends_with_semi(ty: &Type) -> bool {
-    match ty {
-        Type::Opaque(tokens) => matches!(
+fn ends_with_semi(bound: &Bound) -> bool {
+    match bound {
+        Bound::Trait(Type::Opaque(tokens)) => matches!(
             tokens.clone().into_iter().last(),
             Some(TokenTree::Punct(p)) if p.as_char() == ';'
         ),
+        Bound::Maybe { bound, .. } => ends_with_semi(bound),
         _ => false,
     }
 }
@@ -582,7 +590,7 @@ fn predicate_body_into(pred: &WherePredicate, lifetimes: &HashSet<&Ident>, out: 
         if index > 0 {
             push_punct(out, '+');
         }
-        bound_tokens_into(bound, lifetimes, out);
+        out.extend(bound.tokens());
     }
 }
 
@@ -615,11 +623,7 @@ pub(crate) fn where_clause_into(
 }
 
 #[cfg(feature = "generics")]
-fn generic_param_tokens_into(
-    param: &GenericParam,
-    lifetimes: &HashSet<&Ident>,
-    out: &mut TokenStream,
-) {
+fn generic_param_tokens_into(param: &GenericParam, out: &mut TokenStream) {
     match param {
         GenericParam::Lifetime {
             attrs,
@@ -630,7 +634,7 @@ fn generic_param_tokens_into(
                 attr.to_tokens(out);
             }
             push_lifetime(out, ident);
-            bounds_into(bounds, lifetimes, out);
+            bounds_into(bounds, out);
         }
         GenericParam::Type {
             attrs,
@@ -642,7 +646,7 @@ fn generic_param_tokens_into(
                 attr.to_tokens(out);
             }
             out.extend(std::iter::once(TokenTree::Ident(ident.clone())));
-            bounds_into(bounds, lifetimes, out);
+            bounds_into(bounds, out);
             if let Some(default) = default {
                 push_punct(out, '=');
                 out.extend(default.clone());
@@ -671,7 +675,7 @@ fn generic_param_tokens_into(
 
 /// Appends `: bound + bound`, or nothing without bounds.
 #[cfg(feature = "generics")]
-fn bounds_into(bounds: &[Type], lifetimes: &HashSet<&Ident>, out: &mut TokenStream) {
+fn bounds_into(bounds: &[Bound], out: &mut TokenStream) {
     if bounds.is_empty() {
         return;
     }
@@ -680,7 +684,7 @@ fn bounds_into(bounds: &[Type], lifetimes: &HashSet<&Ident>, out: &mut TokenStre
         if index > 0 {
             push_punct(out, '+');
         }
-        bound_tokens_into(bound, lifetimes, out);
+        out.extend(bound.tokens());
     }
 }
 
@@ -716,7 +720,7 @@ pub(crate) fn generics_declaration_into(g: &Generics, out: &mut TokenStream) {
             if index > 0 {
                 push_punct(out, ',');
             }
-            generic_param_tokens_into(param, &lifetimes, out);
+            generic_param_tokens_into(param, out);
         }
         push_punct(out, '>');
     }
@@ -737,7 +741,7 @@ impl ToTokens for Generics {
 #[cfg(feature = "generics")]
 impl ToTokens for GenericParam {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        generic_param_tokens_into(self, &HashSet::new(), tokens);
+        generic_param_tokens_into(self, tokens);
     }
 }
 
@@ -802,7 +806,7 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
                     attr.to_tokens(&mut decl_params);
                 }
                 push_lifetime(&mut decl_params, ident);
-                bounds_into(bounds, &lifetimes, &mut decl_params);
+                bounds_into(bounds, &mut decl_params);
                 push_lifetime(&mut ty_args, ident);
             }
             GenericParam::Type {
@@ -815,7 +819,7 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
                     attr.to_tokens(&mut decl_params);
                 }
                 decl_params.extend(std::iter::once(TokenTree::Ident(ident.clone())));
-                bounds_into(bounds, &lifetimes, &mut decl_params);
+                bounds_into(bounds, &mut decl_params);
                 ty_args.extend(std::iter::once(TokenTree::Ident(ident.clone())));
             }
             GenericParam::Const {
@@ -1117,7 +1121,7 @@ mod tests {
                 GenericParam::Lifetime {
                     attrs: Vec::new(),
                     ident: Ident::new("a", Span::call_site()),
-                    bounds: vec![Type::Lifetime(Ident::new("b", Span::call_site()))],
+                    bounds: vec![Bound::Lifetime(Ident::new("b", Span::call_site()))],
                 },
             ],
             where_clause: None,
@@ -1145,7 +1149,7 @@ mod tests {
         let crate::generics::GenericParam::Type { bounds, .. } = &g.params[1] else {
             panic!("expected type parameter")
         };
-        assert_eq!(type_tokens(&bounds[0]).to_string(), "'static");
+        assert_eq!(bounds[0].tokens().to_string(), "'static");
 
         let (impl_generics, ty_generics, where_clause) = generics_for_impl(&g);
         assert_eq!(

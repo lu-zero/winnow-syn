@@ -237,9 +237,12 @@ fn assert_impl_header(source: &str, where_clause: &str) {
         quote::quote! { impl #params T for S #args #predicates {} },
     );
     if where_clause.is_empty() {
+        // Through syn, so a written bound's original spacing does not matter.
+        let ours = syn::parse2::<syn::Generics>(params.clone()).unwrap();
+        let theirs = syn::parse2::<syn::Generics>(want_params.to_token_stream()).unwrap();
         assert_eq!(
-            params.to_string(),
-            want_params.to_token_stream().to_string()
+            ours.to_token_stream().to_string(),
+            theirs.to_token_stream().to_string()
         );
     }
 }
