@@ -450,13 +450,13 @@ impl std::hash::Hash for Type {
 /// `bounded: bounds`.  A bare path that names a lifetime is only one with [`where_predicate_tokens_with`].
 #[cfg(feature = "generics")]
 pub fn where_predicate_tokens(pred: &WherePredicate) -> TokenStream {
-    where_predicate_tokens_with(pred, &lifetime_names(None))
+    where_predicate_tokens_with(pred, static_lifetime_names())
 }
 
 #[cfg(feature = "generics")]
 impl ToTokens for WherePredicate {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        where_predicate_tokens_with_into(self, &lifetime_names(None), tokens);
+        where_predicate_tokens_with_into(self, static_lifetime_names(), tokens);
     }
 }
 
@@ -472,6 +472,13 @@ pub fn lifetime_names(g: Option<&Generics>) -> HashSet<String> {
         }
     }
     out
+}
+
+/// [`lifetime_names`] without a [`Generics`] to look at, built once.
+#[cfg(feature = "generics")]
+fn static_lifetime_names() -> &'static HashSet<String> {
+    static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| HashSet::from(["static".to_string()]))
 }
 
 /// Render a bound.  A bare path named like one of `lifetimes` is rendered as a
@@ -693,14 +700,14 @@ impl ToTokens for Generics {
 #[cfg(feature = "generics")]
 impl ToTokens for GenericParam {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        generic_param_tokens_into(self, &lifetime_names(None), tokens);
+        generic_param_tokens_into(self, static_lifetime_names(), tokens);
     }
 }
 
 #[cfg(feature = "generics")]
 impl ToTokens for WhereClause {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        where_clause_into(&self.predicates, &lifetime_names(None), tokens);
+        where_clause_into(&self.predicates, static_lifetime_names(), tokens);
     }
 }
 
