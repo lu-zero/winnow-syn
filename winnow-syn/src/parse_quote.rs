@@ -184,6 +184,13 @@ impl ParseQuote for Vec<crate::item::Item> {
     }
 }
 
+#[cfg(feature = "attrs")]
+impl ParseQuote for crate::attrs::Attribute {
+    fn parse_quote(tokens: TokenStream) -> Result<Self> {
+        crate::attrs::parse_attribute(tokens)
+    }
+}
+
 #[cfg(feature = "meta")]
 impl ParseQuote for Vec<crate::meta::Attr> {
     fn parse_quote(tokens: TokenStream) -> Result<Self> {
@@ -227,6 +234,18 @@ mod tests {
         assert!(parse_str::<crate::Ident>("name more").is_err());
         assert!(parse_str::<()>("").is_ok());
         assert!(parse_str::<()>("more").is_err());
+    }
+
+    #[cfg(feature = "attrs")]
+    #[test]
+    fn an_attribute_parses_quote() {
+        use crate::attrs::Attribute;
+        let attr: Attribute = parse_quote!(#[serde(rename = "x")]);
+        assert_eq!(attr.path, "serde");
+        let name = "renamed";
+        let attr: Attribute = parse_quote!(#[doc = #name]);
+        assert_eq!(attr.doc_text().as_deref(), Some("renamed"));
+        assert!(parse_str::<Attribute>("struct S;").is_err());
     }
 
     #[cfg(feature = "types")]
