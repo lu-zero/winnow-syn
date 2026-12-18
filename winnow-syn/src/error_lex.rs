@@ -18,7 +18,8 @@ use crate::{Group, Ident, Literal, Span, TokenStream, TokenTree};
 /// `cfg!(feature = "span-locations")` on the `proc-macro2` side and needs no
 /// build script in this crate.
 pub fn locations_available() -> bool {
-    debug_span_key(Span::call_site()).contains("bytes(")
+    let key = debug_span_key(Span::call_site());
+    key.as_bytes().windows(6).any(|window| window == b"bytes(")
 }
 
 /// The plain debug key used by the historical [`crate::error::span_key`].

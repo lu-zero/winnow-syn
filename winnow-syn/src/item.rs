@@ -673,13 +673,34 @@ fn tokens_to_stream(tokens: &[TokenTree]) -> TokenStream {
     out
 }
 
-/// First top-level token matching `pred`; angle brackets and groups are
+/// What [`top_pos`] looks for at the top level.
+#[derive(Clone, Copy)]
+enum Top {
+    /// A `;` or a brace group: the end of an item's head.
+    End,
+    Where,
+    For,
+    Eq,
+}
+
+impl Top {
+    fn matches(self, tt: &TokenTree) -> bool {
+        match self {
+            Top::End => is_punct(Some(tt), ';') || is_brace(Some(tt)),
+            Top::Where => is_kw(Some(tt), "where"),
+            Top::For => is_kw(Some(tt), "for"),
+            Top::Eq => is_punct(Some(tt), '='),
+        }
+    }
+}
+
+/// First top-level token matching `what`; angle brackets and groups are
 /// skipped so generic arguments do not hide separators.
-fn top_pos(tokens: &[TokenTree], pred: impl Fn(&TokenTree) -> bool) -> Option<usize> {
+fn top_pos(tokens: &[TokenTree], what: Top) -> Option<usize> {
     let mut angles = Angles::default();
     for (i, tt) in tokens.iter().enumerate() {
         angles.step(tt);
-        if angles.depth == 0 && pred(tt) {
+        if angles.depth == 0 && what.matches(tt) {
             return Some(i);
         }
     }
@@ -693,7 +714,7 @@ fn semi_pos(tokens: &[TokenTree]) -> Option<usize> {
 
 /// End of an item whose body is a brace group or a semicolon.
 fn body_end(tokens: &[TokenTree]) -> usize {
-    top_pos(tokens, |tt| is_punct(Some(tt), ';') || is_brace(Some(tt))).unwrap_or(tokens.len())
+    top_pos(tokens, Top::End).unwrap_or(tokens.len())
 }
 
 /// End of a verbatim item: its terminator, and a `;` after a brace body.
@@ -751,7 +772,7 @@ fn angle_generics(input: &mut Tokens<'_>) -> Result<Generics> {
 
 /// Parse a trailing `where …` out of an item head.
 fn where_from(head: &[TokenTree]) -> Result<Option<WhereClause>> {
-    let Some(w) = top_pos(head, |tt| is_kw(Some(tt), "where")) else {
+    let Some(w) = top_pos(head, Top::Where) else {
         return Ok(None);
     };
     let mut sub = Tokens::new(&head[w + 1..]);
@@ -1336,7 +1357,7 @@ fn parse_trait(input: &mut Tokens<'_>) -> Result<ItemKind> {
     if unsafety.is_none() && auto.is_none() && eat_punct(input, '=') {
         let end = body_end(input);
         let head = &input.peek_finish()[..end];
-        let w = top_pos(head, |tt| is_kw(Some(tt), "where")).unwrap_or(head.len());
+        let w = top_pos(head, Top::Where).unwrap_or(head.len());
         let mut list = Tokens::new(&head[..w]);
         let bounds = if list.is_empty() {
             Vec::new()
@@ -1394,10 +1415,10 @@ fn parse_impl(input: &mut Tokens<'_>) -> Result<ImplItem> {
     negative = negative.or_else(|| bang(&mut head));
     // The `for` of `F: for<'a> Fn(&'a T)` in the `where` clause does not separate a trait.
     let rest = head.peek_finish();
-    let w = top_pos(rest, |tt| is_kw(Some(tt), "where")).unwrap_or(rest.len());
+    let w = top_pos(rest, Top::Where).unwrap_or(rest.len());
     let where_clause = where_from(&rest[w..])?;
     let head = &rest[..w];
-    let (trait_, self_ty) = if let Some(pos) = top_pos(head, |tt| is_kw(Some(tt), "for")) {
+    let (trait_, self_ty) = if let Some(pos) = top_pos(head, Top::For) {
         let mut trait_sub = Tokens::new(&head[..pos]);
         let mut self_sub = Tokens::new(&head[pos + 1..]);
         (Some(ty_tokens(&mut trait_sub)?), ty_tokens(&mut self_sub)?)
@@ -1434,7 +1455,7 @@ fn parse_type_alias(input: &mut Tokens<'_>, in_impl: bool) -> Result<TypeItem> {
     let end =
         semi_pos(input).ok_or_else(|| SpanError::at(&input.peek_finish()[input.len()..], "`;`"))?;
     let head = &input.peek_finish()[..end];
-    let eq = top_pos(head, |tt| is_punct(Some(tt), '='));
+    let eq = top_pos(head, Top::Eq);
     let alias_ty = match eq {
         Some(e) => {
             let mut sub = Tokens::new(&head[e + 1..]);
@@ -1446,7 +1467,7 @@ fn parse_type_alias(input: &mut Tokens<'_>, in_impl: bool) -> Result<TypeItem> {
         }
         None => None,
     };
-    let written_where = top_pos(head, |tt| is_kw(Some(tt), "where"));
+    let written_where = top_pos(head, Top::Where);
     let late_where = match (eq, written_where) {
         (Some(e), Some(w)) => w > e,
         (Some(_), None) => in_impl && moved,
@@ -1472,7 +1493,7 @@ fn typed_value(input: &mut Tokens<'_>) -> Result<(Type, Option<TokenStream>)> {
     let end =
         semi_pos(input).ok_or_else(|| SpanError::at(&input.peek_finish()[input.len()..], "`;`"))?;
     let head = &input.peek_finish()[..end];
-    let eq = top_pos(head, |tt| is_punct(Some(tt), '=')).unwrap_or(end);
+    let eq = top_pos(head, Top::Eq).unwrap_or(end);
     let mut type_sub = Tokens::new(&head[..eq]);
     let ty = ty_tokens(&mut type_sub)?;
     if !type_sub.is_empty() {

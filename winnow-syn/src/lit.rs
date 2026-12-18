@@ -10,56 +10,62 @@ use crate::TokenStream;
 /// and `\u{...}`.  Unknown or malformed escapes are preserved verbatim, so
 /// callers can still see the original spelling.
 pub fn unescape(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::new();
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
+    while i < bytes.len() {
+        let b = bytes[i];
         i += 1;
         // rustc reads a CRLF line ending as `\n`.
-        if c == '\r' && chars.get(i) == Some(&'\n') {
+        if b == b'\r' && bytes.get(i) == Some(&b'\n') {
             continue;
         }
-        if c != '\\' {
-            out.push(c);
+        if b != b'\\' {
+            // Copy the run of ordinary bytes. It ends on an ASCII byte, so it
+            // holds whole characters.
+            let start = i - 1;
+            while i < bytes.len() && bytes[i] != b'\\' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            out.push_str(&body[start..i]);
             continue;
         }
-        let Some(next) = chars.get(i).copied() else {
+        let Some(&next) = bytes.get(i) else {
             out.push('\\');
             break;
         };
         match next {
-            'n' => {
+            b'n' => {
                 out.push('\n');
                 i += 1;
             }
-            'r' => {
+            b'r' => {
                 out.push('\r');
                 i += 1;
             }
-            't' => {
+            b't' => {
                 out.push('\t');
                 i += 1;
             }
-            '0' => {
+            b'0' => {
                 out.push('\0');
                 i += 1;
             }
-            '\\' => {
+            b'\\' => {
                 out.push('\\');
                 i += 1;
             }
-            '"' => {
+            b'"' => {
                 out.push('"');
                 i += 1;
             }
-            '\'' => {
+            b'\'' => {
                 out.push('\'');
                 i += 1;
             }
-            'x' => {
-                let hi = chars.get(i + 1).and_then(|c| c.to_digit(16));
-                let lo = chars.get(i + 2).and_then(|c| c.to_digit(16));
+            b'x' => {
+                let hi = bytes.get(i + 1).and_then(|b| (*b as char).to_digit(16));
+                let lo = bytes.get(i + 2).and_then(|b| (*b as char).to_digit(16));
                 if let (Some(hi), Some(lo)) = (hi, lo) {
                     let value = hi * 16 + lo;
                     out.push(char::from_u32(value).unwrap_or('\u{FFFD}'));
@@ -69,14 +75,14 @@ pub fn unescape(body: &str) -> String {
                     out.push('\\');
                 }
             }
-            'u' => {
+            b'u' => {
                 let mut decoded = None;
-                if chars.get(i + 1) == Some(&'{') {
+                if bytes.get(i + 1) == Some(&b'{') {
                     let mut j = i + 2;
                     let mut value = 0u32;
                     let mut digits = 0;
-                    while j < chars.len() && chars[j] != '}' && digits < 6 {
-                        match chars[j].to_digit(16) {
+                    while j < bytes.len() && bytes[j] != b'}' && digits < 6 {
+                        match (bytes[j] as char).to_digit(16) {
                             Some(digit) => {
                                 value = value * 16 + digit;
                                 digits += 1;
@@ -85,7 +91,7 @@ pub fn unescape(body: &str) -> String {
                             None => break,
                         }
                     }
-                    if digits > 0 && chars.get(j) == Some(&'}') {
+                    if digits > 0 && bytes.get(j) == Some(&b'}') {
                         decoded = char::from_u32(value).map(|ch| (ch, j + 1));
                     }
                 }
@@ -99,15 +105,15 @@ pub fn unescape(body: &str) -> String {
                 }
             }
             // A line continuation also swallows the next line's indentation.
-            '\n' | '\r' => {
-                while matches!(chars.get(i), Some(' ' | '\t' | '\n' | '\r')) {
+            b'\n' | b'\r' => {
+                while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
                     i += 1;
                 }
             }
-            other => {
+            _ => {
+                // Unknown escape: keep the `\`, and let the next iteration
+                // copy the character.
                 out.push('\\');
-                out.push(other);
-                i += 1;
             }
         }
     }
@@ -123,9 +129,13 @@ pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
 
 pub(crate) fn unquote_text(raw: &str) -> Option<SharedStr> {
     if let Some(rest) = raw.strip_prefix('r') {
-        let hashes = rest.chars().take_while(|c| *c == '#').count();
-        let suffix = format!("\"{}", "#".repeat(hashes));
-        let value = rest[hashes..].strip_prefix('"')?.strip_suffix(&suffix)?;
+        let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+        let inner = rest[hashes..].strip_prefix('"')?;
+        let trailing = inner.bytes().rev().take_while(|&b| b == b'#').count();
+        if trailing != hashes {
+            return None;
+        }
+        let value = inner[..inner.len() - hashes].strip_suffix('"')?;
         return Some(SharedStr::Owned(value.to_string()));
     }
     let body = raw.strip_prefix('"')?.strip_suffix('"')?;
@@ -142,16 +152,21 @@ pub(crate) fn split_int(text: &str) -> Option<(String, &str)> {
         Some("0b") => (2, &text[2..]),
         _ => (10, text),
     };
-    let end = rest
-        .find(|c: char| c != '_' && !c.is_digit(radix))
-        .unwrap_or(rest.len());
+    let bytes = rest.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && (bytes[end] == b'_' || (bytes[end] as char).is_digit(radix)) {
+        end += 1;
+    }
     let (digits, suffix) = rest.split_at(end);
-    if !digits.contains(|c: char| c != '_') || is_float(radix, suffix) {
+    if !digits.bytes().any(|b| b != b'_') || is_float(radix, suffix) {
         return None;
     }
     let value = match small_base10(digits, radix) {
         Some(value) => value.to_string(),
-        None => to_base10(digits.chars().filter_map(|c| c.to_digit(radix)), radix),
+        None => to_base10(
+            digits.bytes().filter_map(|b| (b as char).to_digit(radix)),
+            radix,
+        ),
     };
     Some((value, suffix))
 }
@@ -161,22 +176,27 @@ fn is_float(radix: u32, suffix: &str) -> bool {
     if suffix.starts_with('.') || suffix == "f32" || suffix == "f64" {
         return true;
     }
-    if radix != 10 || !suffix.starts_with(['e', 'E']) {
+    let bytes = suffix.as_bytes();
+    if radix != 10 || !matches!(bytes.first(), Some(b'e' | b'E')) {
         return false;
     }
-    let exponent = suffix[1..].strip_prefix(['+', '-']).unwrap_or(&suffix[1..]);
-    exponent
-        .trim_start_matches('_')
-        .starts_with(|c: char| c.is_ascii_digit())
+    let after = &bytes[1..];
+    let sign = usize::from(matches!(after.first(), Some(b'+' | b'-')));
+    let exponent = &after[sign..];
+    let mut start = 0;
+    while exponent.get(start) == Some(&b'_') {
+        start += 1;
+    }
+    matches!(exponent.get(start), Some(b) if b.is_ascii_digit())
 }
 
 /// The value of `digits`, while it fits in a `u64`.
 fn small_base10(digits: &str, radix: u32) -> Option<u64> {
     let mut value: u64 = 0;
-    for c in digits.chars().filter(|&c| c != '_') {
+    for b in digits.bytes().filter(|&b| b != b'_') {
         value = value
             .checked_mul(radix as u64)?
-            .checked_add(c.to_digit(radix)? as u64)?;
+            .checked_add((b as char).to_digit(radix)? as u64)?;
     }
     Some(value)
 }

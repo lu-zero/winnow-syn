@@ -6,7 +6,6 @@ use proc_macro2::{Punct, TokenStream};
 use winnow::error::ModalError;
 use winnow::prelude::*;
 use winnow::stream::{Stream, TokenSlice};
-use winnow::token::any;
 
 use crate::Input;
 use crate::{token_vec, Delimiter, Group, Ident, Result, Span, SpanError, TokenTree};
@@ -20,11 +19,14 @@ pub struct P(pub char);
 
 impl<'t> Parser<Tokens<'t>, &'t Punct, SpanError> for P {
     fn parse_next(&mut self, input: &mut Tokens<'t>) -> Result<&'t Punct> {
-        any.verify_map(|token: &'t TokenTree| match token {
-            TokenTree::Punct(punct) if punct.as_char() == self.0 => Some(punct),
-            _ => None,
-        })
-        .parse_next(input)
+        let Some(TokenTree::Punct(punct)) = input.peek_token() else {
+            return Err(SpanError::at(input, "token"));
+        };
+        if punct.as_char() != self.0 {
+            return Err(SpanError::at(input, "token"));
+        }
+        input.next_token();
+        Ok(punct)
     }
 }
 
@@ -76,42 +78,48 @@ pub(crate) fn eat_path_sep(input: &mut Tokens<'_>) -> bool {
 }
 
 pub(crate) fn ident<'t>(input: &mut Tokens<'t>) -> Result<&'t Ident> {
-    any.verify_map(|token: &'t TokenTree| match token {
-        TokenTree::Ident(ident) => Some(ident),
-        _ => None,
-    })
-    .parse_next(input)
+    let Some(TokenTree::Ident(ident)) = input.peek_token() else {
+        return Err(SpanError::at(input, "token"));
+    };
+    input.next_token();
+    Ok(ident)
 }
 
 /// A literal, as [`crate::literal`] but borrowing the token.
 #[cfg(feature = "expr")]
 pub(crate) fn literal<'t>(input: &mut Tokens<'t>) -> Result<&'t Literal> {
-    any.verify_map(|token: &'t TokenTree| match token {
-        TokenTree::Literal(literal) => Some(literal),
-        _ => None,
-    })
-    .parse_next(input)
+    let Some(TokenTree::Literal(literal)) = input.peek_token() else {
+        return Err(SpanError::at(input, "token"));
+    };
+    input.next_token();
+    Ok(literal)
 }
 
 /// A keyword identifier, as [`crate::keyword`] but borrowing the token.
 #[cfg(feature = "types")]
 pub(crate) fn keyword<'t>(kw: &'static str) -> impl Parser<Tokens<'t>, &'t Ident, SpanError> {
     move |input: &mut Tokens<'t>| {
-        any.verify_map(move |token: &'t TokenTree| match token {
-            TokenTree::Ident(ident) if ident == kw => Some(ident),
-            _ => None,
-        })
-        .parse_next(input)
+        let Some(TokenTree::Ident(ident)) = input.peek_token() else {
+            return Err(SpanError::at(input, "token"));
+        };
+        if ident != kw {
+            return Err(SpanError::at(input, "token"));
+        }
+        input.next_token();
+        Ok(ident)
     }
 }
 
 pub(crate) fn group<'t>(delimiter: Delimiter) -> impl Parser<Tokens<'t>, &'t Group, SpanError> {
     move |input: &mut Tokens<'t>| {
-        any.verify_map(|token: &'t TokenTree| match token {
-            TokenTree::Group(group) if group.delimiter() == delimiter => Some(group),
-            _ => None,
-        })
-        .parse_next(input)
+        let Some(TokenTree::Group(group)) = input.peek_token() else {
+            return Err(SpanError::at(input, "token"));
+        };
+        if group.delimiter() != delimiter {
+            return Err(SpanError::at(input, "token"));
+        }
+        input.next_token();
+        Ok(group)
     }
 }
 
@@ -191,8 +199,13 @@ pub(crate) fn with_tokens<'t, T>(
 ) -> T {
     let mut tokens = Tokens::new(input);
     let out = parser(&mut tokens);
-    *input = tokens.peek_finish();
+    finish_tokens(input, &tokens);
     out
+}
+
+/// Advances `input` past what was read from it, leaving the unread tokens.
+fn finish_tokens<'t>(input: &mut Input<'t>, tokens: &Tokens<'t>) {
+    *input = tokens.peek_finish();
 }
 
 /// Runs a parser of borrowed tokens for a caller that still has an [`Input`].
@@ -311,10 +324,18 @@ pub fn from_input<'t, T>(
     move |input: &mut Tokens<'t>| {
         let remaining: Input<'t> = input.peek_finish();
         let mut slice = remaining;
-        let out = parser.parse_next(&mut slice)?;
-        input.next_slice(remaining.len() - slice.len());
+        let out = match parser.parse_next(&mut slice) {
+            Ok(out) => out,
+            Err(error) => return Err(error),
+        };
+        advance_tokens(input, remaining.len() - slice.len());
         Ok(out)
     }
+}
+
+/// Skips `count` tokens, which the caller has already matched.
+fn advance_tokens(input: &mut Tokens<'_>, count: usize) {
+    input.next_slice(count);
 }
 
 /// Folds every match of `rule` into an accumulator, skipping the rest.

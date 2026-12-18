@@ -554,22 +554,31 @@ pub(crate) fn group_with_tokens<'t, O>(
     mut inner: impl FnMut(&mut Tokens<'_>) -> Result<O>,
 ) -> impl FnMut(&mut Tokens<'t>) -> Result<O> {
     move |input: &mut Tokens<'t>| {
-        let group = match input.peek_token() {
-            Some(TokenTree::Group(group)) if group.delimiter() == delim => {
-                input.next_token();
-                group
-            }
-            _ => return Err(SpanError::at(input, "token")),
-        };
-        let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
-        let tokens = flatten_invisible_owned(tokens);
+        let tokens = take_group(input, delim)?;
         let mut sub = Tokens::new(&tokens);
-        let out = inner(&mut sub)?;
+        let out = match inner(&mut sub) {
+            Ok(out) => out,
+            Err(error) => return Err(error),
+        };
         if !sub.is_empty() {
             return Err(SpanError::at(&sub, "end of group"));
         }
         Ok(out)
     }
+}
+
+/// The flattened contents of the next group, if it has `delim`.
+#[cfg(feature = "types")]
+fn take_group(input: &mut Tokens<'_>, delim: Delimiter) -> Result<Vec<TokenTree>> {
+    let group = match input.peek_token() {
+        Some(TokenTree::Group(group)) if group.delimiter() == delim => {
+            input.next_token();
+            group
+        }
+        _ => return Err(SpanError::at(input, "token")),
+    };
+    let tokens: Vec<TokenTree> = group.stream().into_iter().collect();
+    Ok(flatten_invisible_owned(tokens))
 }
 
 /// Angle-bracket depth for scans over type-like tokens.  The `>` of `->` closes
@@ -765,7 +774,7 @@ fn has_invisible_slice(tokens: &[TokenTree]) -> bool {
 
 /// Flattens `tokens`, and says whether an invisible group was spliced.
 fn flatten_invisible_stream(tokens: TokenStream) -> (TokenStream, bool) {
-    let mut out = TokenStream::new();
+    let mut out = Vec::new();
     let mut changed = false;
     let mut tokens = tokens.into_iter().peekable();
     while let Some(token) = tokens.next() {
@@ -776,10 +785,12 @@ fn flatten_invisible_stream(tokens: TokenStream) -> (TokenStream, bool) {
                 changed = true;
             }
             TokenTree::Punct(punct) if punct.as_char() == '#' => {
-                out.extend([TokenTree::Punct(punct)]);
+                out.push(TokenTree::Punct(punct));
                 // `#![...]` inner attributes have a `!` before the group.
                 if matches!(tokens.peek(), Some(TokenTree::Punct(bang)) if bang.as_char() == '!') {
-                    out.extend(tokens.next());
+                    if let Some(bang) = tokens.next() {
+                        out.push(bang);
+                    }
                 }
                 // Invisible groups may sit between `#` and the attribute.
                 while matches!(tokens.peek(), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::None)
@@ -792,27 +803,27 @@ fn flatten_invisible_stream(tokens: TokenStream) -> (TokenStream, bool) {
                 }
                 // The attribute itself is opaque: keep it verbatim.
                 if let Some(attribute) = tokens.next() {
-                    out.extend([attribute]);
+                    out.push(attribute);
                 }
             }
             TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => {
-                out.extend([TokenTree::Group(group)]);
+                out.push(TokenTree::Group(group));
             }
             TokenTree::Group(group) => {
                 let (inner, inner_changed) = flatten_invisible_stream(group.stream());
                 if inner_changed {
                     let mut flattened = Group::new(group.delimiter(), inner);
                     flattened.set_span(group.span());
-                    out.extend([TokenTree::Group(flattened)]);
+                    out.push(TokenTree::Group(flattened));
                     changed = true;
                 } else {
-                    out.extend([TokenTree::Group(group)]);
+                    out.push(TokenTree::Group(group));
                 }
             }
-            other => out.extend([other]),
+            other => out.push(other),
         }
     }
-    (out, changed)
+    (out.into_iter().collect(), changed)
 }
 
 /// Convenience: parse a `TokenStream` with any function parser.

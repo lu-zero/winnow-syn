@@ -9,7 +9,6 @@ use quote::ToTokens;
 use winnow::combinator::{cut_err, preceded};
 use winnow::prelude::*;
 use winnow::stream::Stream;
-use winnow::token::any;
 
 use crate::lit::unescape;
 use crate::tokens::{eat_path_sep, ident as token_ident, inside, Tokens, P};
@@ -184,22 +183,22 @@ impl ToTokens for LitStr {
 
 /// A string literal, keeping its token, suffix and span.
 pub fn lit_str_token(input: &mut Tokens<'_>) -> Result<LitStr> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(literal) => {
-            let text = literal.to_string();
-            let suffix = quoted_suffix(&text);
-            let value = crate::lit::unquote_text(&text[..text.len() - suffix.len()])?;
-            Some(LitStr {
-                token: literal.clone(),
-                value,
-                suffix: SharedStr::Owned(suffix.to_owned()),
-                span: literal.span(),
-            })
-        }
-        _ => None,
-    })
-    .context("a string")
-    .parse_next(input)
+    let Some(TokenTree::Literal(literal)) = input.first() else {
+        return Err(SpanError::at(input, "a string"));
+    };
+    let text = literal.to_string();
+    let suffix = quoted_suffix(&text);
+    let Some(value) = crate::lit::unquote_text(&text[..text.len() - suffix.len()]) else {
+        return Err(SpanError::at(input, "a string"));
+    };
+    let lit = LitStr {
+        token: literal.clone(),
+        value,
+        suffix: SharedStr::Owned(suffix.to_owned()),
+        span: literal.span(),
+    };
+    input.next_token();
+    Ok(lit)
 }
 
 /// A string literal, raw or not, unescaped.
@@ -223,89 +222,49 @@ pub fn brackets<'t, T>(
 
 /// An identifier, keywords and `_` included.
 pub fn any_ident(input: &mut Tokens<'_>) -> Result<Ident> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Ident(ident) => Some(ident.clone()),
-        _ => None,
-    })
-    .context("an identifier")
-    .parse_next(input)
+    let Some(TokenTree::Ident(ident)) = input.first() else {
+        return Err(SpanError::at(input, "an identifier"));
+    };
+    let ident = ident.clone();
+    input.next_token();
+    Ok(ident)
 }
 
 /// An identifier that is not a keyword.
 pub fn ident(input: &mut Tokens<'_>) -> Result<Ident> {
-    any_ident
-        .verify(|ident: &Ident| !is_keyword(&ident.to_string()))
-        .context("an identifier")
-        .parse_next(input)
+    let Some(TokenTree::Ident(ident)) = input.first() else {
+        return Err(SpanError::at(input, "an identifier"));
+    };
+    if is_keyword(&ident.to_string()) {
+        return Err(SpanError::at(input, "an identifier"));
+    }
+    let ident = ident.clone();
+    input.next_token();
+    Ok(ident)
 }
 
 /// The strict and reserved keywords, and `_`.
 fn is_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "_" | "abstract"
-            | "as"
-            | "async"
-            | "await"
-            | "become"
-            | "box"
-            | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "do"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "final"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "macro"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "override"
-            | "priv"
-            | "pub"
-            | "ref"
-            | "return"
-            | "Self"
-            | "self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "try"
-            | "type"
-            | "typeof"
-            | "unsafe"
-            | "unsized"
-            | "use"
-            | "virtual"
-            | "where"
-            | "while"
-            | "yield"
-    )
+    // Sorted: one binary search instead of a comparison per keyword.
+    const KEYWORDS: &[&str] = &[
+        "Self", "_", "abstract", "as", "async", "await", "become", "box", "break", "const",
+        "continue", "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for",
+        "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override",
+        "priv", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true",
+        "try", "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+    ];
+    KEYWORDS.binary_search(&name).is_ok()
 }
 
 /// `true` or `false`.
 pub fn lit_bool(input: &mut Tokens<'_>) -> Result<bool> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Ident(word) if crate::ident_is(word, "true") => Some(true),
-        TokenTree::Ident(word) if crate::ident_is(word, "false") => Some(false),
-        _ => None,
-    })
-    .context("`true` or `false`")
-    .parse_next(input)
+    let value = match input.first() {
+        Some(TokenTree::Ident(word)) if crate::ident_is(word, "true") => true,
+        Some(TokenTree::Ident(word)) if crate::ident_is(word, "false") => false,
+        _ => return Err(SpanError::at(input, "`true` or `false`")),
+    };
+    input.next_token();
+    Ok(value)
 }
 
 /// An integer literal: its token, base 10 digits and suffix.
@@ -347,20 +306,20 @@ impl LitInt {
 /// A float is not an integer, and a sign is not part of the literal: `-1` is
 /// rejected, where syn's `LitInt` accepts it.
 pub fn lit_int(input: &mut Tokens<'_>) -> Result<LitInt> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(literal) => {
-            let text = literal.to_string();
-            let (digits, suffix) = crate::lit::split_int(&text)?;
-            Some(LitInt {
-                token: literal.clone(),
-                digits: digits.into(),
-                suffix: SharedStr::Owned(suffix.to_owned()),
-            })
-        }
-        _ => None,
-    })
-    .context("an integer")
-    .parse_next(input)
+    let Some(TokenTree::Literal(literal)) = input.first() else {
+        return Err(SpanError::at(input, "an integer"));
+    };
+    let text = literal.to_string();
+    let Some((digits, suffix)) = crate::lit::split_int(&text) else {
+        return Err(SpanError::at(input, "an integer"));
+    };
+    let lit = LitInt {
+        token: literal.clone(),
+        digits: digits.into(),
+        suffix: SharedStr::Owned(suffix.to_owned()),
+    };
+    input.next_token();
+    Ok(lit)
 }
 
 /// `item (, item)* ,?`, as the options in `#[arg(skip, name = "x",)]` are.  An element that fails
@@ -483,12 +442,14 @@ pub fn lifetime(input: &mut Tokens<'_>) -> Result<Lifetime> {
 
 /// A character literal, decoded.
 pub fn lit_char(input: &mut Tokens<'_>) -> Result<char> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Literal(literal) => unquote_char(&TokenTree::from(literal.clone()).into()),
-        _ => None,
-    })
-    .context("a character")
-    .parse_next(input)
+    let Some(TokenTree::Literal(literal)) = input.first() else {
+        return Err(SpanError::at(input, "a character"));
+    };
+    let Some(ch) = unquote_char(&TokenTree::from(literal.clone()).into()) else {
+        return Err(SpanError::at(input, "a character"));
+    };
+    input.next_token();
+    Ok(ch)
 }
 
 /// A literal, or `true`/`false`, by kind.
@@ -579,20 +540,23 @@ impl ToTokens for Lit {
 /// Any literal, or `true`/`false`. A leading `-` is not part of a literal and
 /// is rejected, where syn's `Lit` accepts it.
 pub fn lit(input: &mut Tokens<'_>) -> Result<Lit> {
-    any.verify_map(|token: &TokenTree| match token {
-        TokenTree::Ident(word) if crate::ident_is(word, "true") => Some(Lit::Bool {
+    let lit = match input.first() {
+        Some(TokenTree::Ident(word)) if crate::ident_is(word, "true") => Lit::Bool {
             value: true,
             span: word.span(),
-        }),
-        TokenTree::Ident(word) if crate::ident_is(word, "false") => Some(Lit::Bool {
+        },
+        Some(TokenTree::Ident(word)) if crate::ident_is(word, "false") => Lit::Bool {
             value: false,
             span: word.span(),
-        }),
-        TokenTree::Literal(literal) => literal_lit(literal),
-        _ => None,
-    })
-    .context("a literal")
-    .parse_next(input)
+        },
+        Some(TokenTree::Literal(literal)) => match literal_lit(literal) {
+            Some(lit) => lit,
+            None => return Err(SpanError::at(input, "a literal")),
+        },
+        _ => return Err(SpanError::at(input, "a literal")),
+    };
+    input.next_token();
+    Ok(lit)
 }
 
 fn literal_lit(literal: &Literal) -> Option<Lit> {
@@ -628,9 +592,19 @@ fn literal_lit(literal: &Literal) -> Option<Lit> {
 
 /// The text after the closing quote and any raw hashes.
 fn quoted_suffix(text: &str) -> &str {
-    let close = text.rfind(['"', '\'']).map_or(text.len(), |at| at + 1);
-    let hashes = text[close..].bytes().take_while(|&b| b == b'#').count();
-    &text[close + hashes..]
+    let bytes = text.as_bytes();
+    let mut close = bytes.len();
+    while close > 0 && !matches!(bytes[close - 1], b'"' | b'\'') {
+        close -= 1;
+    }
+    if close == 0 {
+        return "";
+    }
+    let mut end = close;
+    while bytes.get(end) == Some(&b'#') {
+        end += 1;
+    }
+    &text[end..]
 }
 
 /// The suffix of a numeric literal, after its digits, fraction and exponent.
@@ -641,23 +615,31 @@ fn numeric_suffix(text: &str) -> &str {
         Some("0b") => (2, &text[2..], 2),
         _ => (10, text, 0),
     };
-    let mut end = rest
-        .find(|c: char| c != '_' && !c.is_digit(radix))
-        .unwrap_or(rest.len());
+    let bytes = rest.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && (bytes[end] == b'_' || (bytes[end] as char).is_digit(radix)) {
+        end += 1;
+    }
     if radix == 10 {
-        if rest[end..].starts_with('.') {
-            let after = &rest[end + 1..];
-            end += 1 + after
-                .find(|c: char| c != '_' && !c.is_ascii_digit())
-                .unwrap_or(after.len());
+        if bytes.get(end) == Some(&b'.') {
+            let after = &bytes[end + 1..];
+            let mut digits = 0;
+            while digits < after.len() && (after[digits] == b'_' || after[digits].is_ascii_digit())
+            {
+                digits += 1;
+            }
+            end += 1 + digits;
         }
-        if rest[end..].starts_with(['e', 'E']) {
-            let after = &rest[end + 1..];
-            let sign = usize::from(after.starts_with(['+', '-']));
+        if matches!(bytes.get(end), Some(b'e' | b'E')) {
+            let after = &bytes[end + 1..];
+            let sign = usize::from(matches!(after.first(), Some(b'+' | b'-')));
             let exponent = &after[sign..];
-            let digits = exponent
-                .find(|c: char| c != '_' && !c.is_ascii_digit())
-                .unwrap_or(exponent.len());
+            let mut digits = 0;
+            while digits < exponent.len()
+                && (exponent[digits] == b'_' || exponent[digits].is_ascii_digit())
+            {
+                digits += 1;
+            }
             if digits > 0 {
                 end += 1 + sign + digits;
             }
@@ -667,7 +649,7 @@ fn numeric_suffix(text: &str) -> &str {
 }
 
 fn lit_suffix(text: &str) -> &str {
-    if text.starts_with(|c: char| c.is_ascii_digit()) {
+    if text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         numeric_suffix(text)
     } else {
         quoted_suffix(text)
