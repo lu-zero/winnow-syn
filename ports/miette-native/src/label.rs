@@ -2,7 +2,7 @@ use crate::diagnostic::{DiagnosticConcreteArgs, DiagnosticDef};
 use crate::error::{Error, Result};
 use crate::fmt::{self, Display};
 use crate::forward::WhichFn;
-use crate::tokens::{fail, field_span, is_ident, is_lit_str, is_punct, lit_str, Member, Parsed};
+use crate::tokens::{fail, is_ident, is_lit_str, is_punct, lit_str, Member, Parsed};
 use crate::utils::{display_pat_members, gen_all_variants_with};
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::quote;
@@ -88,7 +88,7 @@ impl Labels {
                         .any(|l: &Label| l.lbl_ty == LabelType::Primary)
                 {
                     return Err(Error::new(
-                        field_span(field),
+                        field.whole_span(),
                         "Cannot have more than one primary label.",
                     ));
                 }

@@ -227,30 +227,6 @@ impl ToTokens for Index {
 }
 
 /// What syn's `field.span()` gives: the first token joined with the end of the type, or the first alone.
-pub fn field_span(field: &winnow_syn::derive::Field) -> Span {
-    let first = match (
-        field.attrs.first(),
-        field.vis.clone().into_iter().next(),
-        &field.ident,
-    ) {
-        (Some(attr), _, _) => attr.span,
-        (None, Some(vis), _) => vis.span(),
-        (None, None, Some(ident)) => ident.span(),
-        (None, None, None) => field
-            .ty_tokens
-            .clone()
-            .into_iter()
-            .next()
-            .map_or(field.span, |t| t.span()),
-    };
-    let last = field
-        .ty_tokens
-        .clone()
-        .into_iter()
-        .last()
-        .map_or(first, |token| token.span());
-    first.join(last).unwrap_or(first)
-}
 
 /// A field: its name, or its position.  Two members are equal by name or position alone.
 #[derive(Clone)]
@@ -265,7 +241,7 @@ impl Member {
             Some(ident) => Member::Named(ident.clone()),
             None => Member::Unnamed(Index {
                 index: i as u32,
-                span: field_span(field),
+                span: field.whole_span(),
             }),
         }
     }

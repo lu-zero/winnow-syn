@@ -233,6 +233,42 @@ impl Field {
     pub fn tuple_span(&self) -> Span {
         self.delim_span.unwrap_or_else(|| self.full_span())
     }
+
+    /// Span covering the whole field, as syn's `Spanned` gives it: from the
+    /// first attribute, visibility, name or type token to the last type token.
+    ///
+    /// [`Field::full_span`] keeps its older, narrower meaning (the attributes
+    /// and the name, or the type).  Joining fails on stable proc macros and
+    /// across files, where the first token's span is returned.
+    pub fn whole_span(&self) -> Span {
+        let first = self
+            .attrs
+            .first()
+            .map(|attr| attr.span)
+            .or_else(|| {
+                self.vis
+                    .clone()
+                    .into_iter()
+                    .next()
+                    .map(|token| token.span())
+            })
+            .or_else(|| self.ident.as_ref().map(Ident::span))
+            .or_else(|| {
+                self.ty_tokens
+                    .clone()
+                    .into_iter()
+                    .next()
+                    .map(|token| token.span())
+            })
+            .unwrap_or(self.span);
+        let last = self
+            .ty_tokens
+            .clone()
+            .into_iter()
+            .last()
+            .map_or(first, |token| token.span());
+        first.join(last).unwrap_or(first)
+    }
 }
 
 /// Join a leading attribute span with the item's own span.  Failure to join
@@ -1184,6 +1220,32 @@ mod tests {
         assert!(
             !matches!(bounds[0], crate::ty::Type::Opaque(_)),
             "{bounds:?}"
+        );
+    }
+
+    #[test]
+    fn whole_field_span_covers_the_field() {
+        let parsed = derive_input(
+            "struct S { #[a] pub(crate) name: Vec<u8> }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let Data::Struct(Fields::Named(fields)) = parsed.data else {
+            panic!()
+        };
+        assert_eq!(
+            fields[0].whole_span().source_text().as_deref(),
+            Some("#[a] pub(crate) name: Vec<u8>")
+        );
+
+        let parsed = derive_input("struct T(pub Vec<u8>);".parse().unwrap()).unwrap();
+        let Data::Struct(Fields::Unnamed(fields)) = parsed.data else {
+            panic!()
+        };
+        assert_eq!(
+            fields[0].whole_span().source_text().as_deref(),
+            Some("pub Vec<u8>")
         );
     }
 
