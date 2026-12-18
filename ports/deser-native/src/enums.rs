@@ -1007,7 +1007,7 @@ fn variant_helper_generics(
                 args.push(lt);
             }
             GenericParam::Type { ident, bounds, .. } => {
-                let bounds = bounds.iter().map(type_tokens).collect::<Vec<_>>();
+                let bounds = bounds.iter().map(|b| b.tokens()).collect::<Vec<_>>();
                 decl_params.push(if bounds.is_empty() {
                     quote! { #ident }
                 } else {

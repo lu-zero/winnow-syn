@@ -2201,9 +2201,7 @@ mod tests {
         assert!(f.body.block().is_err());
 
         let generics = "<T = Vec<u8>, const N: usize = { 2 + 2 }>".parse().unwrap();
-        let params = crate::generics::parse_generics_ext(generics)
-            .unwrap()
-            .params;
+        let params = crate::generics::parse_generics(generics).unwrap().params;
         assert!(matches!(params[0].default_type(), Ok(Some(Type::Path(_)))));
         assert!(matches!(
             params[1].const_default(),

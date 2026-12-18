@@ -11,9 +11,7 @@ use winnow_syn::attrs::{Attribute, MetaKind, attributes, item_or};
 
 use crate::grammar::{Raw, TEXT_EXPECTED, options_list, raw_options, strings, text, text_only};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
-use winnow_syn::emit::{
-    bound_tokens, lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with,
-};
+use winnow_syn::emit::{lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with};
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::path::Path;
 use winnow_syn::ty::Type;
@@ -520,10 +518,7 @@ fn variant_struct(
     Ok((name, tokens, stated, validate))
 }
 
-fn generic_param_tokens(
-    param: &GenericParam,
-    lifetimes: &std::collections::HashSet<&Ident>,
-) -> TokenStream2 {
+fn generic_param_tokens(param: &GenericParam) -> TokenStream2 {
     match param {
         GenericParam::Lifetime {
             ident: l, bounds, ..
@@ -532,7 +527,7 @@ fn generic_param_tokens(
             if bounds.is_empty() {
                 l
             } else {
-                let bounds = bounds.iter().map(|b| bound_tokens(b, lifetimes));
+                let bounds = bounds.iter().map(|b| b.tokens());
                 quote!(#l : #(#bounds)+*)
             }
         }
@@ -540,7 +535,7 @@ fn generic_param_tokens(
             if bounds.is_empty() {
                 quote!(#ident)
             } else {
-                let bounds = bounds.iter().map(|b| bound_tokens(b, lifetimes));
+                let bounds = bounds.iter().map(|b| b.tokens());
                 quote!(#ident : #(#bounds)+*)
             }
         }
@@ -559,11 +554,7 @@ fn run_impl(input: &DeriveInput, runs: Runs, held: &[(Ident, Type, bool)]) -> To
     let name = &input.ident;
     let (_, ty_generics, _) = common::split_for_impl(&input.generics);
     let lifetimes = lifetime_names(Some(&input.generics));
-    let params = input
-        .generics
-        .params
-        .iter()
-        .map(|p| generic_param_tokens(p, &lifetimes));
+    let params = input.generics.params.iter().map(generic_param_tokens);
     let (the_trait, method) = match runs {
         Runs::Sync => (quote!(::winnow_args::run::Run), quote!(run)),
         Runs::Async => (quote!(::winnow_args::run::RunAsync), quote!(run_async)),

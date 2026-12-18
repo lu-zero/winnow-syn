@@ -35,7 +35,7 @@ impl<'a> GenericSettersCtx<'a> {
                 let mut params = TypeParamFinder::new(&type_param_idents);
 
                 for bound in bounds {
-                    params.visit_type(bound);
+                    params.visit_bound(bound);
                 }
 
                 // Self-referential type params are fine
@@ -115,7 +115,7 @@ impl<'a> GenericSettersCtx<'a> {
         &self,
         param_index: usize,
         param_ident: &Ident,
-        bounds: &[winnow_syn::ty::Type],
+        bounds: &[winnow_syn::generics::Bound],
     ) -> Result<TokenStream> {
         let builder_ident = &self.base.builder_type.ident;
         let state_var = &self.base.state_var;

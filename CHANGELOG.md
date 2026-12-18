@@ -4,6 +4,17 @@
 
 ### Changed
 
+- `generics::GenericsExt`, `GenericParamExt` and `PredicateExt` are gone:
+  `Generics` is the one type, with each bound a `generics::Bound` that keeps
+  `?Sized`, `for<'a>` and the bound's syntax, parsed const-parameter types and
+  defaults, and the `where` clause in `Generics::where_clause`.
+  `Generics::idents`, `GenericParam::default_type` and
+  `GenericParam::const_default` replace the `GenericsExt` helpers,
+  `Bound::to_type` and `Bound::from_type` convert between bounds and types,
+  and `parse_bounds`/`bounds` replace `parse_bounds_ext`/`bounds_ext`
+  (`where_predicates_ext` is `where_predicates`) (0.3.0, breaking).
+- `Generics::where_clause` holds the `where` predicates as written rather
+  than lifetime bounds moved in from the parameters (0.3.0, breaking).
 - `emit::lifetime_names` returns `HashSet<&Ident>`, borrowed from the
   generics, instead of `HashSet<String>`, and `emit::bound_tokens` and
   `emit::where_predicate_tokens_with` take that borrowed set. `static` is

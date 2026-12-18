@@ -504,6 +504,19 @@ fn fields_tokens_into(fields: &Fields, out: &mut TokenStream) {
     }
 }
 
+fn param_bounds_into(bounds: &[Bound], out: &mut TokenStream) {
+    if bounds.is_empty() {
+        return;
+    }
+    push_punct(out, ':');
+    for (index, bound) in bounds.iter().enumerate() {
+        if index > 0 {
+            push_punct(out, '+');
+        }
+        out.extend(bound.tokens());
+    }
+}
+
 /// The parameter list with its bounds and defaults into `params`, and the
 /// `where` clause into `where_clause`.
 fn generics_into(g: &Generics, params: &mut TokenStream, where_clause: &mut TokenStream) {
@@ -524,7 +537,7 @@ fn generics_into(g: &Generics, params: &mut TokenStream, where_clause: &mut Toke
                         attr.to_tokens(params);
                     }
                     push_lifetime(params, ident);
-                    bounds_into(bounds, &lifetimes, params);
+                    param_bounds_into(bounds, params);
                 }
                 GenericParam::Type {
                     attrs,
@@ -536,7 +549,7 @@ fn generics_into(g: &Generics, params: &mut TokenStream, where_clause: &mut Toke
                         attr.to_tokens(params);
                     }
                     push_ident_copy(params, ident);
-                    bounds_into(bounds, &lifetimes, params);
+                    param_bounds_into(bounds, params);
                     if let Some(default) = default {
                         push_punct(params, '=');
                         default.to_tokens(params);

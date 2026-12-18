@@ -1,19 +1,17 @@
 //! Feature `generics`: generic parameter lists and `where` clauses.
 //!
-//! There are two views of one grammar.  [`Generics`], which [`crate::derive::DeriveInput`]
-//! has, is what an impl needs: defaults are kept as tokens for the item, and `'b: 'a`
-//! stays on its parameter.
-//! [`GenericsExt`] keeps everything as written, with each bound as a [`Bound`].
+//! [`Generics`] is what [`crate::derive::DeriveInput`] has.  Each bound is a
+//! [`Bound`], which keeps `?Sized`, `for<'a>` and the bound's tokens as
+//! written, while the type, the default and the `where` clause are parsed too.
 
 use crate::attrs::Attribute;
-use crate::path::idents_in;
 use crate::ty::{ty_tokens, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 use winnow::error::ModalError;
 
-/// Generic parameters and their `where` clause, as an impl uses them.
-/// [`emit::generics_for_impl`] emits them.
+/// Generic parameters and their `where` clause, as written.
+/// [`emit::generics_for_impl`] emits them for an impl.
 ///
 /// `ToTokens` emits the declaration form instead: parameters with their bounds
 /// and defaults, then the `where` clause, lifetimes first.
@@ -21,7 +19,7 @@ use winnow::error::ModalError;
 pub struct Generics {
     /// The parameters, in order.
     pub params: Vec<GenericParam>,
-    /// The predicates, with lifetime bounds moved here; `None` when there are none.
+    /// The `where` clause; `None` when nothing follows `where`.
     pub where_clause: Option<WhereClause>,
     /// The span of the opening `<`, when the parameters were written in
     /// angle brackets. syn's `Spanned` underlines it for `Generics`.
@@ -86,6 +84,35 @@ impl Generics {
         self.where_clause.get_or_insert_with(WhereClause::new)
     }
 
+    /// Every identifier in the parameters and the predicates.
+    pub fn idents(&self) -> Vec<Ident> {
+        let mut out = Vec::new();
+        for param in &self.params {
+            match param {
+                GenericParam::Lifetime { ident, bounds, .. }
+                | GenericParam::Type { ident, bounds, .. } => {
+                    out.push(ident.clone());
+                    for bound in bounds {
+                        bound.idents(&mut out);
+                    }
+                }
+                GenericParam::Const { ident, ty, .. } => {
+                    out.push(ident.clone());
+                    out.extend(ty.idents());
+                }
+            }
+        }
+        if let Some(clause) = &self.where_clause {
+            for predicate in &clause.predicates {
+                out.extend(predicate.bounded.idents());
+                for bound in &predicate.bounds {
+                    bound.idents(&mut out);
+                }
+            }
+        }
+        out
+    }
+
     /// Add a `where` clause that was written apart from the parameter list.
     #[cfg(feature = "derive")]
     pub(crate) fn extend_where(&mut self, clause: Option<WhereClause>) {
@@ -106,8 +133,8 @@ pub enum GenericParam {
         attrs: Vec<Attribute>,
         /// The name, without the `'`.
         ident: Ident,
-        /// The bounds after `:`; a lifetime bound is [`Type::Lifetime`].
-        bounds: Vec<Type>,
+        /// The bounds after `:`.
+        bounds: Vec<Bound>,
     },
     /// `T: Bound`.
     Type {
@@ -115,8 +142,8 @@ pub enum GenericParam {
         attrs: Vec<Attribute>,
         /// The name.
         ident: Ident,
-        /// The bounds after `:`; `?Sized` is [`Type::Maybe`] and `'a` is [`Type::Lifetime`].
-        bounds: Vec<Type>,
+        /// The bounds after `:`.
+        bounds: Vec<Bound>,
         /// The tokens after `=`, which an impl leaves out.
         default: Option<TokenStream>,
     },
@@ -134,6 +161,29 @@ pub enum GenericParam {
 }
 
 impl GenericParam {
+    /// The default of a type parameter, parsed.
+    pub fn default_type(&self) -> Result<Option<Type>> {
+        match self {
+            GenericParam::Type { default, .. } => match default {
+                Some(tokens) => crate::ty::parse_type(tokens.clone()).map(Some),
+                None => Ok(None),
+            },
+            GenericParam::Lifetime { .. } | GenericParam::Const { .. } => Ok(None),
+        }
+    }
+
+    /// The default of a const parameter, parsed.
+    #[cfg(feature = "expr")]
+    pub fn const_default(&self) -> Result<Option<crate::expr::Expr>> {
+        match self {
+            GenericParam::Const { default, .. } => match default {
+                Some(tokens) => crate::expr::parse_expr(tokens.clone()).map(Some),
+                None => Ok(None),
+            },
+            GenericParam::Lifetime { .. } | GenericParam::Type { .. } => Ok(None),
+        }
+    }
+
     /// The argument that refers to this parameter: `'a`, `T` or `N`.
     pub fn to_generic_argument(&self) -> crate::path::GenericArg {
         match self {
@@ -193,7 +243,7 @@ pub struct WherePredicate {
     /// The type or lifetime before `:`.
     pub bounded: Type,
     /// The bounds after it.
-    pub bounds: Vec<Type>,
+    pub bounds: Vec<Bound>,
 }
 
 /// A single bound, retaining the syntax that `Type` cannot express.
@@ -202,7 +252,7 @@ pub enum Bound {
     /// `'a` / `'static`.
     Lifetime(Ident),
     /// A trait or path bound, e.g. `Clone` or `Fn(u8) -> bool`.
-    Trait(TokenStream),
+    Trait(Type),
     /// `?Sized` and any other optional bound.
     Maybe {
         /// The `?`.
@@ -226,12 +276,7 @@ impl Bound {
     pub fn span(&self) -> Span {
         match self {
             Bound::Lifetime(i) => i.span(),
-            Bound::Trait(ts) => ts
-                .clone()
-                .into_iter()
-                .next()
-                .map(|tt| tt.span())
-                .unwrap_or_else(Span::call_site),
+            Bound::Trait(ty) => ty.span(),
             Bound::Maybe { question, .. } => *question,
             Bound::For { for_span, .. } => *for_span,
         }
@@ -241,7 +286,7 @@ impl Bound {
     pub fn idents(&self, out: &mut Vec<Ident>) {
         match self {
             Bound::Lifetime(i) => out.push(i.clone()),
-            Bound::Trait(ts) => idents_in(ts.clone(), out),
+            Bound::Trait(ty) => out.extend(ty.idents()),
             Bound::Maybe { bound, .. } => bound.idents(out),
             Bound::For {
                 lifetimes, bounds, ..
@@ -257,12 +302,40 @@ impl Bound {
         }
     }
 
+    /// The bound as a [`Type`], for emitters that take one.
+    pub fn to_type(&self) -> Type {
+        match self {
+            Bound::Lifetime(lt) => Type::Lifetime(lt.clone()),
+            Bound::Trait(ty) => ty.clone(),
+            Bound::Maybe { bound, .. } => Type::Maybe(Box::new(bound.to_type())),
+            Bound::For { .. } => ty_from_tokens(&self.tokens()),
+        }
+    }
+
+    /// The bound for a [`Type`], the other view of the same grammar.
+    ///
+    /// A [`Type::Maybe`] has no span for its `?`, so the `?` takes the span of
+    /// the type it wraps.
+    pub fn from_type(ty: Type) -> Bound {
+        match ty {
+            Type::Lifetime(ident) => Bound::Lifetime(ident),
+            Type::Maybe(inner) => {
+                let question = inner.span();
+                Bound::Maybe {
+                    question,
+                    bound: Box::new(Bound::from_type(*inner)),
+                }
+            }
+            other => Bound::Trait(other),
+        }
+    }
+
     /// The bound's tokens, with `?` / `for<...>` reconstructed at their
     /// original spans.
     pub fn tokens(&self) -> TokenStream {
         match self {
             Bound::Lifetime(i) => lifetime_tokens(i),
-            Bound::Trait(ts) => ts.clone(),
+            Bound::Trait(ty) => crate::emit::type_tokens(ty),
             Bound::Maybe { question, bound } => {
                 let mut out = TokenStream::new();
                 out.extend([punct_with('?', *question)]);
@@ -295,124 +368,15 @@ impl Bound {
     }
 }
 
-/// The fully structured view of a generic parameter list.
-#[derive(Debug, Clone, Default)]
-pub struct GenericsExt {
-    /// The parameters, in order.
-    pub params: Vec<GenericParamExt>,
-    /// The `where` predicates, as written.
-    pub where_predicates: Vec<PredicateExt>,
-    /// The span of the opening `<`, when there is one.
-    pub open: Option<Span>,
-}
-
-/// One generic parameter, as written.
-#[derive(Debug, Clone)]
-pub enum GenericParamExt {
-    /// `'a: 'b + 'c`.
-    Lifetime {
-        /// Its attributes.
-        attrs: Vec<Attribute>,
-        /// The name, without the `'`.
-        ident: Ident,
-        /// The lifetimes after `:`.
-        bounds: Vec<Ident>,
-    },
-    /// `T: ?Sized + for<'a> Fn(&'a str) = Default`.
-    Type {
-        /// Its attributes.
-        attrs: Vec<Attribute>,
-        /// The name.
-        ident: Ident,
-        /// The bounds after `:`.
-        bounds: Vec<Bound>,
-        /// The type after `=`.
-        default: Option<TokenStream>,
-    },
-    /// `const N: usize = { 3 + 4 }`.
-    Const {
-        /// Its attributes.
-        attrs: Vec<Attribute>,
-        /// The name.
-        ident: Ident,
-        /// Its type, as written.
-        ty: TokenStream,
-        /// The value after `=`.
-        default: Option<TokenStream>,
-        /// Always empty: a bound after a const parameter is rejected as syn
-        /// rejects it.  Kept so that the variant's shape does not change.
-        bounds: Vec<Bound>,
-    },
-}
-
-impl GenericParamExt {
-    /// The default of a type parameter, parsed.
-    pub fn default_type(&self) -> Result<Option<Type>> {
-        match self {
-            GenericParamExt::Type {
-                default: Some(tokens),
-                ..
-            } => crate::ty::parse_type(tokens.clone()).map(Some),
-            _ => Ok(None),
-        }
-    }
-
-    /// The default of a const parameter, parsed.
-    #[cfg(feature = "expr")]
-    pub fn const_default(&self) -> Result<Option<crate::expr::Expr>> {
-        match self {
-            GenericParamExt::Const {
-                default: Some(tokens),
-                ..
-            } => crate::expr::parse_expr(tokens.clone()).map(Some),
-            _ => Ok(None),
-        }
+impl From<Type> for Bound {
+    fn from(ty: Type) -> Self {
+        Bound::from_type(ty)
     }
 }
 
-/// One `where` predicate, as written.
-#[derive(Debug, Clone)]
-pub struct PredicateExt {
-    /// The bounded type, e.g. `<T as Trait>::Assoc` or `for<'a> Fn(&'a str)`.
-    pub bounded: TokenStream,
-    /// The bounds after `:`.
-    pub bounds: Vec<Bound>,
-}
-
-impl GenericsExt {
-    /// Every identifier in the parameters and the predicates.
-    pub fn idents(&self) -> Vec<Ident> {
-        let mut out = Vec::new();
-        for p in &self.params {
-            match p {
-                GenericParamExt::Lifetime { ident, bounds, .. } => {
-                    out.push(ident.clone());
-                    out.extend(bounds.iter().cloned());
-                }
-                GenericParamExt::Type { ident, bounds, .. } => {
-                    out.push(ident.clone());
-                    for b in bounds {
-                        b.idents(&mut out);
-                    }
-                }
-                GenericParamExt::Const {
-                    ident, ty, bounds, ..
-                } => {
-                    out.push(ident.clone());
-                    idents_in(ty.clone(), &mut out);
-                    for b in bounds {
-                        b.idents(&mut out);
-                    }
-                }
-            }
-        }
-        for pred in &self.where_predicates {
-            idents_in(pred.bounded.clone(), &mut out);
-            for b in &pred.bounds {
-                b.idents(&mut out);
-            }
-        }
-        out
+impl From<Bound> for Type {
+    fn from(bound: Bound) -> Self {
+        bound.to_type()
     }
 }
 
@@ -599,15 +563,15 @@ fn parse_bound(input: &mut Tokens<'_>) -> Result<Bound> {
     if tokens.is_empty() {
         return Err(SpanError::at(input, "bound"));
     }
-    Ok(Bound::Trait(tokens))
+    Ok(Bound::Trait(ty_from_tokens(&tokens)))
 }
 
 /// `+`-separated bounds, including `?`, `for<'a>` and lifetime bounds; none at all after `T:`.
-pub fn bounds_ext(input: &mut Input<'_>) -> Result<Vec<Bound>> {
-    crate::tokens::borrowed(input, bounds_ext_tokens)
+pub fn bounds(input: &mut Input<'_>) -> Result<Vec<Bound>> {
+    crate::tokens::borrowed(input, bounds_tokens)
 }
 
-fn bounds_ext_tokens(input: &mut Tokens<'_>) -> Result<Vec<Bound>> {
+fn bounds_tokens(input: &mut Tokens<'_>) -> Result<Vec<Bound>> {
     if input.is_empty() || matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ',')
     {
         return Ok(Vec::new());
@@ -625,12 +589,12 @@ fn bounds_ext_tokens(input: &mut Tokens<'_>) -> Result<Vec<Bound>> {
     Ok(out)
 }
 
-/// [`bounds_ext`] on a whole stream.
-pub fn parse_bounds_ext(tokens: TokenStream) -> Result<Vec<Bound>> {
-    crate::parse_stream_tokens(tokens, bounds_ext_tokens)
+/// [`bounds`] on a whole stream.
+pub fn parse_bounds(tokens: TokenStream) -> Result<Vec<Bound>> {
+    crate::parse_stream_tokens(tokens, bounds_tokens)
 }
 
-fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
+fn parse_param(part: &Tokens<'_>) -> Result<GenericParam> {
     let whole = part.peek_finish();
     let mut input = part.clone();
     let attrs = crate::attrs::any_attributes_tokens(&mut input)?;
@@ -646,7 +610,7 @@ fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
             while let Some(tt) = input.first() {
                 if is_punct(tt, '\'') {
                     input.next_token();
-                    bounds.push(crate::tokens::ident(&mut input)?.clone());
+                    bounds.push(Bound::Lifetime(crate::tokens::ident(&mut input)?.clone()));
                 } else if is_punct(tt, '+') {
                     input.next_token();
                 } else {
@@ -657,7 +621,7 @@ fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
         if !input.is_empty() && !is_punct(&input[0], ',') {
             return Err(SpanError::at(&input, "`,` or `>`").cut());
         }
-        return Ok(GenericParamExt::Lifetime {
+        return Ok(GenericParam::Lifetime {
             attrs,
             ident: name,
             bounds,
@@ -691,18 +655,17 @@ fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
         if !input.is_empty() && !is_punct(&input[0], ',') {
             return Err(SpanError::at(&input, "`,`").cut());
         }
-        return Ok(GenericParamExt::Const {
+        return Ok(GenericParam::Const {
             attrs,
             ident: name,
-            ty,
+            ty: ty_from_tokens(&ty),
             default,
-            bounds: Vec::new(),
         });
     }
     let name = crate::tokens::ident(&mut input)?.clone();
     let bounds = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
         input.next_token();
-        bounds_ext_tokens(&mut input)?
+        bounds_tokens(&mut input)?
     } else {
         Vec::new()
     };
@@ -716,7 +679,7 @@ fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
     } else {
         None
     };
-    Ok(GenericParamExt::Type {
+    Ok(GenericParam::Type {
         attrs,
         ident: name,
         bounds,
@@ -724,14 +687,13 @@ fn parse_param_ext(part: &Tokens<'_>) -> Result<GenericParamExt> {
     })
 }
 
-/// Parse optional `<...>` and a following `where ...` clause, with the full
-/// bound grammar.
-pub fn generics_ext(input: &mut Input<'_>) -> Result<GenericsExt> {
-    crate::tokens::borrowed(input, generics_ext_tokens)
+/// Parse optional `<...>` and a following `where ...` clause.
+pub fn generics(input: &mut Input<'_>) -> Result<Generics> {
+    crate::tokens::borrowed(input, generics_tokens)
 }
 
-fn generics_ext_tokens(input: &mut Tokens<'_>) -> Result<GenericsExt> {
-    let mut rv = GenericsExt::default();
+pub(crate) fn generics_tokens(input: &mut Tokens<'_>) -> Result<Generics> {
+    let mut rv = Generics::default();
     if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
         let (inner, open) = crate::path::angle_inner_tokens(input)?;
         rv.open = Some(open);
@@ -744,7 +706,7 @@ fn generics_ext_tokens(input: &mut Tokens<'_>) -> Result<GenericsExt> {
             if params.is_empty() {
                 break;
             }
-            rv.params.push(parse_param_ext(&params)?);
+            rv.params.push(parse_param(&params)?);
             // A parameter ends at a comma; what it left before one is dropped,
             // as the split part was.
             skip_to_comma(&mut params);
@@ -752,137 +714,12 @@ fn generics_ext_tokens(input: &mut Tokens<'_>) -> Result<GenericsExt> {
     }
     if matches!(input.first(), Some(TokenTree::Ident(i)) if i == "where") {
         input.next_token();
-        rv.where_predicates = where_predicates_ext_tokens(input)?;
+        let predicates = where_predicates_tokens(input)?;
+        if !predicates.is_empty() {
+            rv.where_clause = Some(WhereClause { predicates });
+        }
     }
     Ok(rv)
-}
-
-/// [`generics_ext`] on a whole stream.
-pub fn parse_generics_ext(tokens: TokenStream) -> Result<GenericsExt> {
-    crate::parse_stream_tokens(tokens, generics_ext_tokens)
-}
-
-/// Parse a comma-separated list of where predicates with the full grammar.
-pub fn where_predicates_ext(input: &mut Input<'_>) -> Result<Vec<PredicateExt>> {
-    crate::tokens::borrowed(input, where_predicates_ext_tokens)
-}
-
-fn where_predicates_ext_tokens(input: &mut Tokens<'_>) -> Result<Vec<PredicateExt>> {
-    let mut predicates = Vec::new();
-    loop {
-        // What the split on commas left empty between two of them.
-        while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
-            input.next_token();
-        }
-        if input.is_empty() {
-            break;
-        }
-        let all = input.peek_finish();
-        let Some(colon) = find_colon(all) else {
-            return Err(SpanError::at(all, "`:`"));
-        };
-        let bounded = tokens_of(&all[..colon]);
-        if bounded.is_empty() {
-            return Err(SpanError::at(all, "bounded type"));
-        }
-        input.next_slice(colon + 1);
-        let bounds = bounds_ext_tokens(input)?;
-        predicates.push(PredicateExt { bounded, bounds });
-        // Bounds stop before a bound that is not one, as the split part did.
-        skip_to_comma(input);
-        if !input.is_empty() {
-            input.next_token();
-        }
-    }
-    Ok(predicates)
-}
-
-/// Skips to the next top-level comma, leaving it in the input.
-fn skip_to_comma(input: &mut Tokens<'_>) {
-    let mut angles = AngleDepth::default();
-    while let Some(tt) = input.first() {
-        if let TokenTree::Punct(p) = tt {
-            if angles.depth == 0 && p.as_char() == ',' {
-                break;
-            }
-        }
-        angles.step(tt);
-        input.next_token();
-    }
-}
-
-fn ty_from_tokens(tokens: &TokenStream) -> Type {
-    crate::parse_stream_tokens(tokens.clone(), ty_tokens)
-        .unwrap_or_else(|_| Type::Opaque(tokens.clone()))
-}
-
-fn bound_to_type(bound: &Bound) -> Type {
-    match bound {
-        Bound::Lifetime(lt) => Type::Lifetime(lt.clone()),
-        Bound::Maybe { bound, .. } => Type::Maybe(Box::new(bound_to_type(bound))),
-        _ => ty_from_tokens(&bound.tokens()),
-    }
-}
-
-fn to_legacy(ext: &GenericsExt) -> Generics {
-    let mut params = Vec::new();
-    let mut predicates = Vec::new();
-    for p in &ext.params {
-        match p {
-            GenericParamExt::Lifetime {
-                attrs,
-                ident,
-                bounds,
-            } => {
-                params.push(GenericParam::Lifetime {
-                    attrs: attrs.clone(),
-                    ident: ident.clone(),
-                    bounds: bounds.iter().cloned().map(Type::Lifetime).collect(),
-                });
-            }
-            GenericParamExt::Type {
-                attrs,
-                ident,
-                bounds,
-                default,
-            } => params.push(GenericParam::Type {
-                attrs: attrs.clone(),
-                ident: ident.clone(),
-                bounds: bounds.iter().map(bound_to_type).collect(),
-                default: default.clone(),
-            }),
-            GenericParamExt::Const {
-                attrs,
-                ident,
-                ty,
-                default,
-                ..
-            } => params.push(GenericParam::Const {
-                attrs: attrs.clone(),
-                ident: ident.clone(),
-                ty: ty_from_tokens(ty),
-                default: default.clone(),
-            }),
-        }
-    }
-    predicates.extend(ext.where_predicates.iter().map(|p| WherePredicate {
-        bounded: ty_from_tokens(&p.bounded),
-        bounds: p.bounds.iter().map(bound_to_type).collect(),
-    }));
-    Generics {
-        params,
-        where_clause: (!predicates.is_empty()).then_some(WhereClause { predicates }),
-        open: ext.open,
-    }
-}
-
-/// Parse optional `<...>` and a following `where ...` clause.
-pub fn generics(input: &mut Input<'_>) -> Result<Generics> {
-    crate::tokens::borrowed(input, generics_tokens)
-}
-
-pub(crate) fn generics_tokens(input: &mut Tokens<'_>) -> Result<Generics> {
-    Ok(to_legacy(&generics_ext_tokens(input)?))
 }
 
 /// Parse one generic parameter, as in `<T: Clone = u8>`.
@@ -900,13 +737,7 @@ pub fn parse_generic_param(tokens: TokenStream) -> Result<GenericParam> {
         return Err(SpanError::new_owned(span, "one generic parameter"));
     }
     let part = parts.remove(0);
-    let ext = parse_param_ext(&Tokens::new(&part))?;
-    let mut legacy = to_legacy(&GenericsExt {
-        params: vec![ext],
-        where_predicates: Vec::new(),
-        open: None,
-    });
-    Ok(legacy.params.remove(0))
+    parse_param(&Tokens::new(&part))
 }
 
 /// Parse a `where` clause, with or without the `where` keyword, as in
@@ -951,15 +782,58 @@ pub(crate) fn where_predicates_tokens(input: &mut Tokens<'_>) -> Result<Vec<Wher
         end -= 1;
     }
     let mut trimmed = Tokens::new(&all[..end]);
-    let ext = where_predicates_ext_tokens(&mut trimmed)?;
+    let predicates = where_predicates_written(&mut trimmed)?;
     input.next_slice(all.len());
-    Ok(ext
-        .iter()
-        .map(|p| WherePredicate {
-            bounded: ty_from_tokens(&p.bounded),
-            bounds: p.bounds.iter().map(bound_to_type).collect(),
-        })
-        .collect())
+    Ok(predicates)
+}
+
+fn where_predicates_written(input: &mut Tokens<'_>) -> Result<Vec<WherePredicate>> {
+    let mut predicates = Vec::new();
+    loop {
+        // What the split on commas left empty between two of them.
+        while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
+            input.next_token();
+        }
+        if input.is_empty() {
+            break;
+        }
+        let all = input.peek_finish();
+        let Some(colon) = find_colon(all) else {
+            return Err(SpanError::at(all, "`:`"));
+        };
+        if colon == 0 {
+            return Err(SpanError::at(all, "bounded type"));
+        }
+        input.next_slice(colon + 1);
+        let bounded = ty_from_tokens(&tokens_of(&all[..colon]));
+        let bounds = bounds_tokens(input)?;
+        predicates.push(WherePredicate { bounded, bounds });
+        // Bounds stop before a bound that is not one, as the split part did.
+        skip_to_comma(input);
+        if !input.is_empty() {
+            input.next_token();
+        }
+    }
+    Ok(predicates)
+}
+
+/// Skips to the next top-level comma, leaving it in the input.
+fn skip_to_comma(input: &mut Tokens<'_>) {
+    let mut angles = AngleDepth::default();
+    while let Some(tt) = input.first() {
+        if let TokenTree::Punct(p) = tt {
+            if angles.depth == 0 && p.as_char() == ',' {
+                break;
+            }
+        }
+        angles.step(tt);
+        input.next_token();
+    }
+}
+
+fn ty_from_tokens(tokens: &TokenStream) -> Type {
+    crate::parse_stream_tokens(tokens.clone(), ty_tokens)
+        .unwrap_or_else(|_| Type::Opaque(tokens.clone()))
 }
 
 /// Parse a standalone `<...> where ...` token stream.
@@ -999,20 +873,20 @@ mod tests {
         let predicate = &generics.where_clause.unwrap().predicates[0];
         assert!(matches!(predicate.bounded, Type::Path(_)), "{predicate:?}");
         assert!(
-            matches!(predicate.bounds[..], [Type::Path(_)]),
+            matches!(predicate.bounds[..], [Bound::Trait(_)]),
             "{predicate:?}"
         );
     }
 
     #[test]
     fn maybe_bounds_and_hrtb() {
-        let ext = parse_generics_ext(
+        let g = parse_generics(
             "<T: ?Sized + for<'a> Fn(&'a str) -> bool> where U: ?Clone"
                 .parse()
                 .unwrap(),
         )
         .unwrap();
-        let GenericParamExt::Type { bounds, .. } = &ext.params[0] else {
+        let GenericParam::Type { bounds, .. } = &g.params[0] else {
             panic!()
         };
         assert_eq!(bounds.len(), 2);
@@ -1032,46 +906,56 @@ mod tests {
             }
             other => panic!("expected for bound, got {other:?}"),
         }
-        // The legacy view keeps both bounds and their original tokens.
-        let legacy =
-            parse_generics("<T: ?Sized + for<'a> Fn(&'a str) -> bool>".parse().unwrap()).unwrap();
-        match &legacy.params[0] {
-            GenericParam::Type { bounds, .. } => {
-                assert_eq!(bounds.len(), 2);
-                assert!(matches!(bounds[0], Type::Maybe(_)), "{bounds:?}");
-            }
-            _ => panic!(),
-        }
+        // The parsed view is derived from the same bounds.
+        assert!(matches!(bounds[0].to_type(), Type::Maybe(_)));
+        let predicate = &g.where_clause.unwrap().predicates[0];
+        assert!(matches!(predicate.bounds[0].to_type(), Type::Maybe(_)));
+    }
+
+    #[test]
+    fn one_type_keeps_written_and_parsed_forms() {
+        let g = parse_generics(
+            "<T: ?Sized + for<'a> Fn(&'a str) = Default, const N: usize = { 3 + 4 }> where T: Clone"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let emitted = crate::emit::generics_declaration(&g).to_string();
+        assert!(emitted.contains("? Sized"), "{emitted}");
+        assert!(emitted.contains("for < 'a > Fn (& 'a str)"), "{emitted}");
+        assert!(emitted.contains("= Default"), "{emitted}");
+        assert!(emitted.contains("const N : usize = { 3 + 4 }"), "{emitted}");
+        assert!(emitted.contains("where T : Clone"), "{emitted}");
+        assert!(matches!(
+            g.params[0].default_type(),
+            Ok(Some(Type::Path(_)))
+        ));
+        assert!(matches!(
+            g.params[1].const_default(),
+            Ok(Some(crate::expr::Expr::Block(_)))
+        ));
     }
 
     #[test]
     fn const_defaults_with_block_expression() {
-        let ext = parse_generics_ext("<const N: usize = { 3 + 4 }>".parse().unwrap()).unwrap();
-        let GenericParamExt::Const {
+        let g = parse_generics("<const N: usize = { 3 + 4 }>".parse().unwrap()).unwrap();
+        let GenericParam::Const {
             ident, ty, default, ..
-        } = &ext.params[0]
+        } = &g.params[0]
         else {
             panic!()
         };
         assert_eq!(ident.to_string(), "N");
-        assert_eq!(ty.to_string(), "usize");
+        assert_eq!(quote::ToTokens::to_token_stream(ty).to_string(), "usize");
         let tokens = token_vec(default.clone().unwrap());
         assert!(matches!(
             tokens.first(),
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace
         ));
-
-        let legacy = parse_generics("<const N: usize = { 3 + 4 }>".parse().unwrap()).unwrap();
-        match &legacy.params[0] {
-            GenericParam::Const {
-                ident, ty, default, ..
-            } => {
-                assert_eq!(ident.to_string(), "N");
-                assert_eq!(ty.idents()[0].to_string(), "usize");
-                assert_eq!(default.as_ref().unwrap().to_string(), "{ 3 + 4 }");
-            }
-            _ => panic!(),
-        }
+        assert!(matches!(
+            g.params[0].const_default(),
+            Ok(Some(crate::expr::Expr::Block(_)))
+        ));
     }
 
     #[test]
@@ -1085,27 +969,29 @@ mod tests {
 
     #[test]
     fn lifetime_bounds_on_every_kind() {
-        let ext =
-            parse_generics_ext("<'a: 'b + 'c, T: 'a, const N: usize>".parse().unwrap()).unwrap();
-        match &ext.params[0] {
-            GenericParamExt::Lifetime { ident, bounds, .. } => {
+        let g = parse_generics("<'a: 'b + 'c, T: 'a, const N: usize>".parse().unwrap()).unwrap();
+        match &g.params[0] {
+            GenericParam::Lifetime { ident, bounds, .. } => {
                 assert_eq!(ident.to_string(), "a");
                 assert_eq!(
-                    bounds.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                    ["b", "c"]
+                    bounds
+                        .iter()
+                        .map(|b| b.tokens().to_string())
+                        .collect::<Vec<_>>(),
+                    ["'b", "'c"]
                 );
             }
             _ => panic!(),
         }
-        match &ext.params[1] {
-            GenericParamExt::Type { bounds, .. } => {
+        match &g.params[1] {
+            GenericParam::Type { bounds, .. } => {
                 assert!(matches!(&bounds[0], Bound::Lifetime(_)));
             }
             _ => panic!(),
         }
-        assert!(matches!(&ext.params[2], GenericParamExt::Const { .. }));
+        assert!(matches!(&g.params[2], GenericParam::Const { .. }));
         assert_eq!(
-            ext.idents()
+            g.idents()
                 .into_iter()
                 .map(|i| i.to_string())
                 .collect::<Vec<_>>(),
@@ -1120,45 +1006,46 @@ mod tests {
             assert_eq!(error.expected, "`,`", "{bad}: {error:?}");
         }
         // A const parameter after a type parameter still reads its type.
-        let ext = parse_generics_ext("<T, const N: usize>".parse().unwrap()).unwrap();
-        assert_eq!(ext.params.len(), 2);
+        let g = parse_generics("<T, const N: usize>".parse().unwrap()).unwrap();
+        assert_eq!(g.params.len(), 2);
     }
 
     #[test]
     fn where_clause_with_qself_and_hrtb() {
-        let ext = parse_generics_ext(
+        let g = parse_generics(
             "<T> where <T as Iterator<Item = u8>>::Item: for<'a> Fn(&'a str) + 'a"
                 .parse()
                 .unwrap(),
         )
         .unwrap();
-        let pred = &ext.where_predicates[0];
+        let pred = &g.where_clause.unwrap().predicates[0];
         assert_eq!(
-            pred.bounded.to_string(),
-            "< T as Iterator < Item = u8 >>:: Item"
+            quote::ToTokens::to_token_stream(&pred.bounded).to_string(),
+            "< T as Iterator < Item = u8 > > :: Item"
         );
         assert_eq!(pred.bounds.len(), 2);
         assert!(matches!(&pred.bounds[0], Bound::For { .. }));
         assert!(matches!(&pred.bounds[1], Bound::Lifetime(_)));
 
         // `::` inside a bounded path must not be mistaken for the `:`.
-        let ext = parse_generics_ext("where std::fmt::Debug: Clone".parse().unwrap()).unwrap();
+        let g = parse_generics("where std::fmt::Debug: Clone".parse().unwrap()).unwrap();
         assert_eq!(
-            ext.where_predicates[0].bounded.to_string(),
+            quote::ToTokens::to_token_stream(&g.where_clause.unwrap().predicates[0].bounded)
+                .to_string(),
             "std :: fmt :: Debug"
         );
     }
 
     #[test]
     fn bound_tokens_round_trip() {
-        let bounds = parse_bounds_ext(
+        let bounds = parse_bounds(
             "for<'a, 'b> Fn(&'a str) -> &'b str + ?Sized"
                 .parse()
                 .unwrap(),
         )
         .unwrap();
         assert_eq!(bounds.len(), 2);
-        let again = parse_bounds_ext(bounds[0].tokens()).unwrap();
+        let again = parse_bounds(bounds[0].tokens()).unwrap();
         assert!(matches!(&again[0], Bound::For { .. }));
         let mut ids = Vec::new();
         again[0].idents(&mut ids);
@@ -1168,7 +1055,7 @@ mod tests {
 
     #[test]
     fn reconstructed_lifetimes_have_joint_apostrophes() {
-        let bounds = parse_bounds_ext("for<'a> Fn(&'a str) + 'b".parse().unwrap()).unwrap();
+        let bounds = parse_bounds("for<'a> Fn(&'a str) + 'b".parse().unwrap()).unwrap();
         for b in &bounds {
             let tt = token_vec(b.tokens());
             assert!(
@@ -1184,13 +1071,13 @@ mod tests {
     #[test]
     fn higher_ranked_bounds_keep_lifetime_bounds() {
         for src in ["for < # [x] 'a : 'b + 'c > Fn (& 'a str)", "for < > Fn ()"] {
-            let bounds = parse_bounds_ext(src.parse().unwrap()).unwrap();
+            let bounds = parse_bounds(src.parse().unwrap()).unwrap();
             assert_eq!(bounds[0].tokens().to_string(), src);
         }
     }
 
     #[test]
-    fn legacy_where_predicates_accept_extended_bounds() {
+    fn where_predicates_accept_extended_bounds() {
         // `deser_attrs.rs` calls `where_predicates` for `bound(...)`; it must
         // consume the same extended grammar as `generics`.
         let tokens: TokenStream = "T: ?Sized + for<'a> Fn(&'a str), U: 'b".parse().unwrap();
@@ -1201,11 +1088,11 @@ mod tests {
         assert_eq!(preds.len(), 2);
         assert_eq!(preds[0].bounds.len(), 2);
         assert_eq!(preds[1].bounds.len(), 1);
-        // Lifetime bounds may be represented as a synthetic path or kept
-        // opaque to retain the apostrophe; the identifier must survive either way.
+        // A lifetime bound keeps its identifier.
+        let mut idents = Vec::new();
+        preds[1].bounds[0].idents(&mut idents);
         assert_eq!(
-            preds[1].bounds[0]
-                .idents()
+            idents
                 .into_iter()
                 .map(|i| i.to_string())
                 .collect::<Vec<_>>(),
@@ -1221,8 +1108,8 @@ mod tests {
             panic!("expected a lifetime")
         };
         assert_eq!(bounds.len(), 2);
-        assert!(matches!(bounds[0], Type::Lifetime(_)), "{bounds:?}");
-        assert!(matches!(bounds[1], Type::Lifetime(_)), "{bounds:?}");
+        assert!(matches!(bounds[0], Bound::Lifetime(_)), "{bounds:?}");
+        assert!(matches!(bounds[1], Bound::Lifetime(_)), "{bounds:?}");
     }
 
     #[test]
@@ -1280,8 +1167,8 @@ mod tests {
     }
 
     #[test]
-    fn bounds_ext_consumes_parenthesised_fn_bounds() {
-        let bounds = parse_bounds_ext("Fn(u8) -> bool + Send + ?Sized".parse().unwrap()).unwrap();
+    fn bounds_consumes_parenthesised_fn_bounds() {
+        let bounds = parse_bounds("Fn(u8) -> bool + Send + ?Sized".parse().unwrap()).unwrap();
         assert_eq!(bounds.len(), 3);
         assert!(matches!(&bounds[0], Bound::Trait(_)));
         assert_eq!(bounds[0].tokens().to_string(), "Fn (u8) -> bool");

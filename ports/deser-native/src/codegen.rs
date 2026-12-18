@@ -236,7 +236,7 @@ pub(crate) fn generics_tokens(
                 ty_params.push(lifetime);
             }
             GenericParam::Type { ident, bounds, .. } => {
-                let bounds = bounds.iter().map(|b| bound_tokens(b, &lifetimes));
+                let bounds = bounds.iter().map(|b| b.tokens());
                 if bounds.len() == 0 {
                     decl_params.push(quote! { #ident });
                 } else {
