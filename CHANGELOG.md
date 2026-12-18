@@ -15,6 +15,8 @@
 - `item::File`, a whole Rust file with a shebang, inner attributes and items,
   with `item::parse_file` for a token stream and `item::parse_file_str` for
   source text, and `ParseQuote` for it behind `parse-quote`.
+- `Visit::visit_file`, `VisitMut::visit_file_mut` and `Fold::fold_file`,
+  walking a `File`'s inner attributes and items.
 - `Visit`, `VisitMut` and `Fold` descend into `FnBody::Block`, with
   `visit_fn_body`, `visit_fn_body_mut` and `fold_fn_body`, and walk the
   patterns and items kept as tokens in statements, match arms, closure

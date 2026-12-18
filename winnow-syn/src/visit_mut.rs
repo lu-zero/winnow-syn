@@ -26,7 +26,7 @@ use crate::expr::{
 use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
-    ConstItem, ExternCrate, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
+    ConstItem, ExternCrate, File, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
     ItemKind, Macro2Item, MacroItem, ModItem, Receiver, Signature, StaticItem, TraitAlias,
     TraitItem, TypeItem, TypedArg, UseTree, Variadic,
 };
@@ -320,6 +320,12 @@ pub trait VisitMut {
     #[cfg(feature = "derive")]
     fn visit_variant_mut(&mut self, i: &mut Variant) {
         visit_variant_mut(self, i);
+    }
+
+    /// See [`Visit::visit_file`](crate::visit::Visit::visit_file).
+    #[cfg(feature = "item")]
+    fn visit_file_mut(&mut self, i: &mut File) {
+        visit_file_mut(self, i);
     }
 
     /// See [`Visit::visit_item`](crate::visit::Visit::visit_item).
@@ -1103,6 +1109,17 @@ pub fn visit_variant_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Variant) {
     }
     v.visit_ident_mut(&mut i.ident);
     v.visit_fields_mut(&mut i.fields);
+}
+
+#[cfg(feature = "item")]
+/// The default body of [`VisitMut::visit_file_mut`].
+pub fn visit_file_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut File) {
+    for attr in &mut i.attrs {
+        v.visit_attribute_mut(attr);
+    }
+    for item in &mut i.items {
+        v.visit_item_mut(item);
+    }
 }
 
 #[cfg(feature = "item")]
@@ -2052,6 +2069,15 @@ mod tests {
             .collect();
         assert_eq!(before, after);
         assert!(after[0].0.starts_with("#!"), "{:?}", after[0].0);
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn rewrites_a_files_items() {
+        let mut file = crate::item::parse_file("fn f(x: u8) {}".parse().unwrap()).unwrap();
+        RenameBinding.visit_file_mut(&mut file);
+        let text = crate::emit::item_tokens(&file.items[0]).to_string();
+        assert!(text.contains("renamed"), "{text}");
     }
 
     #[cfg(feature = "item")]

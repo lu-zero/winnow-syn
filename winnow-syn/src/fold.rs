@@ -26,7 +26,7 @@ use crate::expr::{
 use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
-    ConstItem, ExternCrate, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
+    ConstItem, ExternCrate, File, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
     ItemKind, Macro2Item, MacroItem, ModContent, ModItem, Receiver, Signature, StaticItem,
     TraitAlias, TraitItem, TypeItem, TypedArg, UseKind, UsePath, UseTree, Variadic,
 };
@@ -318,6 +318,12 @@ pub trait Fold {
     #[cfg(feature = "derive")]
     fn fold_variant(&mut self, i: Variant) -> Variant {
         fold_variant(self, i)
+    }
+
+    /// See [`Visit::visit_file`](crate::visit::Visit::visit_file).
+    #[cfg(feature = "item")]
+    fn fold_file(&mut self, i: File) -> File {
+        fold_file(self, i)
     }
 
     /// See [`Visit::visit_item`](crate::visit::Visit::visit_item).
@@ -1448,6 +1454,14 @@ pub fn fold_variant<V: Fold + ?Sized>(v: &mut V, mut i: Variant) -> Variant {
 }
 
 #[cfg(feature = "item")]
+/// The default body of [`Fold::fold_file`].
+pub fn fold_file<V: Fold + ?Sized>(v: &mut V, mut i: File) -> File {
+    i.attrs = i.attrs.into_iter().map(|a| v.fold_attribute(a)).collect();
+    i.items = i.items.into_iter().map(|item| v.fold_item(item)).collect();
+    i
+}
+
+#[cfg(feature = "item")]
 /// The default body of [`Fold::fold_item`].
 pub fn fold_item<V: Fold + ?Sized>(v: &mut V, mut i: Item) -> Item {
     // A struct, enum or union keeps its attributes in its DeriveInput too:
@@ -2433,6 +2447,18 @@ mod tests {
             self.0.push(i.path().to_string());
             i
         }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn folds_a_files_attributes_and_items() {
+        let file =
+            crate::item::parse_file("#![allow(x)] #[inline] fn f() {}".parse().unwrap()).unwrap();
+        let mut folder = FoldedAttributes::default();
+        let file = folder.fold_file(file);
+        assert_eq!(folder.0, ["allow", "inline"]);
+        assert_eq!(file.attrs.len(), 1);
+        assert_eq!(file.items.len(), 1);
     }
 
     #[cfg(feature = "item")]

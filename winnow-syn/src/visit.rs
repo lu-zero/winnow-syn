@@ -40,7 +40,7 @@ use crate::expr::{
 use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
-    ConstItem, ExternCrate, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
+    ConstItem, ExternCrate, File, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
     ItemKind, Macro2Item, MacroItem, ModItem, Receiver, Signature, StaticItem, TraitAlias,
     TraitItem, TypeItem, TypedArg, UseTree, Variadic,
 };
@@ -343,6 +343,13 @@ pub trait Visit {
     }
 
     // ---- items ----
+
+    /// A whole file: its inner attributes, then its items.  The shebang is a
+    /// string, not a node, and is not visited.
+    #[cfg(feature = "item")]
+    fn visit_file(&mut self, i: &File) {
+        visit_file(self, i);
+    }
 
     /// Any item, dispatching on its kind.
     #[cfg(feature = "item")]
@@ -1116,6 +1123,17 @@ pub fn visit_variant<V: Visit + ?Sized>(v: &mut V, i: &Variant) {
     }
     v.visit_ident(&i.ident);
     v.visit_fields(&i.fields);
+}
+
+#[cfg(feature = "item")]
+/// The default body of [`Visit::visit_file`].
+pub fn visit_file<V: Visit + ?Sized>(v: &mut V, i: &File) {
+    for attr in &i.attrs {
+        v.visit_attribute(attr);
+    }
+    for item in &i.items {
+        v.visit_item(item);
+    }
 }
 
 #[cfg(feature = "item")]
@@ -1952,6 +1970,16 @@ mod tests {
         fn visit_attribute(&mut self, i: &Attribute) {
             self.0.push(i.path().to_string());
         }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn visits_a_files_attributes_and_items() {
+        let file =
+            crate::item::parse_file("#![allow(x)] #[inline] fn f() {}".parse().unwrap()).unwrap();
+        let mut visitor = Attributes::default();
+        visitor.visit_file(&file);
+        assert_eq!(visitor.0, ["allow", "inline"]);
     }
 
     #[cfg(feature = "item")]
