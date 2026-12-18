@@ -26,20 +26,20 @@ pub enum Lit {
     Int(SharedStr),
     Float(SharedStr),
     Char(SharedStr),
-    /// A `b"..."` literal: unescaped bytes plus the original token's span.
+    /// A `b"..."` literal: unescaped bytes plus the token as written.
     ByteStr {
         bytes: Vec<u8>,
-        span: Span,
+        token: Literal,
     },
-    /// A `b'x'` literal: the byte value plus the original token's span.
+    /// A `b'x'` literal: the byte value plus the token as written.
     Byte {
         value: u8,
-        span: Span,
+        token: Literal,
     },
-    /// A `c"..."` literal: bytes without the trailing NUL, plus the span.
+    /// A `c"..."` literal: bytes without the trailing NUL, plus the token as written.
     CStr {
         bytes: Vec<u8>,
-        span: Span,
+        token: Literal,
     },
     Bool(bool),
     /// Anything not worth interpreting (raw tokens).
@@ -82,8 +82,8 @@ impl Lit {
     /// The original token span, for literals that retain one.
     pub fn span(&self) -> Option<Span> {
         match self {
-            Lit::ByteStr { span, .. } | Lit::Byte { span, .. } | Lit::CStr { span, .. } => {
-                Some(*span)
+            Lit::ByteStr { token, .. } | Lit::Byte { token, .. } | Lit::CStr { token, .. } => {
+                Some(token.span())
             }
             _ => None,
         }
@@ -624,21 +624,29 @@ fn is_float_text(text: &str) -> bool {
 
 pub(crate) fn literal_expr_tokens(input: &mut Tokens<'_>) -> Result<Expr> {
     let lit = crate::tokens::literal(input)?.clone();
-    let span = lit.span();
     let text = lit.to_string();
     let kind = if text.starts_with("b'") {
         match unquote_byte(&text) {
-            Some(value) => Lit::Byte { value, span },
+            Some(value) => Lit::Byte {
+                value,
+                token: lit.clone(),
+            },
             None => Lit::Other(lit_to_stream(&lit)),
         }
     } else if text.starts_with("b\"") || text.starts_with("br\"") || text.starts_with("br#") {
         match unquote_bytes(&text, 'b') {
-            Some(bytes) => Lit::ByteStr { bytes, span },
+            Some(bytes) => Lit::ByteStr {
+                bytes,
+                token: lit.clone(),
+            },
             None => Lit::Other(lit_to_stream(&lit)),
         }
     } else if text.starts_with("c\"") || text.starts_with("cr\"") || text.starts_with("cr#") {
         match unquote_bytes(&text, 'c') {
-            Some(bytes) => Lit::CStr { bytes, span },
+            Some(bytes) => Lit::CStr {
+                bytes,
+                token: lit.clone(),
+            },
             None => Lit::Other(lit_to_stream(&lit)),
         }
     } else {
@@ -1036,34 +1044,26 @@ mod tests {
         for (src, expected) in cases {
             let expr = parse_expr(src.parse().unwrap()).unwrap();
             let emitted = crate::emit::expr_tokens(&expr);
+            // The written spelling is kept, raw or escaped.
+            assert_eq!(emitted.to_string(), src);
             let again = parse_expr(emitted).unwrap();
             assert_eq!(again.as_byte_str(), Some(expected), "{src}");
         }
         for (src, expected) in [("b'x'", b'x'), (r"b'\xFF'", 0xff)] {
             let expr = parse_expr(src.parse().unwrap()).unwrap();
-            let again = parse_expr(crate::emit::expr_tokens(&expr)).unwrap();
+            let emitted = crate::emit::expr_tokens(&expr);
+            assert_eq!(emitted.to_string(), src);
+            let again = parse_expr(emitted).unwrap();
             assert_eq!(again.as_byte(), Some(expected), "{src}");
         }
-        let expr = parse_expr("c\"hi\"".parse().unwrap()).unwrap();
-        let again = parse_expr(crate::emit::expr_tokens(&expr)).unwrap();
-        assert_eq!(again.as_c_str(), Some(&b"hi"[..]));
-
-        // An interior NUL cannot be a valid C-string literal, but a hand-built
-        // one must not vanish from the generated code.
-        let span = "x"
-            .parse::<TokenStream>()
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap()
-            .span();
-        let expr = Expr::Lit(Lit::CStr {
-            bytes: vec![b'a', 0, b'b'],
-            span,
-        });
-        let emitted = crate::emit::expr_tokens(&expr).to_string();
-        assert!(emitted.contains("compile_error"), "{emitted}");
-        assert!(emitted.contains("interior NUL"), "{emitted}");
+        // A C string keeps its token too.
+        for (src, expected) in [("c\"hi\"", &b"hi"[..]), (r#"c"a\\b""#, &b"a\\b"[..])] {
+            let expr = parse_expr(src.parse().unwrap()).unwrap();
+            let emitted = crate::emit::expr_tokens(&expr);
+            assert_eq!(emitted.to_string(), src);
+            let again = parse_expr(emitted).unwrap();
+            assert_eq!(again.as_c_str(), Some(expected), "{src}");
+        }
     }
 
     #[test]

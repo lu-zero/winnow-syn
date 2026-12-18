@@ -341,8 +341,8 @@ impl TokenSpans for crate::expr::Lit {
         use crate::expr::Lit;
         match self {
             Lit::Other(tokens) => tokens.collect_token_spans(out),
-            Lit::ByteStr { span, .. } | Lit::Byte { span, .. } | Lit::CStr { span, .. } => {
-                out.push(*span);
+            Lit::ByteStr { token, .. } | Lit::Byte { token, .. } | Lit::CStr { token, .. } => {
+                out.push(token.span());
             }
             // These literals only keep their decoded value, not tokens.
             Lit::Str(_) | Lit::Int(_) | Lit::Float(_) | Lit::Char(_) | Lit::Bool(_) => {}

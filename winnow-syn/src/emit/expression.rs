@@ -4,7 +4,6 @@ use super::*;
 use crate::expr::{
     Block, Cond, Expr, Label, Lit, MatchArm, Member, RangeOp, Stmt, StmtKind, StructField,
 };
-use std::ffi::CStr;
 
 /// Render an operator such as `+=` into puncts with rustc joint spacing.
 fn op_tokens(op: &str) -> TokenStream {
@@ -123,27 +122,12 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             quote! { #(#attrs)* #expr }
         }
         Expr::Lit(Lit::Str(s)) => literal_tokens(Literal::string(s), Span::call_site()),
-        Expr::Lit(Lit::ByteStr { bytes, span }) => {
-            literal_tokens(Literal::byte_string(bytes), *span)
-        }
-        Expr::Lit(Lit::Byte { value, span }) => {
-            literal_tokens(Literal::byte_character(*value), *span)
-        }
-        Expr::Lit(Lit::CStr { bytes, span }) => {
-            let mut with_nul = bytes.clone();
-            with_nul.push(0);
-            match CStr::from_bytes_with_nul(&with_nul) {
-                Ok(cstr) => literal_tokens(Literal::c_string(cstr), *span),
-                // Interior NULs cannot appear in a valid C-string literal, and
-                // dropping the literal would lose it from the generated code.
-                // Report it where the literal was instead.
-                Err(_) => {
-                    let message = Literal::string(&format!(
-                        "C string literal contains an interior NUL: {bytes:?}"
-                    ));
-                    quote_spanned! { *span=> compile_error! { #message } }
-                }
-            }
+        // Byte and C strings keep their token, so a raw or escaped spelling
+        // round-trips as written.
+        Expr::Lit(Lit::ByteStr { token, .. })
+        | Expr::Lit(Lit::Byte { token, .. })
+        | Expr::Lit(Lit::CStr { token, .. }) => {
+            std::iter::once(TokenTree::Literal(token.clone())).collect()
         }
         Expr::Lit(Lit::Int(s) | Lit::Float(s) | Lit::Char(s)) => {
             s.parse::<TokenStream>().unwrap_or_else(|_| quote! { #s })
