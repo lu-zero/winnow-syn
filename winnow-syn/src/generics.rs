@@ -303,6 +303,10 @@ impl Bound {
     }
 
     /// The bound as a [`Type`], for emitters that take one.
+    ///
+    /// This is lossy for a [`Bound::For`]: its tokens become the type's, and
+    /// [`Bound::from_type`] reads that back as a [`Bound::Trait`], because a
+    /// [`Type`] has no higher-ranked bound shape.
     pub fn to_type(&self) -> Type {
         match self {
             Bound::Lifetime(lt) => Type::Lifetime(lt.clone()),
@@ -315,7 +319,8 @@ impl Bound {
     /// The bound for a [`Type`], the other view of the same grammar.
     ///
     /// A [`Type::Maybe`] has no span for its `?`, so the `?` takes the span of
-    /// the type it wraps.
+    /// the type it wraps.  This is not the inverse of [`Bound::to_type`] for a
+    /// [`Bound::For`], whose higher-ranked shape a [`Type`] cannot carry.
     pub fn from_type(ty: Type) -> Bound {
         match ty {
             Type::Lifetime(ident) => Bound::Lifetime(ident),
@@ -913,6 +918,13 @@ mod tests {
         assert!(matches!(bounds[0].to_type(), Type::Maybe(_)));
         let predicate = &g.where_clause.unwrap().predicates[0];
         assert!(matches!(predicate.bounds[0].to_type(), Type::Maybe(_)));
+    }
+
+    #[test]
+    fn a_for_bound_loses_its_shape_through_a_type() {
+        let bounds = parse_bounds("for<'a> Fn(&'a str)".parse().unwrap()).unwrap();
+        let ty = bounds[0].to_type();
+        assert!(matches!(Bound::from_type(ty), Bound::Trait(_)));
     }
 
     #[test]
