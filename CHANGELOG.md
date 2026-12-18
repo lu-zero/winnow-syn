@@ -9,8 +9,9 @@
   (`pat::TypePat`), a `pat: Type` pattern.  Each is parsed, emitted, and
   walked by `Visit`, `VisitMut` and `Fold`.
 - `DeriveInput::close_span`, `Field::close_span` and `Variant::close_span`,
-  the span of the node's last token as written, and `DeriveInput::whole_span`
-  and `Variant::whole_span`, as syn's `Spanned` gives them.
+  the span of the node's last token as written, `Field::ty_span`, the span of
+  a field type's first token, and `DeriveInput::whole_span` and
+  `Variant::whole_span`, as syn's `Spanned` gives them.
 - `item::File`, a whole Rust file with a shebang, inner attributes and items,
   with `item::parse_file` for a token stream and `item::parse_file_str` for
   source text, and `ParseQuote` for it behind `parse-quote`.
@@ -83,8 +84,7 @@
 ### Removed
 
 - `derive::Field::ty_tokens` (0.3.0, breaking): emit `Field::ty` with
-  `quote!` instead. `Field::whole_span` now ends at the last token the AST
-  keeps for the type, so a closing `)`, `]` or `>` is not covered.
+  `quote!` instead.
 
 ## 0.2.1 (2026-12-18)
 
