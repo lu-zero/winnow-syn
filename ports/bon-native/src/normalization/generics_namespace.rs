@@ -13,30 +13,30 @@ pub(crate) struct GenericsNamespace {
     pub(crate) lifetimes: BTreeSet<String>,
 }
 
-impl<'ast> Visit<'ast> for GenericsNamespace {
-    fn visit_ident(&mut self, ident: &'ast Ident) {
+impl Visit for GenericsNamespace {
+    fn visit_ident(&mut self, ident: &Ident) {
         self.idents.insert(ident.to_string());
     }
 
-    fn visit_meta_list(&mut self, meta_list: &'ast winnow_syn::attrs::MetaItem) {
+    fn visit_meta_list(&mut self, meta_list: &winnow_syn::attrs::MetaItem) {
         winnow_syn::visit::visit_meta_list(self, meta_list);
         if let MetaKind::List(group) = &meta_list.kind {
             self.visit_token_stream(group.stream());
         }
     }
 
-    fn visit_meta_name_value(&mut self, meta: &'ast winnow_syn::attrs::MetaItem) {
+    fn visit_meta_name_value(&mut self, meta: &winnow_syn::attrs::MetaItem) {
         winnow_syn::visit::visit_meta_name_value(self, meta);
         if let MetaKind::Value(value) = &meta.kind {
             self.visit_token_stream(value.tokens.clone());
         }
     }
 
-    fn visit_lifetime(&mut self, lifetime: &'ast Ident) {
+    fn visit_lifetime(&mut self, lifetime: &Ident) {
         self.lifetimes.insert(lifetime.to_string());
     }
 
-    fn visit_item(&mut self, _item: &'ast winnow_syn::item::Item) {
+    fn visit_item(&mut self, _item: &winnow_syn::item::Item) {
         // Don't recurse into child items. They don't inherit the parent item's generics.
     }
 }

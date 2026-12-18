@@ -1,7 +1,10 @@
 //! Feature `parse-quote`: build a node from quoted tokens.
 //!
 //! [`ParseQuote`] is implemented for the AST nodes that have a whole-stream
-//! parser.  [`parse_quote!`](crate::parse_quote!) infers the type from context:
+//! parser.  It is the only whole-value parse trait: the per-module `parse_*`
+//! functions stay the parsers, because a type can have several entry points
+//! (generics has five) and they compose with winnow combinators.
+//! [`parse_quote!`](crate::parse_quote!) infers the type from context:
 //!
 //! ```
 //! use winnow_syn::parse_quote;
@@ -177,6 +180,13 @@ impl ParseQuote for Vec<crate::item::Item> {
     }
 }
 
+#[cfg(feature = "item")]
+impl ParseQuote for crate::item::File {
+    fn parse_quote(tokens: TokenStream) -> Result<Self> {
+        crate::item::parse_file(tokens)
+    }
+}
+
 #[cfg(feature = "attrs")]
 impl ParseQuote for crate::attrs::Attribute {
     fn parse_quote(tokens: TokenStream) -> Result<Self> {
@@ -227,6 +237,15 @@ mod tests {
         assert!(parse_str::<crate::Ident>("name more").is_err());
         assert!(parse_str::<()>("").is_ok());
         assert!(parse_str::<()>("more").is_err());
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn a_file_parses_quote() {
+        use crate::item::File;
+        let file: File = parse2("#![no_std] fn f() {}".parse().unwrap()).unwrap();
+        assert_eq!(file.attrs.len(), 1);
+        assert_eq!(file.items.len(), 1);
     }
 
     #[cfg(feature = "attrs")]

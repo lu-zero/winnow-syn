@@ -11,9 +11,23 @@
 - `DeriveInput::close_span`, `Field::close_span` and `Variant::close_span`,
   the span of the node's last token as written, and `DeriveInput::whole_span`
   and `Variant::whole_span`, as syn's `Spanned` gives them.
+- `item::File`, a whole Rust file with a shebang, inner attributes and items,
+  with `item::parse_file` for a token stream and `item::parse_file_str` for
+  source text, and `ParseQuote` for it behind `parse-quote`.
+- `Visit`, `VisitMut` and `Fold` descend into `FnBody::Block`, with
+  `visit_fn_body`, `visit_fn_body_mut` and `fold_fn_body`, and walk the
+  patterns and items kept as tokens in statements, match arms, closure
+  parameters, conditions and `for` expressions. A body or pattern that does
+  not parse is skipped, and a mutable walk writes a body, pattern or item
+  back only when its re-emitted text changed: `to_string()` is the
+  comparison, so a walk that changes only spans keeps the original tokens.
 
 ### Changed
 
+- `Visit` no longer takes a lifetime: `Visit<'ast>` is `Visit`, and its
+  methods take `&T` instead of `&'ast T`. The AST owns its data, and the
+  lifetime blocked walking a node parsed on demand inside a walk (0.3.0,
+  breaking).
 - `generics::GenericsExt`, `GenericParamExt` and `PredicateExt` are gone:
   `Generics` is the one type, with each bound a `generics::Bound` that keeps
   `?Sized`, `for<'a>` and the bound's syntax, parsed const-parameter types and
@@ -34,6 +48,7 @@
 - `derive::DeriveInput`, `derive::Field` and `derive::Variant` have a
   `close_span` field; `Field::whole_span` ends there, so it covers the
   closing delimiters of the type (0.3.0, breaking).
+
 - `emit::lifetime_names` returns `HashSet<&Ident>`, borrowed from the
   generics, instead of `HashSet<String>`, and `emit::bound_tokens` and
   `emit::where_predicate_tokens_with` take that borrowed set. `static` is

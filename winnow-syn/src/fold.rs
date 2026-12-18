@@ -26,9 +26,9 @@ use crate::expr::{
 use crate::generics::{Bound, GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
-    ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
-    Macro2Item, MacroItem, ModContent, ModItem, Receiver, Signature, StaticItem, TraitAlias,
-    TraitItem, TypeItem, TypedArg, UseKind, UsePath, UseTree, Variadic,
+    ConstItem, ExternCrate, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
+    ItemKind, Macro2Item, MacroItem, ModContent, ModItem, Receiver, Signature, StaticItem,
+    TraitAlias, TraitItem, TypeItem, TypedArg, UseKind, UsePath, UseTree, Variadic,
 };
 #[cfg(feature = "pat")]
 use crate::pat::{
@@ -40,6 +40,8 @@ use crate::path::{AssocBound, Binding, GenericArg, GenericArgs, Path, PathSegmen
 #[cfg(feature = "types")]
 use crate::ty::{BareFnArg, ConstArg, ForLifetime, Type};
 use crate::*;
+#[cfg(feature = "expr")]
+use quote::ToTokens;
 
 /// A consuming walk over the AST.  See the [module documentation](self).
 pub trait Fold {
@@ -334,6 +336,12 @@ pub trait Fold {
     #[cfg(feature = "item")]
     fn fold_item_fn(&mut self, i: FnItem) -> FnItem {
         fold_item_fn(self, i)
+    }
+
+    /// See [`Visit::visit_fn_body`](crate::visit::Visit::visit_fn_body).
+    #[cfg(feature = "item")]
+    fn fold_fn_body(&mut self, i: FnBody) -> FnBody {
+        fold_fn_body(self, i)
     }
 
     /// See [`Visit::visit_signature`](crate::visit::Visit::visit_signature).
@@ -1475,7 +1483,32 @@ pub fn fold_item_kind<V: Fold + ?Sized>(v: &mut V, i: ItemKind) -> ItemKind {
 /// The default body of [`Fold::fold_item_fn`].
 pub fn fold_item_fn<V: Fold + ?Sized>(v: &mut V, mut i: FnItem) -> FnItem {
     i.sig = v.fold_signature(i.sig);
+    i.body = v.fold_fn_body(i.body);
     i
+}
+
+#[cfg(feature = "item")]
+/// The default body of [`Fold::fold_fn_body`].
+///
+/// The block is parsed and folded, and the body is rebuilt only when the fold
+/// changed its tokens; a body that does not parse keeps its tokens untouched.
+pub fn fold_fn_body<V: Fold + ?Sized>(v: &mut V, i: FnBody) -> FnBody {
+    let FnBody::Block(group) = i else {
+        return i;
+    };
+    let Ok(block) = crate::expr::parse_block(TokenTree::Group(group.clone()).into()) else {
+        return FnBody::Block(group);
+    };
+    let before = block_stream(&block);
+    let block = v.fold_block(block);
+    let after = block_stream(&block);
+    if before.to_string() == after.to_string() {
+        return FnBody::Block(group);
+    }
+    let span = group.span();
+    let mut group = Group::new(Delimiter::Brace, after);
+    group.set_span(span);
+    FnBody::Block(group)
 }
 
 #[cfg(feature = "item")]
@@ -1586,6 +1619,7 @@ pub fn fold_impl_item<V: Fold + ?Sized>(v: &mut V, i: Item) -> Item {
 /// The default body of [`Fold::fold_impl_item_fn`].
 pub fn fold_impl_item_fn<V: Fold + ?Sized>(v: &mut V, mut i: FnItem) -> FnItem {
     i.sig = v.fold_signature(i.sig);
+    i.body = v.fold_fn_body(i.body);
     i
 }
 
@@ -1964,7 +1998,7 @@ pub fn fold_expr<V: Fold + ?Sized>(v: &mut V, i: Expr) -> Expr {
         } => Expr::For {
             span,
             label: label.map(|l| v.fold_label(l)),
-            pat,
+            pat: fold_pattern_tokens(v, pat),
             expr: Box::new(v.fold_expr(*expr)),
             body: v.fold_block(body),
         },
@@ -2028,6 +2062,20 @@ pub fn fold_block<V: Fold + ?Sized>(v: &mut V, mut i: Block) -> Block {
     i
 }
 
+/// A block's statements without the braces, as the expression emitter writes them.
+#[cfg(feature = "item")]
+fn block_stream(block: &Block) -> TokenStream {
+    match crate::expr::Expr::Block(block.clone())
+        .to_token_stream()
+        .into_iter()
+        .next()
+    {
+        Some(TokenTree::Group(group)) => group.stream(),
+        // Dropping the statements silently would corrupt every rewritten body.
+        other => panic!("Expr::Block must emit its brace group first, got {other:?}"),
+    }
+}
+
 #[cfg(feature = "expr")]
 /// The default body of [`Fold::fold_stmt`].
 pub fn fold_stmt<V: Fold + ?Sized>(v: &mut V, mut i: Stmt) -> Stmt {
@@ -2047,13 +2095,59 @@ pub fn fold_stmt_kind<V: Fold + ?Sized>(v: &mut V, i: StmtKind) -> StmtKind {
             expr,
             else_,
         } => StmtKind::Let {
-            pat,
+            pat: fold_pattern_tokens(v, pat),
             ty: ty.map(|(span, ty)| (span, Box::new(v.fold_type(*ty)))),
             expr: expr.map(|e| v.fold_expr(e)),
             else_: else_.map(|b| v.fold_block(b)),
         },
-        StmtKind::Item(tokens) => StmtKind::Item(tokens),
+        StmtKind::Item(tokens) => StmtKind::Item(fold_item_tokens(v, tokens)),
         StmtKind::Empty => StmtKind::Empty,
+    }
+}
+
+/// Fold a pattern kept as raw tokens, writing it back only when it changed.
+#[cfg(feature = "expr")]
+fn fold_pattern_tokens<V: Fold + ?Sized>(v: &mut V, tokens: TokenStream) -> TokenStream {
+    #[cfg(feature = "pat")]
+    {
+        let Ok(pat) = crate::pat::parse_pattern(tokens.clone()) else {
+            return tokens;
+        };
+        let before = crate::emit::pat_tokens(&pat).to_string();
+        let pat = v.fold_pat(pat);
+        let after = crate::emit::pat_tokens(&pat);
+        if after.to_string() != before {
+            return after;
+        }
+        tokens
+    }
+    #[cfg(not(feature = "pat"))]
+    {
+        let _ = v;
+        tokens
+    }
+}
+
+/// Fold an item kept as raw tokens, writing it back only when it changed.
+#[cfg(feature = "expr")]
+fn fold_item_tokens<V: Fold + ?Sized>(v: &mut V, tokens: TokenStream) -> TokenStream {
+    #[cfg(feature = "item")]
+    {
+        let Ok(item) = crate::item::parse_item_stream(tokens.clone()) else {
+            return tokens;
+        };
+        let before = crate::emit::item_tokens(&item).to_string();
+        let item = v.fold_item(item);
+        let after = crate::emit::item_tokens(&item);
+        if after.to_string() != before {
+            return after;
+        }
+        tokens
+    }
+    #[cfg(not(feature = "item"))]
+    {
+        let _ = v;
+        tokens
     }
 }
 
@@ -2067,7 +2161,7 @@ pub fn fold_cond<V: Fold + ?Sized>(v: &mut V, i: Cond) -> Cond {
             expr,
             let_span,
         } => Cond::Let {
-            pat,
+            pat: fold_pattern_tokens(v, pat),
             expr: Box::new(v.fold_expr(*expr)),
             let_span,
         },
@@ -2078,6 +2172,7 @@ pub fn fold_cond<V: Fold + ?Sized>(v: &mut V, i: Cond) -> Cond {
 #[cfg(feature = "expr")]
 /// The default body of [`Fold::fold_match_arm`].
 pub fn fold_match_arm<V: Fold + ?Sized>(v: &mut V, mut i: MatchArm) -> MatchArm {
+    i.pat = fold_pattern_tokens(v, i.pat);
     i.guard = i.guard.map(|guard| v.fold_cond(guard));
     i.body = v.fold_expr(i.body);
     i
@@ -2096,6 +2191,7 @@ pub fn fold_struct_field<V: Fold + ?Sized>(v: &mut V, mut i: StructField) -> Str
 /// The default body of [`Fold::fold_closure_param`].
 pub fn fold_closure_param<V: Fold + ?Sized>(v: &mut V, mut i: ClosureParam) -> ClosureParam {
     i.attrs = i.attrs.into_iter().map(|a| v.fold_attribute(a)).collect();
+    i.pat = fold_pattern_tokens(v, i.pat);
     i.ty = i.ty.map(|(span, ty)| (span, Box::new(v.fold_type(*ty))));
     i
 }
@@ -2232,7 +2328,16 @@ pub fn fold_pat_with_guard<V: Fold + ?Sized>(v: &mut V, mut i: PatWithGuard) -> 
 
 #[cfg(feature = "pat")]
 /// The default body of [`Fold::fold_guard`].
-pub fn fold_guard<V: Fold + ?Sized>(_v: &mut V, i: Guard) -> Guard {
+pub fn fold_guard<V: Fold + ?Sized>(v: &mut V, mut i: Guard) -> Guard {
+    let Ok(expr) = crate::expr::parse_expr(i.expr.clone()) else {
+        return i;
+    };
+    let before = crate::emit::expr_tokens(&expr).to_string();
+    let expr = v.fold_expr(expr);
+    let after = crate::emit::expr_tokens(&expr);
+    if after.to_string() != before {
+        i.expr = after;
+    }
     i
 }
 
@@ -2301,5 +2406,34 @@ mod tests {
             crate::emit::type_tokens(&ty).to_string(),
             "fn (folded : u8)"
         );
+    }
+
+    #[cfg(feature = "item")]
+    struct RenameLifetime;
+
+    #[cfg(feature = "item")]
+    impl Fold for RenameLifetime {
+        fn fold_lifetime(&mut self, i: Ident) -> Ident {
+            if i == "a" {
+                Ident::new("renamed", i.span())
+            } else {
+                i
+            }
+        }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn folds_a_lifetime_in_a_function_body() {
+        let item = crate::item::parse_item_stream(
+            "fn f() { let x: &'a u8 = &y; fn inner(w: &'a u8) {} }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let item = RenameLifetime.fold_item(item);
+        let text = crate::emit::item_tokens(&item).to_string();
+        assert_eq!(text.matches("'renamed").count(), 2, "{text}");
+        assert!(!text.contains("'a"), "{text}");
     }
 }
