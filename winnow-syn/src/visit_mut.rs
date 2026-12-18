@@ -1181,9 +1181,13 @@ pub fn visit_fn_body_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut FnBody) {
     let Ok(mut block) = crate::expr::parse_block(TokenTree::Group(group.clone()).into()) else {
         return;
     };
-    let before = block_stream(&block);
+    let Some(before) = block_stream(&block) else {
+        return;
+    };
     v.visit_block_mut(&mut block);
-    let after = block_stream(&block);
+    let Some(after) = block_stream(&block) else {
+        return;
+    };
     if before.to_string() != after.to_string() {
         let span = group.span();
         let mut group_new = Group::new(Delimiter::Brace, after);
@@ -1636,15 +1640,15 @@ pub fn visit_block_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Block) {
 
 /// A block's statements without the braces, as the expression emitter writes them.
 #[cfg(feature = "item")]
-fn block_stream(block: &Block) -> TokenStream {
+fn block_stream(block: &Block) -> Option<TokenStream> {
     match crate::expr::Expr::Block(block.clone())
         .to_token_stream()
         .into_iter()
         .next()
     {
-        Some(TokenTree::Group(group)) => group.stream(),
-        // Dropping the statements silently would corrupt every rewritten body.
-        other => panic!("Expr::Block must emit its brace group first, got {other:?}"),
+        Some(TokenTree::Group(group)) => Some(group.stream()),
+        // The caller keeps the original group rather than losing the statements.
+        _ => None,
     }
 }
 

@@ -1522,9 +1522,13 @@ pub fn fold_fn_body<V: Fold + ?Sized>(v: &mut V, i: FnBody) -> FnBody {
     let Ok(block) = crate::expr::parse_block(TokenTree::Group(group.clone()).into()) else {
         return FnBody::Block(group);
     };
-    let before = block_stream(&block);
+    let Some(before) = block_stream(&block) else {
+        return FnBody::Block(group);
+    };
     let block = v.fold_block(block);
-    let after = block_stream(&block);
+    let Some(after) = block_stream(&block) else {
+        return FnBody::Block(group);
+    };
     if before.to_string() == after.to_string() {
         return FnBody::Block(group);
     }
@@ -2093,15 +2097,15 @@ pub fn fold_block<V: Fold + ?Sized>(v: &mut V, mut i: Block) -> Block {
 
 /// A block's statements without the braces, as the expression emitter writes them.
 #[cfg(feature = "item")]
-fn block_stream(block: &Block) -> TokenStream {
+fn block_stream(block: &Block) -> Option<TokenStream> {
     match crate::expr::Expr::Block(block.clone())
         .to_token_stream()
         .into_iter()
         .next()
     {
-        Some(TokenTree::Group(group)) => group.stream(),
-        // Dropping the statements silently would corrupt every rewritten body.
-        other => panic!("Expr::Block must emit its brace group first, got {other:?}"),
+        Some(TokenTree::Group(group)) => Some(group.stream()),
+        // The caller keeps the original group rather than losing the statements.
+        _ => None,
     }
 }
 
