@@ -6,23 +6,23 @@
 
 use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote};
-use winnow_syn::attrs::{unquote, Attribute, MetaKind};
+use winnow_syn::TokenStream;
+use winnow_syn::attrs::{Attribute, MetaKind, unquote};
 use winnow_syn::derive::{Data, DeriveInput, Field as SynField, Fields};
 use winnow_syn::emit::type_tokens;
 use winnow_syn::path::GenericArgs;
 use winnow_syn::ty::Type;
-use winnow_syn::TokenStream;
 
-use crate::common::{self, Error, Result, DOC_LEFT_OUT};
+use crate::common::{self, DOC_LEFT_OUT, Error, Result};
 use crate::grammar::{
-    self, entry_end, entry_span, expression, names, needs_group, needs_value, one_of, skip_value,
-    text_of, text_only, ENV_READ, TEXT_EXPECTED,
+    self, ENV_READ, TEXT_EXPECTED, entry_end, entry_span, expression, names, needs_group,
+    needs_value, one_of, skip_value, text_of, text_only,
 };
 use winnow::combinator::{alt, eof, opt, peek, preceded, terminated};
 use winnow::prelude::*;
 use winnow::token::any;
 use winnow_syn::attrs::{item_or, parens, parens_list, value_or};
-use winnow_syn::{SpanError, Tokens, P};
+use winnow_syn::{P, SpanError, Tokens};
 
 const DEFAULT_AND_EXTERNAL: &str =
     "`default_subcommand` takes every word an `external` variant would take";
@@ -77,10 +77,13 @@ fn env_text(stream: &TokenStream, fallback: Span) -> Result<String> {
     let all: Vec<TokenTree> = stream.clone().into_iter().collect();
     let macro_span = first_span(stream, fallback);
     match &all[..] {
-        [TokenTree::Ident(name), TokenTree::Punct(bang), TokenTree::Group(args)]
-            if name == "env"
-                && bang.as_char() == '!'
-                && args.delimiter() == Delimiter::Parenthesis =>
+        [
+            TokenTree::Ident(name),
+            TokenTree::Punct(bang),
+            TokenTree::Group(args),
+        ] if name == "env"
+            && bang.as_char() == '!'
+            && args.delimiter() == Delimiter::Parenthesis =>
         {
             let parts =
                 winnow_syn::split_commas(&args.stream().clone().into_iter().collect::<Vec<_>>());
@@ -379,14 +382,14 @@ fn kind(ty: &Type) -> Kind {
     if is_bool(ty) {
         return Kind::Switch;
     }
-    if let Some(last) = last_segment(ty) {
-        if let Some(inner) = inner(&last) {
-            if last.ident == "Option" {
-                return Kind::Optional(inner);
-            }
-            if last.ident == "Vec" {
-                return Kind::Many(inner);
-            }
+    if let Some(last) = last_segment(ty)
+        && let Some(inner) = inner(&last)
+    {
+        if last.ident == "Option" {
+            return Kind::Optional(inner);
+        }
+        if last.ident == "Vec" {
+            return Kind::Many(inner);
         }
     }
     Kind::Required(ty.clone())
@@ -862,7 +865,6 @@ impl Field {
                 quote!(#into.push(#value);)
             }
             Some(d) => {
-                let d = d as u8;
                 let piece = item(self.source_value(ty, quote!(__piece), source));
                 quote!(for __piece in __wa::split(#value, #d) { #into.push(#piece); })
             }
@@ -1152,7 +1154,7 @@ impl Field {
     fn help_item(&self) -> TokenStream2 {
         let short = opt_char(self.short());
         let long = opt_str(self.longs().first().copied());
-        let aliases = self.longs().into_iter().skip(1).map(|s| lit_str(s));
+        let aliases = self.longs().into_iter().skip(1).map(lit_str);
         let visible_aliases = self.visible_aliases.iter().map(|s| lit_str(s));
         let value_names = self.value_names.iter().map(|s| lit_str(s));
         let negate = opt_str(self.negate.as_deref());
@@ -1896,12 +1898,11 @@ fn exit_code_option(
     .parse_next(input)
 }
 
+type UnknownEnvPolicy = (Option<(String, Span)>, Option<TokenStream2>);
+
 /// `unknown_env(prefix = "MOQ_", check = judge)`: the prefix, and the check
 /// when one is given. An empty prefix is refused at its literal.
-fn unknown_env_policy(
-    input: &mut Tokens<'_>,
-    key: Span,
-) -> grammar::Parsed<(Option<(String, Span)>, Option<TokenStream2>)> {
+fn unknown_env_policy(input: &mut Tokens<'_>, key: Span) -> grammar::Parsed<UnknownEnvPolicy> {
     needs_group(
         input,
         key,
@@ -1929,10 +1930,10 @@ fn unknown_env_policy(
                 break;
             }
         }
-        if let Some((prefix, span)) = &prefix {
-            if prefix.is_empty() {
-                return grammar::fail(*span, "an empty prefix would refuse every variable");
-            }
+        if let Some((prefix, span)) = &prefix
+            && prefix.is_empty()
+        {
+            return grammar::fail(*span, "an empty prefix would refuse every variable");
         }
         Ok((prefix, check))
     })
@@ -2094,23 +2095,24 @@ enum Related {
 
 fn related_part(input: &mut Tokens<'_>) -> grammar::Parsed<Related> {
     // `global("--flag")`: an ancestor's global flag, marked for the rules.
-    if let [TokenTree::Ident(key), TokenTree::Group(group), ..] = &input[..] {
-        if winnow_syn::ident_is(key, "global") && group.delimiter() == Delimiter::Parenthesis {
-            let inner: Vec<TokenTree> = group.stream().into_iter().collect();
-            let spelling = terminated(text_only, eof).parse_next(&mut Tokens::new(&inner))?;
-            let _ = any::<_, SpanError>.parse_next(input)?;
-            let _ = any::<_, SpanError>.parse_next(input)?;
-            return Ok(Related::Name(format!("{GLOBAL_MARK}{spelling}")));
-        }
+    if let [TokenTree::Ident(key), TokenTree::Group(group), ..] = &input[..]
+        && winnow_syn::ident_is(key, "global")
+        && group.delimiter() == Delimiter::Parenthesis
+    {
+        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        let spelling = terminated(text_only, eof).parse_next(&mut Tokens::new(&inner))?;
+        let _ = any::<_, SpanError>.parse_next(input)?;
+        let _ = any::<_, SpanError>.parse_next(input)?;
+        return Ok(Related::Name(format!("{GLOBAL_MARK}{spelling}")));
     }
-    if let [TokenTree::Ident(key), TokenTree::Punct(eq), ..] = &input[..] {
-        if eq.as_char() == '=' {
-            if !winnow_syn::ident_is(key, "message") {
-                return grammar::fail(key.span(), "expected a selector or `message`");
-            }
-            let message = preceded((any, any), item_or(TEXT_EXPECTED, text_only));
-            return message.map(Related::Message).parse_next(input);
+    if let [TokenTree::Ident(key), TokenTree::Punct(eq), ..] = &input[..]
+        && eq.as_char() == '='
+    {
+        if !winnow_syn::ident_is(key, "message") {
+            return grammar::fail(key.span(), "expected a selector or `message`");
         }
+        let message = preceded((any, any), item_or(TEXT_EXPECTED, text_only));
+        return message.map(Related::Message).parse_next(input);
     }
     text_only.map(Related::Name).parse_next(input)
 }
@@ -2160,7 +2162,7 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
     let k = key.span;
     let is = |name: &str| key.is(name);
     let char_value = |input: &mut Tokens<'_>| {
-        value_or(k, "expected a character literal", grammar::char_lit).parse_next(input)
+        value_or(k, "expected character literal", grammar::char_lit).parse_next(input)
     };
     let texts = |input: &mut Tokens<'_>| parens_list(TEXT_EXPECTED, text_only).parse_next(input);
     if is("hint") {
@@ -2294,7 +2296,7 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
         if let Some(TokenTree::Group(group)) = input.first().filter(|_| grammar::is_parens(input)) {
             let close = group.span_close();
             let letters =
-                parens_list("expected a character literal", grammar::char_lit).parse_next(input)?;
+                parens_list("expected character literal", grammar::char_lit).parse_next(input)?;
             if letters.is_empty() {
                 return grammar::fail(close, "`short_alias()` names no letter");
             }
@@ -2314,8 +2316,10 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
             parens_list("expected the name of a field", grammar::expr_owned).parse_next(input)?;
         let function = parts.pop();
         let (Some(function), false) = (function, parts.is_empty()) else {
-            return grammar::fail(entry_span(start, input),
-                "expected `default_from(field, …, function)`: the fields it is made from, then a function or a closure");
+            return grammar::fail(
+                entry_span(start, input),
+                "expected `default_from(field, …, function)`: the fields it is made from, then a function or a closure",
+            );
         };
         let names = parts
             .into_iter()
@@ -2435,7 +2439,7 @@ fn field_option(input: &mut Tokens<'_>, o: &mut FieldOpts) -> grammar::Parsed<()
                 return grammar::fail(
                     entry_span(start, input),
                     "expected `requires_if(\"this field's value\", \"--flag\")`",
-                )
+                );
             }
         }
     } else if is("choices") {
@@ -3016,10 +3020,10 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
             }
             seen_longs.push(l);
         }
-        if let Some(c) = short {
-            if c == '-' || c == '=' {
-                return error(format!("`{c}` is not a usable short name"));
-            }
+        if let Some(c) = short
+            && (c == '-' || c == '=')
+        {
+            return error(format!("`{c}` is not a usable short name"));
         }
         Role::Flag {
             short,
@@ -3048,10 +3052,10 @@ fn field(f: &SynField, verbatim: bool) -> Result<Field> {
             _ => return error("`negate` without a name needs a `long` to prefix".into()),
         },
     };
-    if let Some(no) = &negate {
-        if no.is_empty() || no.starts_with('-') || no.contains('=') {
-            return error(format!("`{no}` is not a usable long name"));
-        }
+    if let Some(no) = &negate
+        && (no.is_empty() || no.starts_with('-') || no.contains('='))
+    {
+        return error(format!("`{no}` is not a usable long name"));
     }
     if defaults.len() > 1 && !matches!(kind, Kind::Many(_)) {
         return error("`default` is given once, except on a `Vec`".into());
@@ -3301,7 +3305,7 @@ fn flatten_supplied(
         .filter(|f| matches!(f.role, Role::Flag { .. }))
         .filter(|f| !global_only || f.is_global())
         .filter_map(|f| {
-            let longs: Vec<_> = f.every_long().into_iter().map(|l| lit_str(l)).collect();
+            let longs: Vec<_> = f.every_long().into_iter().map(lit_str).collect();
             let shorts: Vec<_> = f.shorts().into_iter().map(lit_char).collect();
             let by_long = (!longs.is_empty())
                 .then(|| quote!(__long.is_some_and(|l: &str| matches!(l, #(#longs)|*))));
@@ -3549,8 +3553,8 @@ impl Rules {
                             return Err(err(
                                 f.ident.span(),
                                 format!(
-                                "`{selector}` names no field, positional or group of this struct"
-                            ),
+                                    "`{selector}` names no field, positional or group of this struct"
+                                ),
                             ));
                         }
                         None => match flattened(selector) {
@@ -3659,13 +3663,13 @@ impl Rules {
             }
         }
         for (i, need, _) in &rules.requires {
-            if let Need::Group(g) = need {
-                if rules.members[*g].is_empty() {
-                    return Err(err(
-                        fields[*i].ident.span(),
-                        format!("group `{}` has no member", groups[*g].name),
-                    ));
-                }
+            if let Need::Group(g) = need
+                && rules.members[*g].is_empty()
+            {
+                return Err(err(
+                    fields[*i].ident.span(),
+                    format!("group `{}` has no member", groups[*g].name),
+                ));
             }
         }
         if let Some((g, _)) = groups
@@ -4846,7 +4850,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     }
                     Some(d) => {
                         let value = f.flag_value(ty, quote!(__piece));
-                        let d = d as u8;
                         quote! {
                             for __piece in __wa::split(#read, #d) {
                                 #ident.push((!__plus, #value));
@@ -4924,7 +4927,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 Some(d) => f.pushing(|ident| {
                     let value = f.flag_value(ty, quote!(__piece));
                     let read = f.read();
-                    let d = d as u8;
                     quote! {
                         for __piece in __wa::split(#read, #d) {
                             #ident.push(#value);
@@ -5178,7 +5180,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                                     } else
                                 }
                             });
-                            let d = d as u8;
                             quote! {
                                 #whole {
                                     for __piece in __word.split(#d) {
@@ -5231,7 +5232,6 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                     }),
                     Some(d) => t.pushing(|ident| {
                         let value = t.word_value(ty, quote!(__piece), &display);
-                        let d = d as u8;
                         quote!(for __piece in __word.split(#d) { #ident.push(#value); })
                     }),
                 },
@@ -5716,13 +5716,13 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     } else {
         quote!(__wa::arg)
     };
-    if !options.plus_options {
-        if let Some(f) = fields.iter().find(|f| f.plus.is_some()) {
-            return Err(err(
-                f.ident.span(),
-                "`plus` needs `#[arg(plus_options)]` on the struct",
-            ));
-        }
+    if !options.plus_options
+        && let Some(f) = fields.iter().find(|f| f.plus.is_some())
+    {
+        return Err(err(
+            f.ident.span(),
+            "`plus` needs `#[arg(plus_options)]` on the struct",
+        ));
     }
     let plus_unknown = match &flag_fallback {
         Some(fallback) => quote!(#fallback),
@@ -5879,18 +5879,20 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
             ));
         }
     }
-    if options.subcommand_negates_reqs {
-        if let Some(f) = fields.iter().find(|f| {
+    if options.subcommand_negates_reqs
+        && let Some(f) = fields.iter().find(|f| {
             matches!(f.kind, Kind::Required(_))
                 && !matches!(f.role, Role::Subcommand)
                 && !f.keywords
                 && f.defaults.is_empty()
                 && f.default_fn.is_none()
                 && f.default_from.is_none()
-        }) {
-            return Err(err(f.ident.span(),
-                "with `subcommand_negates_reqs` a required field is an `Option` marked `required`, so a subcommand can leave it unset"));
-        }
+        })
+    {
+        return Err(err(
+            f.ident.span(),
+            "with `subcommand_negates_reqs` a required field is an `Option` marked `required`, so a subcommand can leave it unset",
+        ));
     }
     if options.multicall && subcommand.is_none() {
         return Err(err(
@@ -6616,14 +6618,14 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
         })
     };
     let mut spec_checks = Vec::new();
-    if let Some(f) = subcommand.filter(|_| options.default_subcommand.is_some()) {
-        if input.generics.params.is_empty() {
-            let ty = subcommand_type(f);
-            let ty = type_tokens(&ty);
-            spec_checks.push(quote! {
-                const _: () = assert!(!<#ty as ::winnow_args::Subcommand>::EXTERNAL, #DEFAULT_AND_EXTERNAL);
-            });
-        }
+    if let Some(f) = subcommand.filter(|_| options.default_subcommand.is_some())
+        && input.generics.params.is_empty()
+    {
+        let ty = subcommand_type(f);
+        let ty = type_tokens(&ty);
+        spec_checks.push(quote! {
+            const _: () = assert!(!<#ty as ::winnow_args::Subcommand>::EXTERNAL, #DEFAULT_AND_EXTERNAL);
+        });
     }
     let generic_names: Vec<String> = input
         .generics

@@ -152,10 +152,10 @@ measure it with `just bench`.
   is held as `Type::Opaque`, and `args: ...` is an ordinary input where syn 3
   has `NamedArg.attrs` and `FnPtrVariadic`.
 - **`args-native` error texts and spans can drift from the released derive.**
-  A bare value option (`spec`, `name`, `alias`) reports TEXT_EXPECTED at the
-  key where the released derive says "expected `=`" at the next token: the
-  port reads options as written and cannot see past the key. Message texts
-  match where the grammars share them.
+  A bare value option (`spec`, `name`, `alias`) reports the port's own message
+  at the key, where the released derive errors at the next token ("expected
+  `=`", or "expected parentheses" for `alias`): the port cannot see past the
+  key. Message texts match where the grammars share them.
 
 ## Compared with syn 3.0.6
 

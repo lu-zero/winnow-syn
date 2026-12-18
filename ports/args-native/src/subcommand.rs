@@ -5,11 +5,11 @@
 
 use proc_macro2::{Delimiter, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
-use winnow::combinator::{eof, opt, terminated};
 use winnow::Parser;
-use winnow_syn::attrs::{attributes, item_or, Attribute, MetaKind};
+use winnow::combinator::{eof, opt, terminated};
+use winnow_syn::attrs::{Attribute, MetaKind, attributes, item_or};
 
-use crate::grammar::{options_list, raw_options, strings, text, text_only, Raw, TEXT_EXPECTED};
+use crate::grammar::{Raw, TEXT_EXPECTED, options_list, raw_options, strings, text, text_only};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
 use winnow_syn::emit::{
     bound_tokens, lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with,
@@ -17,7 +17,7 @@ use winnow_syn::emit::{
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::path::Path;
 use winnow_syn::ty::Type;
-use winnow_syn::{parse_stream, Ident, Tokens};
+use winnow_syn::{Ident, Tokens, parse_stream};
 
 use crate::common;
 
@@ -478,7 +478,7 @@ fn variant_struct(
     }
     // An enum filed under another name has its variants filed under it too;
     // a variant that states its own `spec` keeps it.
-    let stated = (info.stated_spec.is_none() && input.ident.to_string() != filed)
+    let stated = (info.stated_spec.is_none() && input.ident != filed)
         .then(|| format!("__{filed}_{}", variant.ident));
     if let Some(stated) = &stated {
         let spec = Ident::new("spec", variant.ident.span());
@@ -869,7 +869,7 @@ pub fn expand(input: &DeriveInput) -> common::Result<TokenStream2> {
                 return Err(error(
                     variant.span,
                     "a subcommand variant is a unit, holds one `Args` type or has named fields",
-                ))
+                ));
             }
         };
         let record = info.deprecation.as_ref().map(|_| {

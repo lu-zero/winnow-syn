@@ -6,12 +6,12 @@
 
 use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{quote, quote_spanned};
+use winnow_syn::SharedStr;
 use winnow_syn::attrs::Attribute;
 use winnow_syn::derive::DeriveInput;
 use winnow_syn::emit::apply_variant_style;
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::ty::Type;
-use winnow_syn::SharedStr;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -101,7 +101,7 @@ pub fn ours(attr: &Attribute) -> bool {
     attr.path == "arg" || attr.path == "winnow_args"
 }
 
-pub fn ours_attrs<'a>(attrs: &'a [Attribute]) -> impl Iterator<Item = &'a Attribute> {
+pub fn ours_attrs(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
     attrs.iter().filter(|a| ours(a))
 }
 

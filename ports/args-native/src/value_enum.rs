@@ -6,7 +6,7 @@ use proc_macro2::{Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
 use winnow::combinator::{alt, cut_err, eof, opt, terminated};
 use winnow::prelude::*;
-use winnow_syn::attrs::{eq, key, list, lit_str, opaque, parens, AttrPath, Attribute, MetaKind};
+use winnow_syn::attrs::{AttrPath, Attribute, MetaKind, eq, key, list, lit_str, opaque, parens};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
 use winnow_syn::{SpanError, Tokens};
 

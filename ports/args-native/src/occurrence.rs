@@ -9,11 +9,11 @@
 use proc_macro2::{Delimiter, Literal, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
 use std::collections::HashMap;
-use winnow::stream::Stream;
 use winnow::Parser;
-use winnow_syn::{Tokens, P};
+use winnow::stream::Stream;
+use winnow_syn::{P, Tokens};
 
-use crate::grammar::{self, raw_options, Raw};
+use crate::grammar::{self, Raw, raw_options};
 use winnow_syn::derive::{Data, DeriveInput, Fields, Variant};
 use winnow_syn::emit::{type_tokens, unraw};
 use winnow_syn::ty::Type;
@@ -117,20 +117,26 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 "unknown" => flag(item, &mut is_unknown)?,
                 "short" => {
                     if short.is_some() {
-                        return Err(meta_error(item, "an `Occurrence` variant has one `short`"));
+                        return Err(Error::new(
+                            item.key.span,
+                            "an `Occurrence` variant has one `short`",
+                        ));
                     }
                     short = Some(
                         item.char_value()
-                            .ok_or_else(|| meta_error(item, "expected a character literal"))?,
+                            .ok_or_else(|| meta_error(item, "expected character literal"))?,
                     );
                 }
                 "plus" => {
                     if plus.is_some() {
-                        return Err(meta_error(item, "an `Occurrence` variant has one `plus`"));
+                        return Err(Error::new(
+                            item.key.span,
+                            "an `Occurrence` variant has one `plus`",
+                        ));
                     }
                     plus = Some(
                         item.char_value()
-                            .ok_or_else(|| meta_error(item, "expected a character literal"))?,
+                            .ok_or_else(|| meta_error(item, "expected character literal"))?,
                     );
                 }
                 "long" => {
@@ -170,11 +176,11 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
                 }
                 _ => {
                     return Err(meta_error(
-                            item,
-                            "expected `short`, `plus`, `long`, `alias`, `visible_alias`, `positional`, `two_dashes`, `prefix`, \
+                        item,
+                        "expected `short`, `plus`, `long`, `alias`, `visible_alias`, `positional`, `two_dashes`, `prefix`, \
                              `value_name`, `verbatim_doc_comment`, `allow_hyphen_values`, `allow_negative_numbers`, `numeric`, \
                              `require_equals`, `keep_equals`, `detached_only`, `default_missing`, `skip`, `unknown` or `bundle`",
-                        ));
+                    ));
                 }
             }
         }

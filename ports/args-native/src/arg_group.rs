@@ -6,13 +6,13 @@
 
 use proc_macro2::{Delimiter, Span, TokenStream as TokenStream2, TokenTree};
 use quote::quote;
-use winnow::stream::Stream;
 use winnow::Parser;
+use winnow::stream::Stream;
 use winnow_syn::derive::{Data, DeriveInput, Fields};
 use winnow_syn::emit::type_tokens;
 use winnow_syn::generics::GenericParam;
 use winnow_syn::ty::Type;
-use winnow_syn::{Tokens, P};
+use winnow_syn::{P, Tokens};
 
 use crate::common::{self, Case, Error, Result};
 use crate::grammar;
@@ -99,7 +99,7 @@ fn member_options(variant: &winnow_syn::derive::Variant) -> Result<MemberOpts> {
         } else if key.is("short") {
             opts.short = Some(
                 raw.char_value()
-                    .ok_or_else(|| Error::new(raw.value_span(), "expected a character literal"))?,
+                    .ok_or_else(|| Error::new(raw.value_span(), "expected character literal"))?,
             );
         } else if key.is("alias") || key.is("visible_alias") {
             let names = aliases(&raw)?;
