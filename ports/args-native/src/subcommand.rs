@@ -11,7 +11,7 @@ use winnow_syn::attrs::{AttrKind, Attribute, attributes, item_or};
 
 use crate::grammar::{Raw, TEXT_EXPECTED, options_list, raw_options, strings, text, text_only};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
-use winnow_syn::emit::{lifetime_names, lifetime_tokens, type_tokens, where_predicate_tokens_with};
+use winnow_syn::emit::{lifetime_tokens, type_tokens, where_predicate_tokens};
 use winnow_syn::generics::{GenericParam, Generics};
 use winnow_syn::path::Path;
 use winnow_syn::ty::Type;
@@ -554,7 +554,6 @@ fn run_impl(input: &DeriveInput, runs: Runs, held: &[(Ident, Type, bool)]) -> To
     }
     let name = &input.ident;
     let (_, ty_generics, _) = common::split_for_impl(&input.generics);
-    let lifetimes = lifetime_names(Some(&input.generics));
     let params = input.generics.params.iter().map(generic_param_tokens);
     let (the_trait, method) = match runs {
         Runs::Sync => (quote!(::winnow_args::run::Run), quote!(run)),
@@ -569,7 +568,7 @@ fn run_impl(input: &DeriveInput, runs: Runs, held: &[(Ident, Type, bool)]) -> To
         .where_clause
         .iter()
         .flat_map(|clause| clause.predicates.iter())
-        .map(|p| where_predicate_tokens_with(p, &lifetimes));
+        .map(where_predicate_tokens);
     let arms = held.iter().map(|(ident, ty, is_boxed)| {
         let ty = type_tokens(ty);
         let command = match is_boxed {

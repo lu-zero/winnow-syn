@@ -207,7 +207,6 @@ pub(crate) fn generics_tokens(
     let mut decl_params: Vec<TokenStream> = Vec::new();
     let mut ty_params: Vec<TokenStream> = Vec::new();
     let mut params = Vec::new();
-    let lifetimes = lifetime_names(Some(g));
 
     if direction == Direction::Deserialize {
         // `'de` outlives all lifetimes of the type so borrowed data can be
@@ -255,12 +254,7 @@ pub(crate) fn generics_tokens(
     let mut where_preds: Vec<TokenStream> = g
         .where_clause
         .as_ref()
-        .map(|wc| {
-            wc.predicates
-                .iter()
-                .map(|p| where_predicate_tokens_with(p, &lifetimes))
-                .collect()
-        })
+        .map(|wc| wc.predicates.iter().map(where_predicate_tokens).collect())
         .unwrap_or_default();
 
     let custom = match direction {
@@ -274,11 +268,7 @@ pub(crate) fn generics_tokens(
         _ => None,
     };
     match custom {
-        Some(custom) => where_preds.extend(
-            custom
-                .iter()
-                .map(|p| where_predicate_tokens_with(p, &lifetimes)),
-        ),
+        Some(custom) => where_preds.extend(custom.iter().map(where_predicate_tokens)),
         // A forwarding container adapter uses the adapter's bounds; adding
         // `T: Serialize` here would force fields' type parameters to implement
         // the trait even though they are never serialized directly.
@@ -431,7 +421,6 @@ pub(crate) fn generics_tokens_for(
         _ if has_bound_attr(attrs, "bound") => Some(&attrs.bound),
         _ => None,
     };
-    let lifetimes = lifetime_names(Some(&input.generics));
     let mut plain = HashSet::new();
     let mut adapted = HashSet::new();
     let mut field_preds = Vec::new();
@@ -515,11 +504,7 @@ pub(crate) fn generics_tokens_for(
             adapted.extend(mentioned);
         }
         if let Some(custom) = custom {
-            field_preds.extend(
-                custom
-                    .iter()
-                    .map(|p| where_predicate_tokens_with(p, &lifetimes)),
-            );
+            field_preds.extend(custom.iter().map(where_predicate_tokens));
         }
         let from_variant = field_adapter(&field_attrs, direction).is_none()
             && field_adapter(&variant_attrs, direction).is_some();

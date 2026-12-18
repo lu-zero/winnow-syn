@@ -49,11 +49,11 @@
   `close_span` field; `Field::whole_span` ends there, so it covers the
   closing delimiters of the type (0.3.0, breaking).
 
-- `emit::lifetime_names` returns `HashSet<&Ident>`, borrowed from the
-  generics, instead of `HashSet<String>`, and `emit::bound_tokens` and
-  `emit::where_predicate_tokens_with` take that borrowed set. `static` is
-  always recognised as a lifetime by `bound_tokens`, so it is no longer in
-  the set (0.3.0, breaking).
+- `emit::lifetime_names`, `emit::bound_tokens` and
+  `emit::where_predicate_tokens_with` are gone: a bound keeps its kind
+  (`Bound::Lifetime`), so emission no longer guesses a lifetime from a bare
+  path name, and `where_predicate_tokens` is the one predicate renderer
+  (0.3.0, breaking).
 - One attribute API (0.3.0, breaking): `attrs::Attribute` is the attribute
   type and `attrs::MetaItem` the entry type. `meta::Attr` is now an alias of
   `Attribute`, `meta::NestedMeta` an alias of `MetaItem`, and `meta::AttrForm`

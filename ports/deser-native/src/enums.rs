@@ -1285,7 +1285,6 @@ pub fn derive_deserialize(
             let helper_bound = if custom.is_empty() {
                 TokenStream::new()
             } else {
-                let lifetimes = lifetime_names(Some(&input.generics));
                 let used_names = input
                     .generics
                     .params
@@ -1307,7 +1306,7 @@ pub fn derive_deserialize(
                     .collect::<Vec<_>>();
                 let mut preds = custom
                     .iter()
-                    .map(|pred| where_predicate_tokens_with(pred, &lifetimes))
+                    .map(where_predicate_tokens)
                     .filter(|pred| {
                         // Drop predicates mentioning parameters the helper
                         // does not carry (e.g. `V` on a variant without `V`).

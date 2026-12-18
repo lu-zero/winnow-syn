@@ -23,7 +23,6 @@ use crate::ty::{BareFnArg, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing, TokenStream};
 use quote::{quote, quote_spanned, ToTokens};
-use std::collections::HashSet;
 
 /// Render a lifetime identifier (which the grammar stores without the `'`).
 ///
@@ -475,16 +474,18 @@ impl std::hash::Hash for Type {
     }
 }
 
-/// `bounded: bounds`.  A bare path that names a lifetime is only one with [`where_predicate_tokens_with`].
+/// `bounded: bounds`.
 #[cfg(feature = "generics")]
 pub fn where_predicate_tokens(pred: &WherePredicate) -> TokenStream {
-    where_predicate_tokens_with(pred, &HashSet::new())
+    let mut out = TokenStream::new();
+    where_predicate_tokens_into(pred, &mut out);
+    out
 }
 
 #[cfg(feature = "generics")]
 impl ToTokens for WherePredicate {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        where_predicate_tokens_with_into(self, &HashSet::new(), tokens);
+        where_predicate_tokens_into(self, tokens);
     }
 }
 
@@ -493,45 +494,6 @@ impl ToTokens for Bound {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         tokens.extend(self.tokens());
     }
-}
-
-/// The lifetime names declared by `g`, which [`bound_tokens`] also recognises
-/// in bare paths.  `static` is always recognised, so it is not in the set.
-#[cfg(feature = "generics")]
-pub fn lifetime_names(g: Option<&Generics>) -> HashSet<&Ident> {
-    let mut out = HashSet::new();
-    if let Some(g) = g {
-        for param in &g.params {
-            if let GenericParam::Lifetime { ident, .. } = param {
-                out.insert(ident);
-            }
-        }
-    }
-    out
-}
-
-/// Render a bound.  A bare path named like one of `lifetimes`, or `static`, is
-/// rendered as a lifetime, for callers that build bounds without
-/// [`Type::Lifetime`].
-pub fn bound_tokens(ty: &Type, lifetimes: &HashSet<&Ident>) -> TokenStream {
-    let mut out = TokenStream::new();
-    bound_tokens_into(ty, lifetimes, &mut out);
-    out
-}
-
-/// Appends a bound.
-pub(crate) fn bound_tokens_into(ty: &Type, lifetimes: &HashSet<&Ident>, out: &mut TokenStream) {
-    if let Type::Path(path) = ty {
-        if !path.leading_colon && path.segments.len() == 1 && path.qself.is_none() {
-            let ident = &path.segments[0].ident;
-            if path.segments[0].args.is_empty() && (ident == "static" || lifetimes.contains(ident))
-            {
-                push_lifetime(out, ident);
-                return;
-            }
-        }
-    }
-    type_tokens_into(ty, out);
 }
 
 /// The grammar keeps a trailing `;` of a `where` clause in the last predicate;
@@ -545,30 +507,15 @@ fn without_trailing_semi(tokens: TokenStream) -> TokenStream {
     trees.into_iter().collect()
 }
 
-/// `bounded: bounds`, writing a bare path named like one of `lifetimes` as a lifetime.
-#[cfg(feature = "generics")]
-pub fn where_predicate_tokens_with(
-    pred: &WherePredicate,
-    lifetimes: &HashSet<&Ident>,
-) -> TokenStream {
-    let mut out = TokenStream::new();
-    where_predicate_tokens_with_into(pred, lifetimes, &mut out);
-    out
-}
-
 /// Appends a predicate, dropping the trailing `;` the grammar keeps in the last one.
 #[cfg(feature = "generics")]
-pub(crate) fn where_predicate_tokens_with_into(
-    pred: &WherePredicate,
-    lifetimes: &HashSet<&Ident>,
-    out: &mut TokenStream,
-) {
+pub(crate) fn where_predicate_tokens_into(pred: &WherePredicate, out: &mut TokenStream) {
     if pred.bounds.last().is_some_and(ends_with_semi) {
         let mut tokens = TokenStream::new();
-        predicate_body_into(pred, lifetimes, &mut tokens);
+        predicate_body_into(pred, &mut tokens);
         out.extend(without_trailing_semi(tokens));
     } else {
-        predicate_body_into(pred, lifetimes, out);
+        predicate_body_into(pred, out);
     }
 }
 
@@ -586,8 +533,8 @@ fn ends_with_semi(bound: &Bound) -> bool {
 }
 
 #[cfg(feature = "generics")]
-fn predicate_body_into(pred: &WherePredicate, lifetimes: &HashSet<&Ident>, out: &mut TokenStream) {
-    bound_tokens_into(&pred.bounded, lifetimes, out);
+fn predicate_body_into(pred: &WherePredicate, out: &mut TokenStream) {
+    type_tokens_into(&pred.bounded, out);
     push_punct(out, ':');
     for (index, bound) in pred.bounds.iter().enumerate() {
         if index > 0 {
@@ -608,11 +555,7 @@ pub fn where_clause_tokens(preds: &[TokenStream]) -> TokenStream {
 
 /// Appends a `where` clause for predicates, or nothing when there are none.
 #[cfg(feature = "generics")]
-pub(crate) fn where_clause_into(
-    preds: &[WherePredicate],
-    lifetimes: &HashSet<&Ident>,
-    out: &mut TokenStream,
-) {
+pub(crate) fn where_clause_into(preds: &[WherePredicate], out: &mut TokenStream) {
     if preds.is_empty() {
         return;
     }
@@ -621,7 +564,7 @@ pub(crate) fn where_clause_into(
         if index > 0 {
             push_punct(out, ',');
         }
-        where_predicate_tokens_with_into(pred, lifetimes, out);
+        where_predicate_tokens_into(pred, out);
     }
 }
 
@@ -715,7 +658,6 @@ pub fn generics_declaration(g: &Generics) -> TokenStream {
 
 #[cfg(feature = "generics")]
 pub(crate) fn generics_declaration_into(g: &Generics, out: &mut TokenStream) {
-    let lifetimes = lifetime_names(Some(g));
     let mut params = declaration_params(g).peekable();
     if params.peek().is_some() {
         push_punct(out, '<');
@@ -728,7 +670,7 @@ pub(crate) fn generics_declaration_into(g: &Generics, out: &mut TokenStream) {
         push_punct(out, '>');
     }
     if let Some(clause) = &g.where_clause {
-        where_clause_into(&clause.predicates, &lifetimes, out);
+        where_clause_into(&clause.predicates, out);
     }
 }
 
@@ -751,7 +693,7 @@ impl ToTokens for GenericParam {
 #[cfg(feature = "generics")]
 impl ToTokens for WhereClause {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        where_clause_into(&self.predicates, &HashSet::new(), tokens);
+        where_clause_into(&self.predicates, tokens);
     }
 }
 
@@ -782,7 +724,6 @@ impl ToTokens for GenericArg {
 /// ```
 #[cfg(feature = "generics")]
 pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream) {
-    let lifetimes = lifetime_names(Some(g));
     let mut decl_params = TokenStream::new();
     let mut ty_args = TokenStream::new();
     let mut first = true;
@@ -846,7 +787,7 @@ pub fn generics_for_impl(g: &Generics) -> (TokenStream, TokenStream, TokenStream
     }
     let mut where_clause = TokenStream::new();
     if let Some(clause) = &g.where_clause {
-        where_clause_into(&clause.predicates, &lifetimes, &mut where_clause);
+        where_clause_into(&clause.predicates, &mut where_clause);
     }
 
     (decl_params, ty_args, where_clause)
@@ -1067,11 +1008,20 @@ mod tests {
 
     #[cfg(feature = "generics")]
     #[test]
+    fn a_type_named_like_a_lifetime_keeps_its_name() {
+        let g = parse_generics("<'a, a> where a: Clone".parse().unwrap()).unwrap();
+        assert_eq!(
+            generics_declaration(&g).to_string(),
+            "< 'a , a > where a : Clone"
+        );
+    }
+
+    #[cfg(feature = "generics")]
+    #[test]
     fn where_clause_keeps_a_type_named_de() {
         let g = parse_generics("<T> where de: Clone".parse().unwrap()).unwrap();
         let pred = &g.where_clause.unwrap().predicates[0];
         assert_eq!(pred.to_token_stream().to_string(), "de : Clone");
-        assert!(!lifetime_names(None).contains(&Ident::new("de", Span::call_site())));
 
         // A real lifetime still keeps its apostrophe.
         let g = parse_generics("<'de> where 'de: 'static".parse().unwrap()).unwrap();

@@ -520,7 +520,6 @@ fn param_bounds_into(bounds: &[Bound], out: &mut TokenStream) {
 /// The parameter list with its bounds and defaults into `params`, and the
 /// `where` clause into `where_clause`.
 fn generics_into(g: &Generics, params: &mut TokenStream, where_clause: &mut TokenStream) {
-    let lifetimes = lifetime_names(Some(g));
     if !g.params.is_empty() {
         push_punct(params, '<');
         for (index, param) in g.params.iter().enumerate() {
@@ -578,7 +577,7 @@ fn generics_into(g: &Generics, params: &mut TokenStream, where_clause: &mut Toke
         push_punct(params, '>');
     }
     if let Some(clause) = &g.where_clause {
-        where_clause_into(&clause.predicates, &lifetimes, where_clause);
+        where_clause_into(&clause.predicates, where_clause);
     }
 }
 

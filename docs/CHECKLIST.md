@@ -170,9 +170,9 @@ measure it with `just bench`.
   is held as `Type::Opaque`, and `args: ...` is an ordinary input where syn 3
   has `NamedArg.attrs` and `FnPtrVariadic`.
 - **A bound keeps its kind.** `Bound` has a `Lifetime` variant, so emitting a
-  bound no longer guesses a lifetime from a bare `Type::Path` name. The
-  `lifetime_names` heuristic stays for `WherePredicate::bounded` and
-  `bound_tokens` callers.
+  bound never guesses a lifetime from a bare `Type::Path` name, and no
+  lifetime set is passed to the emitters: `where a: Clone` stays a type even
+  when `'a` is declared.
 - **Written bound spacing is not compared directly.** `Bound::Trait` holds the
   parsed `Type`, so `syn_roundtrip` compares the impl header after both sides
   go through syn instead of comparing the emitted strings.
