@@ -620,7 +620,7 @@ pub fn visit_type<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Type) {
         Type::Path(p) => v.visit_type_path(p),
         Type::Ref { .. } => v.visit_type_reference(i),
         Type::Ptr { .. } => v.visit_type_ptr(i),
-        Type::Tuple(tys) => v.visit_type_tuple(tys),
+        Type::Tuple { elems, .. } => v.visit_type_tuple(elems),
         Type::Array { .. } => v.visit_type_array(i),
         Type::Slice(_) => v.visit_type_slice(i),
         Type::Macro { .. } => v.visit_type_macro(i),
@@ -633,7 +633,8 @@ pub fn visit_type<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Type) {
         Type::ImplTrait(_) => v.visit_type_impl_trait(i),
         Type::PreciseCapture(_) => v.visit_type_precise_capture(i),
         Type::Paren(_) => v.visit_type_paren(i),
-        Type::SelfType | Type::Never | Type::Infer | Type::Opaque(_) => {}
+        Type::SelfType(ident) => v.visit_ident(ident),
+        Type::Never(_) | Type::Infer(_) | Type::Opaque(_) => {}
     }
 }
 

@@ -594,7 +594,10 @@ pub fn fold_type<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         Type::Path(p) => Type::Path(v.fold_type_path(p)),
         t @ Type::Ref { .. } => v.fold_type_reference(t),
         t @ Type::Ptr { .. } => v.fold_type_ptr(t),
-        Type::Tuple(tys) => Type::Tuple(v.fold_type_tuple(tys)),
+        Type::Tuple { span, elems } => Type::Tuple {
+            span,
+            elems: v.fold_type_tuple(elems),
+        },
         t @ Type::Array { .. } => v.fold_type_array(t),
         t @ Type::Slice(_) => v.fold_type_slice(t),
         t @ Type::Macro { .. } => v.fold_type_macro(t),
@@ -607,9 +610,9 @@ pub fn fold_type<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         t @ Type::ImplTrait(_) => v.fold_type_impl_trait(t),
         t @ Type::PreciseCapture(_) => v.fold_type_precise_capture(t),
         t @ Type::Paren(_) => v.fold_type_paren(t),
-        Type::SelfType => Type::SelfType,
-        Type::Never => Type::Never,
-        Type::Infer => Type::Infer,
+        Type::SelfType(ident) => Type::SelfType(v.fold_ident(ident)),
+        Type::Never(span) => Type::Never(span),
+        Type::Infer(span) => Type::Infer(span),
         Type::Opaque(tokens) => Type::Opaque(tokens),
     }
 }
@@ -635,8 +638,8 @@ pub fn fold_type_reference<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         },
         other @ (Type::Path(_)
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -649,8 +652,8 @@ pub fn fold_type_reference<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -665,8 +668,8 @@ pub fn fold_type_ptr<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         },
         other @ (Type::Path(_)
         | Type::Ref { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -679,8 +682,8 @@ pub fn fold_type_ptr<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -702,8 +705,8 @@ pub fn fold_type_array<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
         | Type::BareFn { .. }
@@ -715,8 +718,8 @@ pub fn fold_type_array<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -729,8 +732,8 @@ pub fn fold_type_slice<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Macro { .. }
         | Type::BareFn { .. }
@@ -742,8 +745,8 @@ pub fn fold_type_slice<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -766,8 +769,8 @@ pub fn fold_type_macro<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::BareFn { .. }
@@ -779,8 +782,8 @@ pub fn fold_type_macro<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -808,8 +811,8 @@ pub fn fold_type_fn_ptr<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -821,8 +824,8 @@ pub fn fold_type_fn_ptr<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -853,8 +856,8 @@ pub fn fold_parenthesized_generic_arguments<V: Fold + ?Sized>(v: &mut V, i: Type
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -866,8 +869,8 @@ pub fn fold_parenthesized_generic_arguments<V: Fold + ?Sized>(v: &mut V, i: Type
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -883,8 +886,8 @@ pub fn fold_type_forall<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -896,8 +899,8 @@ pub fn fold_type_forall<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -910,8 +913,8 @@ pub fn fold_type_maybe<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -923,8 +926,8 @@ pub fn fold_type_maybe<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -940,8 +943,8 @@ pub fn fold_type_trait_object<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -953,8 +956,8 @@ pub fn fold_type_trait_object<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -969,8 +972,8 @@ pub fn fold_type_impl_trait<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -982,8 +985,8 @@ pub fn fold_type_impl_trait<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::TraitObject { .. }
         | Type::PreciseCapture(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -1000,8 +1003,8 @@ pub fn fold_type_precise_capture<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -1013,8 +1016,8 @@ pub fn fold_type_precise_capture<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::TraitObject { .. }
         | Type::ImplTrait(_)
         | Type::Paren(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }
@@ -1027,8 +1030,8 @@ pub fn fold_type_paren<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         other @ (Type::Path(_)
         | Type::Ref { .. }
         | Type::Ptr { .. }
-        | Type::SelfType
-        | Type::Tuple(_)
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
         | Type::Array { .. }
         | Type::Slice(_)
         | Type::Macro { .. }
@@ -1040,8 +1043,8 @@ pub fn fold_type_paren<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::TraitObject { .. }
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
-        | Type::Never
-        | Type::Infer
+        | Type::Never(_)
+        | Type::Infer(_)
         | Type::Opaque(_)) => other,
     }
 }

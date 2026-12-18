@@ -457,7 +457,7 @@ fn collect_variants<'a>(
 
 fn is_unit_type(ty: &Type) -> bool {
     match ty {
-        Type::Tuple(elems) => elems.is_empty(),
+        Type::Tuple { elems, .. } => elems.is_empty(),
         Type::Paren(inner) => is_unit_type(inner),
         _ => false,
     }

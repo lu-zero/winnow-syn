@@ -272,11 +272,12 @@ impl TokenSpans for crate::ty::Type {
             Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Paren(inner) => {
                 inner.collect_token_spans(out)
             }
+            Type::SelfType(ident) => ident.collect_token_spans(out),
             // These variants carry no token of their own beyond their span.
-            Type::SelfType | Type::Never | Type::Infer => {}
-            Type::Tuple(tys) | Type::TraitObject { bounds: tys, .. } | Type::ImplTrait(tys) => {
-                tys.collect_token_spans(out)
-            }
+            Type::Never(_) | Type::Infer(_) => {}
+            Type::Tuple { elems: tys, .. }
+            | Type::TraitObject { bounds: tys, .. }
+            | Type::ImplTrait(tys) => tys.collect_token_spans(out),
             Type::Array { elem, len } => {
                 elem.collect_token_spans(out);
                 len.collect_token_spans(out);

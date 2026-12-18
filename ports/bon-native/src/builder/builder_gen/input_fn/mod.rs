@@ -189,14 +189,17 @@ impl<'a> FnInputCtx<'a> {
             Type::Ref {
                 lifetime: lifetime.clone(),
                 mutable: receiver.mutability.is_some(),
-                inner: Box::new(Type::SelfType),
+                inner: Box::new(Type::SelfType(winnow_syn::Ident::new(
+                    "Self",
+                    Span::call_site(),
+                ))),
             }
         } else if let Some(ty) = &receiver.ty {
             ty.clone()
         } else {
             // `self` or `mut self`. The `mut` here is just a binding mode,
             // so it's not part of the type.
-            Type::SelfType
+            Type::SelfType(winnow_syn::Ident::new("Self", Span::call_site()))
         };
 
         let mut without_self_keyword = receiver_ty;

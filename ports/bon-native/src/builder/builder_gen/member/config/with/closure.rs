@@ -87,7 +87,7 @@ impl FromMeta for SetterClosure {
                 if !matches!(
                     ok_ty,
                     winnow_syn::path::GenericArg::Infer(_)
-                        | winnow_syn::path::GenericArg::Type(winnow_syn::ty::Type::Infer)
+                        | winnow_syn::path::GenericArg::Type(winnow_syn::ty::Type::Infer(_))
                 ) {
                     return Err(err());
                 }

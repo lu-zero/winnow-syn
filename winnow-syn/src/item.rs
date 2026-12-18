@@ -2455,7 +2455,7 @@ mod tests {
         };
         let arg = &b.sig.inputs[0];
         assert!(
-            matches!(arg, FnArg::Typed(TypedArg { ty: Type::Tuple(parts), .. }) if parts.len() == 2)
+            matches!(arg, FnArg::Typed(TypedArg { ty: Type::Tuple { elems: parts, .. }, .. }) if parts.len() == 2)
         );
     }
 

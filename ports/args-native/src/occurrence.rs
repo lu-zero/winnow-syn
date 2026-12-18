@@ -890,7 +890,7 @@ fn variant_span(variant: &Variant) -> proc_macro2::Span {
 
 /// `T` of a `(bool, T)` tuple: the sign and the value of `V((bool, T))`.
 fn signed(ty: &Type) -> Option<Type> {
-    let Type::Tuple(elems) = ty else {
+    let Type::Tuple { elems, .. } = ty else {
         return None;
     };
     match elems.as_slice() {
