@@ -98,7 +98,7 @@ not by copying syn's code.
    accepted and rejected cases before the next attribute, because the others
    will copy it.
 3. **The other attributes**, then walking the data, then emission:
-   `generics_for_impl`, `quote!` with `field.ty_tokens` to keep spans.
+   `generics_for_impl`, `quote!` with `field.ty` (it is `ToTokens`).
 4. **Errors:** a port error type when the derive combines errors, as in
    rosetta.md. Keep every message and span; `compile_error_ranged` for what
    syn underlines from one token to another.
@@ -144,8 +144,10 @@ Changing winnow-syn itself is a separate decision.
 - **`attrs::lit_str` gives the value only.** When the span or the suffix
   matters, keep the token: `input.first()` before parsing it.
 - **Spans that are not syn's.** A field's span is its name; syn's runs from
-  the first token to the end of the type. `Type::span` is one token. Build
-  the span from `ty_tokens` and `attr.tokens` where an underline matters.
+  the first token to the end of the type. `Type::span` is one token and the
+  type's closing delimiters are not kept, so `Field::whole_span` ends at the
+  last kept token. Join `attr.tokens` with the emitted type where an
+  underline matters.
 - **Raw identifiers.** `ident.to_string()` keeps `r#`; use `emit::unraw`,
   and `winnow_syn::ident_is` to compare without allocating.
 - **Invisible groups.** Tokens from a `macro_rules!` fragment come inside a

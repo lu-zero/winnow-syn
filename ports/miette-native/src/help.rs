@@ -8,11 +8,12 @@ use quote::quote;
 use winnow::prelude::*;
 use winnow_syn::attrs::parens;
 use winnow_syn::derive::Fields;
+use winnow_syn::ty::Type;
 use winnow_syn::Tokens;
 
 pub enum Help {
     Display(Display),
-    Field(Member, TokenStream),
+    Field(Member, Type),
 }
 
 /// `("format", args...)` or `= "format"`, after `help`.
@@ -30,7 +31,7 @@ impl Help {
                 .attrs
                 .iter()
                 .any(|attr| attr.path == "help")
-                .then(|| Help::Field(Member::of(i, field), field.ty_tokens.clone()))
+                .then(|| Help::Field(Member::of(i, field), field.ty.clone()))
         })
     }
 

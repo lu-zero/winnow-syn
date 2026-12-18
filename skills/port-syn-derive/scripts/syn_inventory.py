@@ -29,7 +29,7 @@ MAP = {
     "WherePredicate": "generics::WherePredicate", "split_for_impl": "emit::generics_for_impl",
     "make_where_clause": "add predicates to generics_for_impl's tokens (Recipes: Where clauses)",
     "type_params": "generics.params filtered on GenericParam::Type",
-    "Type": "ty::Type (inspect) / Field::ty_tokens (emit)", "TypePath": "ty::Type::Path(PathType)",
+    "Type": "ty::Type (inspect and emit)", "TypePath": "ty::Type::Path(PathType)",
     "Path": "ty::PathType in types, path::Path from path::parse_path", "PathArguments": "ty::PathSegment::args",
     "Attribute": "attrs::Attribute", "Meta": "Attribute::kind() -> MetaKind",
     "MetaList": "MetaKind::List(group)", "MetaNameValue": "MetaKind::Value(tokens)",

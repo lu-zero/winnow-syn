@@ -60,7 +60,7 @@ the older `attr.meta` API needs the names.
 | `Data::Enum(DataEnum { variants, .. })` | `Data::Enum(variants)`, a `Vec<Variant>` |
 | `Fields::Named(f) => f.named` | `Fields::Named(fields)`, a `Vec<Field>` |
 | `fields.iter()`, `.len()`, `.is_empty()` | the same on `Fields` |
-| `field.ty` (`syn::Type`) | `field.ty` (`ty::Type`) to inspect, `field.ty_tokens` to emit with the original spans |
+| `field.ty` (`syn::Type`) | `field.ty` (`ty::Type`) to inspect and emit (`ToTokens`) |
 | `variant.discriminant` | `variant.discriminant`, the tokens after `=` |
 | `attr.path().is_ident("name")` | `attr.path == "name"` |
 | `attr.meta` (`Meta::Path`, `List`, `NameValue`) | `attr.kind()?` → `MetaKind::Flag`, `List(group)`, `Value(tokens)` |
@@ -195,9 +195,10 @@ let where_clause = match (where_clause.is_empty(), extra.is_empty()) {
 | `Type` | the whole type | its first name or nested type (`T` in `&T`); `Self`, `!`, `_` and `()` give the call site |
 | `Attribute` | `#` to `]` | the `#`; join it with `attr.tokens`' last token for the whole |
 
-Where a message's underline matters, build the span from the tokens as written
-(`field.ty_tokens`, `attr.tokens`) and join the first and the last. miette-native's
-`field_span` in `src/tokens.rs` does it for a field.
+Where a message's underline matters, use `Field::whole_span`: it joins the
+first token with the last token the AST keeps (the closing delimiters of a
+tuple, slice, array or generic path are not stored). When the tokens as
+written are still at hand (`attr.tokens`), join those too.
 
 ### A darling config struct
 

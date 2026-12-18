@@ -5,7 +5,7 @@ use crate::fallback;
 use crate::generics::InferredBounds;
 use crate::private;
 use crate::unraw::MemberUnraw;
-use proc_macro2::{Ident, Span, TokenStream, TokenTree};
+use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned, ToTokens};
 use std::collections::BTreeSet as Set;
 use winnow_syn::derive::DeriveInput;
@@ -42,7 +42,7 @@ fn impl_struct(input: Struct) -> TokenStream {
         let only_field = &input.fields[0];
         if only_field.contains_generic {
             error_inferred_bounds.insert(
-                &only_field.original.ty_tokens,
+                &only_field.original.ty,
                 quote!(::thiserror::#private::Error),
             );
         }
@@ -156,7 +156,7 @@ fn impl_struct(input: Struct) -> TokenStream {
         for (field, bound) in display_implied_bounds {
             let field = &input.fields[field];
             if field.contains_generic {
-                display_inferred_bounds.insert(&field.original.ty_tokens, bound);
+                display_inferred_bounds.insert(&field.original.ty, bound);
             }
         }
         let display_where_clause = display_inferred_bounds.augment_where_clause(&where_clause);
@@ -239,7 +239,7 @@ fn impl_enum(input: Enum) -> TokenStream {
             if let Some(transparent_attr) = &variant.attrs.transparent {
                 let only_field = &variant.fields[0];
                 if only_field.contains_generic {
-                    error_inferred_bounds.insert(&only_field.original.ty_tokens, quote!(::thiserror::#private::Error));
+                    error_inferred_bounds.insert(&only_field.original.ty, quote!(::thiserror::#private::Error));
                 }
                 let member = &only_field.member;
                 let source = quote_spanned! {transparent_attr.span=>
@@ -426,7 +426,7 @@ fn impl_enum(input: Enum) -> TokenStream {
             for (field, bound) in display_implied_bounds {
                 let field = &variant.fields[field];
                 if field.contains_generic {
-                    display_inferred_bounds.insert(&field.original.ty_tokens, bound);
+                    display_inferred_bounds.insert(&field.original.ty, bound);
                 }
             }
             let ident = &variant.ident;
@@ -577,40 +577,11 @@ fn type_is_option(ty: &Type) -> bool {
     type_parameter_of_option(ty).is_some()
 }
 
-/// The type, or `T` of `Option<T>`, with the spans it was written with.
+/// The type, or `T` of `Option<T>`.
 fn unoptional_type(field: &Field) -> TokenStream {
-    let tokens: Vec<TokenTree> = field.original.ty_tokens.clone().into_iter().collect();
-    if type_is_option(field.ty) {
-        if let Some(open) = last_segment_args(&tokens) {
-            return tokens[open + 1..tokens.len() - 1].iter().cloned().collect();
-        }
-    }
-    tokens.into_iter().collect()
-}
-
-/// Where the `<` of the last segment is, in a path type that ends with `>`.
-fn last_segment_args(tokens: &[TokenTree]) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut open = None;
-    let mut dash = false;
-    for (i, token) in tokens.iter().enumerate() {
-        if let TokenTree::Punct(punct) = token {
-            match punct.as_char() {
-                '<' => {
-                    if depth == 0 {
-                        open = Some(i);
-                    }
-                    depth += 1;
-                }
-                '>' if !dash => depth = depth.checked_sub(1)?,
-                _ => {}
-            }
-            dash = punct.as_char() == '-';
-        } else {
-            dash = false;
-        }
-    }
-    open
+    type_parameter_of_option(field.ty)
+        .unwrap_or(field.ty)
+        .to_token_stream()
 }
 
 fn type_parameter_of_option(ty: &Type) -> Option<&Type> {

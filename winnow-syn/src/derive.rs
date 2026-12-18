@@ -77,8 +77,6 @@ pub struct Field {
     pub ident: Option<Ident>,
     /// The type, parsed.
     pub ty: Type,
-    /// The type as it was written, with its spans.
-    pub ty_tokens: TokenStream,
 }
 
 /// One variant of an enum.
@@ -234,12 +232,19 @@ impl Field {
         self.delim_span.unwrap_or_else(|| self.full_span())
     }
 
-    /// Span covering the whole field, as syn's `Spanned` gives it: from the
-    /// first attribute, visibility, name or type token to the last type token.
+    /// Span covering the field, as syn's `Spanned` gives it: from the first
+    /// attribute, visibility, name or type token to the last token the AST
+    /// keeps for the type.
     ///
     /// [`Field::full_span`] keeps its older, narrower meaning (the attributes
     /// and the name, or the type).  Joining fails on stable proc macros and
     /// across files, where the first token's span is returned.
+    ///
+    /// The type is not kept as written, and the parser does not store every
+    /// closing delimiter, so the span ends at the last name, literal or kept
+    /// token of the type: just before the `)`, `]` or `>` of a tuple, slice,
+    /// array, parenthesized type or generic path.  It is narrower than syn's,
+    /// never wider; [`Field::tuple_span`] covers a tuple field's parentheses.
     pub fn whole_span(&self) -> Span {
         let first = self
             .attrs
@@ -253,21 +258,8 @@ impl Field {
                     .map(|token| token.span())
             })
             .or_else(|| self.ident.as_ref().map(Ident::span))
-            .or_else(|| {
-                self.ty_tokens
-                    .clone()
-                    .into_iter()
-                    .next()
-                    .map(|token| token.span())
-            })
-            .unwrap_or(self.span);
-        let last = self
-            .ty_tokens
-            .clone()
-            .into_iter()
-            .last()
-            .map_or(first, |token| token.span());
-        first.join(last).unwrap_or(first)
+            .unwrap_or_else(|| self.ty.span());
+        first.join(self.ty.last_span()).unwrap_or(first)
     }
 }
 
@@ -760,9 +752,8 @@ fn field_from_stream(
     } else {
         None
     };
-    let ty_start = input.peek_finish();
     if input.is_empty() || crate::is_comma(&input[0]) {
-        ctx.fail(err_at(ty_start, "field type"))?;
+        ctx.fail(err_at(input.peek_finish(), "field type"))?;
         return Ok(None);
     }
     let ty = ty_tokens(input)?;
@@ -778,7 +769,6 @@ fn field_from_stream(
         vis: vis.tokens,
         ident: name,
         ty,
-        ty_tokens: tokens_to_stream(&ty_start[..ty_start.len() - input.len()]),
     }))
 }
 
@@ -1225,27 +1215,37 @@ mod tests {
 
     #[test]
     fn whole_field_span_covers_the_field() {
-        let parsed = derive_input(
-            "struct S { #[a] pub(crate) name: Vec<u8> }"
-                .parse()
-                .unwrap(),
-        )
-        .unwrap();
+        let parsed =
+            derive_input("struct S { #[a] pub(crate) name: u8 }".parse().unwrap()).unwrap();
         let Data::Struct(Fields::Named(fields)) = parsed.data else {
             panic!()
         };
         assert_eq!(
             fields[0].whole_span().source_text().as_deref(),
-            Some("#[a] pub(crate) name: Vec<u8>")
+            Some("#[a] pub(crate) name: u8")
         );
 
-        let parsed = derive_input("struct T(pub Vec<u8>);".parse().unwrap()).unwrap();
+        let parsed = derive_input("struct T(pub u8);".parse().unwrap()).unwrap();
         let Data::Struct(Fields::Unnamed(fields)) = parsed.data else {
             panic!()
         };
         assert_eq!(
             fields[0].whole_span().source_text().as_deref(),
-            Some("pub Vec<u8>")
+            Some("pub u8")
+        );
+    }
+
+    #[test]
+    fn whole_field_span_stops_before_unstored_delimiters() {
+        // The closing `>` of the generic arguments is not in the AST, so the
+        // span ends at the last argument: narrower than syn's, never wider.
+        let parsed = derive_input("struct S { name: Vec<u8> }".parse().unwrap()).unwrap();
+        let Data::Struct(Fields::Named(fields)) = parsed.data else {
+            panic!()
+        };
+        assert_eq!(
+            fields[0].whole_span().source_text().as_deref(),
+            Some("name: Vec<u8")
         );
     }
 
@@ -1426,6 +1426,8 @@ mod tests {
     #[test]
     fn invisible_groups_around_field_types_are_transparent() {
         // `$t:ty` = `&usize` inside the body, which is a brace group.
+        use quote::ToTokens;
+
         let ty = crate::test_support::invisible("&usize");
         let parsed = derive_input(quote::quote! { struct S { field: #ty } }).unwrap();
         let Data::Struct(fields) = parsed.data else {
@@ -1433,7 +1435,7 @@ mod tests {
         };
         let field = fields.iter().next().unwrap();
         assert!(matches!(field.ty, Type::Ref { .. }));
-        assert_eq!(field.ty_tokens.to_string(), "& usize");
+        assert_eq!(field.ty.to_token_stream().to_string(), "& usize");
     }
 
     #[test]

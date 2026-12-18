@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- `derive::Field::ty_tokens` (0.3.0, breaking): emit `Field::ty` with
+  `quote!` instead. `Field::whole_span` now ends at the last token the AST
+  keeps for the type, so a closing `)`, `]` or `>` is not covered.
+
 ## 0.2.1 (2026-12-18)
 
 ### Added

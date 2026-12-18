@@ -10,6 +10,7 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow_syn::attrs::{Attribute, MetaKind};
 use winnow_syn::derive::Fields;
+use winnow_syn::ty::Type;
 use winnow_syn::Tokens;
 
 pub struct Labels(Vec<Label>);
@@ -23,7 +24,7 @@ enum LabelType {
 
 struct Label {
     label: Option<Display>,
-    ty: TokenStream,
+    ty: Type,
     span: Member,
     lbl_ty: LabelType,
 }
@@ -95,7 +96,7 @@ impl Labels {
                 labels.push(Label {
                     label,
                     span: Member::of(i, field),
-                    ty: field.ty_tokens.clone(),
+                    ty: field.ty.clone(),
                     lbl_ty,
                 });
             }

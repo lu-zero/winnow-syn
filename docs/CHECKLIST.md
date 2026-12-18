@@ -83,7 +83,9 @@ measure it with `just bench`.
       `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them, and
       `LitStr` keeps its token. `member` has `Index` and `Member`. miette-native
       and thiserror-native still have their own copies.
-- [x] A span over a whole field, as syn's `Spanned` gives: `Field::whole_span`.
+- [~] A span over a whole field, as syn's `Spanned` gives: `Field::whole_span`.
+      It ends at the last token the AST keeps, so a closing `)`, `]` or `>` is
+      not covered.
 - [x] `Attribute::parse_args` reads any delimiter, as syn does.
 - [x] An error at the end of the input in the derive's own words:
       `SpanError::at_eof`.

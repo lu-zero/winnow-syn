@@ -1,7 +1,7 @@
 //! Feature `types`: Rust types, as [`Type`].
 //!
 //! [`parse_type`] reads a whole stream, and [`ty()`] reads one type from a parser's input.
-//! Emit a type with `quote!`, or keep the tokens it was written with, like [`Field::ty_tokens`](crate::derive::Field::ty_tokens).
+//! Emit a type with `quote!`: [`Type`] is [`ToTokens`](quote::ToTokens).
 
 pub use crate::const_arg::ConstArg;
 use crate::path::{GenericArg, Path};
@@ -223,7 +223,7 @@ impl Type {
     }
 
     /// The span of its first name or nested type: for `&T`, `T`'s.  The call site for
-    /// `Self`, `!`, `_` and `()`.  [`Field::ty_tokens`](crate::derive::Field::ty_tokens) keeps every span.
+    /// `Self`, `!`, `_` and `()`.
     pub fn span(&self) -> Span {
         match self {
             Type::Path(p) => p.span(),
@@ -258,6 +258,57 @@ impl Type {
                 .map(|tt| tt.span())
                 .unwrap_or_else(Span::call_site),
             Type::Never | Type::Infer => Span::call_site(),
+        }
+    }
+
+    /// The span of the last token the AST keeps, for callers that need where
+    /// a type ends: it descends into the last child (the output type, the last
+    /// tuple element, the last generic argument, and so on).
+    ///
+    /// The parser does not store every closing delimiter, so this is the last
+    /// name, literal or kept token: just before the `)`, `]` or `>` of a
+    /// tuple, slice, array, parenthesized type or generic path.  [`Type::span`]
+    /// is the matching first-token span.
+    pub(crate) fn last_span(&self) -> Span {
+        match self {
+            Type::Path(path) => path.last_span(),
+            Type::Ref { inner, .. }
+            | Type::Ptr { inner, .. }
+            | Type::Slice(inner)
+            | Type::Paren(inner)
+            | Type::Forall { inner, .. }
+            | Type::Maybe(inner) => inner.last_span(),
+            Type::Array { elem, len } => len
+                .clone()
+                .into_iter()
+                .last()
+                .map_or_else(|| elem.last_span(), |tt| tt.span()),
+            Type::Tuple(tys) | Type::TraitObject { bounds: tys, .. } | Type::ImplTrait(tys) => {
+                tys.last().map_or_else(|| self.span(), Type::last_span)
+            }
+            Type::BareFn { inputs, output, .. } => output
+                .as_deref()
+                .or_else(|| inputs.last().map(|arg| &arg.ty))
+                .map_or_else(|| self.span(), Type::last_span),
+            Type::TraitFn { inputs, output, .. } => output
+                .as_deref()
+                .or_else(|| inputs.last())
+                .map_or_else(|| self.span(), Type::last_span),
+            Type::Macro { args, .. } => args
+                .clone()
+                .into_iter()
+                .last()
+                .map_or_else(|| self.span(), |tt| tt.span()),
+            Type::Lifetime(ident) => ident.span(),
+            Type::PreciseCapture(args) => args
+                .last()
+                .map_or_else(|| self.span(), GenericArg::last_span),
+            Type::Opaque(tokens) => tokens
+                .clone()
+                .into_iter()
+                .last()
+                .map_or_else(|| self.span(), |tt| tt.span()),
+            Type::SelfType | Type::Never | Type::Infer => self.span(),
         }
     }
 
