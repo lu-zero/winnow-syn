@@ -909,8 +909,16 @@ impl Attr {
     /// Every identifier in the attribute, including nested ones.
     pub fn idents(&self) -> Vec<Ident> {
         let mut out = self.path_ast().idents();
-        for item in self.meta() {
-            out.extend(item.idents());
+        if self.meta().is_empty() {
+            // Helper and foreign attributes keep their entries as tokens.
+            if let Some(args) = self.args() {
+                let tokens: TokenStream = args.iter().cloned().collect();
+                push_idents(&tokens, &mut out);
+            }
+        } else {
+            for item in self.meta() {
+                out.extend(item.idents());
+            }
         }
         if let Some(cfg) = self.cfg_attr() {
             push_idents(&cfg.predicate, &mut out);
@@ -1123,6 +1131,16 @@ mod tests {
             items[2].value().unwrap().tokens.to_string(),
             "concat ! (\"a\" , \"b\")"
         );
+    }
+
+    #[cfg(feature = "types")]
+    #[test]
+    fn idents_of_a_foreign_attribute_scan_its_args() {
+        let tokens = token_vec(r#"#[error(rename = value, field)]"#.parse().unwrap());
+        let attr = crate::attrs::foreign_attribute(&tokens, &[]).unwrap();
+        assert!(attr.meta().is_empty());
+        let names: Vec<String> = attr.idents().iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["error", "rename", "value", "field"]);
     }
 
     #[test]
