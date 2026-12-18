@@ -52,9 +52,6 @@ impl NameValue {
         self.value.as_lit()
     }
 
-    pub fn display(&self) -> String {
-        self.value.display()
-    }
 }
 
 /// A variant name together with its source tokens.
@@ -65,9 +62,6 @@ pub struct VariantNameValue {
 }
 
 impl VariantNameValue {
-    pub fn display(&self) -> String {
-        self.value.display()
-    }
 }
 
 /// The arguments of `#[deser::open_enum(...)]`.

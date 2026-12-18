@@ -7,15 +7,10 @@ pub(crate) mod codegen;
 pub(crate) mod de;
 pub(crate) mod derive_levels;
 pub(crate) mod deser_attrs;
-pub(crate) mod deser_rules;
 pub(crate) mod enums;
 pub(crate) mod open_enum;
 pub(crate) mod ser;
 
-pub(crate) use codegen::{
-    AdapterMode, Direction, expand_both, expand_deserialize, expand_serialize,
-};
-pub(crate) use deser_attrs::{DeserAttrs, Direction as AttrDirection};
 
 winnow_syn::impl_spanned!(deser_attrs::Name => |this| match this {
     deser_attrs::Name::Lit(_) => winnow_syn::Span::call_site(),
@@ -39,7 +34,7 @@ winnow_syn::impl_spanned!(deser_attrs::Diagnostic => span);
 /// report before generating code. `None` means the input passed every rule.
 pub(crate) fn validation_diagnostics(
     input: &winnow_syn::derive::DeriveInput,
-    direction: Direction,
+    direction: deser_attrs::Direction,
 ) -> Option<proc_macro2::TokenStream> {
     let parsed = derive_levels::ParsedInput::parse(input, direction);
     let mut diagnostics = parsed.diagnostics.clone();

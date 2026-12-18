@@ -9,7 +9,7 @@
 //! Nothing here depends on syn: the emitted code refers to the runtime
 //! helpers in `__deser::__derive`, exactly like deser-derive does.
 
-use crate::deser_attrs::{DeserAttrs, Level, Name, TypeDefault, VariantName};
+use crate::deser_attrs::{DeserAttrs, Level, Name};
 use quote::{quote, quote_spanned};
 use std::collections::HashSet;
 use winnow_syn::attrs::Attribute;
@@ -49,13 +49,6 @@ pub fn expand_deserialize(input: &DeriveInput) -> CodegenResult<TokenStream> {
     reject_rejected(&attrs, input.span)?;
     let output = crate::de::derive_deserialize(input, &mut attrs)?;
     Ok(wrap(&attrs, output))
-}
-
-/// Expand both traits, for a proc macro that derives them together.
-pub fn expand_both(input: &DeriveInput) -> CodegenResult<TokenStream> {
-    let ser = expand_serialize(input)?;
-    let de = expand_deserialize(input)?;
-    Ok(quote! { #ser #de })
 }
 
 /// The `#[deser(...)]` attributes of one item.
@@ -139,14 +132,6 @@ pub(crate) fn name_tokens(name: &Name) -> TokenStream {
     }
 }
 
-/// The name of a value for diagnostics (a literal or the original expression).
-pub(crate) fn name_display(name: &Name) -> SharedStr {
-    match name {
-        Name::Lit(s) => s.clone(),
-        Name::Expr(expr) => SharedStr::Owned(expr_tokens(expr).to_string()),
-    }
-}
-
 /// Generic tokens for an impl: declaration, type arguments and where clause.
 #[derive(Debug, Clone)]
 pub(crate) struct GenericTokens {
@@ -173,11 +158,6 @@ impl GenericTokens {
             let preds = &self.where_preds;
             quote! { where #(#preds),* }
         }
-    }
-
-    /// The impl generics including a trailing `where` clause.
-    pub fn where_tokens(&self) -> TokenStream {
-        self.where_clause()
     }
 
     /// Generics of a helper struct: adds `'__a` and bounds every parameter by
@@ -212,9 +192,6 @@ impl GenericTokens {
         }
     }
 
-    pub fn helper_ty_args(&self) -> &TokenStream {
-        &self.ty_args
-    }
 }
 
 /// Whether an explicit bound attribute was written, even `bound()` with no
@@ -620,35 +597,6 @@ fn mentions_type_param(g: &Generics, tokens: &TokenStream) -> bool {
 // Names
 // ---------------------------------------------------------------------------
 
-/// Render a variant name.  Unlike fields, variants may be named by integers,
-/// booleans or constant expressions (and by `repr` discriminants).
-pub(crate) fn variant_name_tokens(name: &VariantName, span: Span) -> TokenStream {
-    let token = match name {
-        VariantName::Str(s) => {
-            let mut lit = Literal::string(s);
-            lit.set_span(span);
-            TokenTree::Literal(lit)
-        }
-        VariantName::U64(value) => {
-            let mut lit = Literal::u64_unsuffixed(*value);
-            lit.set_span(span);
-            TokenTree::Literal(lit)
-        }
-        VariantName::I64(value) => {
-            let mut lit = Literal::i64_unsuffixed(*value);
-            lit.set_span(span);
-            TokenTree::Literal(lit)
-        }
-        VariantName::Bool(value) => {
-            let mut ident = Ident::new(if *value { "true" } else { "false" }, span);
-            ident.set_span(span);
-            TokenTree::Ident(ident)
-        }
-        VariantName::Expr(tokens) => return tokens.clone(),
-    };
-    std::iter::once(token).collect()
-}
-
 /// The name of a named field in a direction, as a string expression.
 pub(crate) fn field_name_for(
     ident: &Ident,
@@ -707,63 +655,6 @@ pub(crate) fn field_names(
     variant: Option<&DeserAttrs>,
 ) -> Vec<TokenStream> {
     field_names_for(ident, field, container, variant, Direction::Deserialize)
-}
-
-/// The name of a variant in a direction.
-pub(crate) fn variant_name_for(
-    ident: &Ident,
-    variant: &DeserAttrs,
-    container: &DeserAttrs,
-    direction: Direction,
-) -> TokenStream {
-    if let Some(name) = variant.variant_name_for(direction.into()) {
-        return variant_name_tokens(name, ident.span());
-    }
-    if let Some(rename) = variant.rename_for(direction.into()) {
-        return name_tokens(rename);
-    }
-    let styled = container
-        .rename_all_for(direction.into())
-        .map(|style| style.apply_to_variant(unraw(&ident.to_string())))
-        .unwrap_or_else(|| unraw(&ident.to_string()).to_string());
-    let mut lit = Literal::string(&styled);
-    lit.set_span(ident.span());
-    std::iter::once(TokenTree::Literal(lit)).collect()
-}
-
-/// The name of a variant for serialization.
-pub(crate) fn variant_name(
-    ident: &Ident,
-    variant: &DeserAttrs,
-    container: &DeserAttrs,
-) -> TokenStream {
-    variant_name_for(ident, variant, container, Direction::Serialize)
-}
-
-/// All tag names a variant accepts in a direction.
-pub(crate) fn variant_names_for(
-    ident: &Ident,
-    variant: &DeserAttrs,
-    container: &DeserAttrs,
-    direction: Direction,
-) -> Vec<TokenStream> {
-    let mut names = vec![variant_name_for(ident, variant, container, direction)];
-    names.extend(variant.aliases.iter().map(name_tokens));
-    for style in &container.alias_all {
-        names.push(name_tokens(&Name::Lit(SharedStr::Owned(
-            apply_variant_style(Some(style), unraw(&ident.to_string())),
-        ))));
-    }
-    names
-}
-
-/// All tag names a variant accepts when deserializing.
-pub(crate) fn variant_names(
-    ident: &Ident,
-    variant: &DeserAttrs,
-    container: &DeserAttrs,
-) -> Vec<TokenStream> {
-    variant_names_for(ident, variant, container, Direction::Serialize)
 }
 
 /// The name used to describe the container in a direction.
@@ -1039,35 +930,6 @@ pub(crate) fn active_fields<'a>(
         }
     }
     Ok(out)
-}
-
-/// The default expression for a skipped field when building a struct.
-pub(crate) fn skipped_value(
-    ty: &Type,
-    default: Option<&TypeDefault>,
-    container: Option<&DeserAttrs>,
-    ident: &Ident,
-) -> TokenStream {
-    let ty_tokens = type_tokens(ty);
-    match (default, container.and_then(|c| c.default.as_ref())) {
-        (Some(TypeDefault::Explicit(expr)), _) => expr_tokens(expr),
-        (Some(TypeDefault::Verbatim(tokens)), _) => tokens.clone(),
-        (None, Some(TypeDefault::Explicit(expr))) => {
-            let expr = expr_tokens(expr);
-            let field = ident;
-            quote! { (#expr).#field }
-        }
-        (None, Some(TypeDefault::Verbatim(tokens))) => {
-            let field = ident;
-            quote! { (#tokens).#field }
-        }
-        (None, Some(TypeDefault::Implicit)) => quote! {
-            < #ty_tokens as __deser::__derive::Default>::default()
-        },
-        (Some(TypeDefault::Implicit), _) | (None, None) => quote! {
-            < #ty_tokens as __deser::__derive::Default>::default()
-        },
-    }
 }
 
 /// Build the `__private_begin` implementation that does not have a `finish`

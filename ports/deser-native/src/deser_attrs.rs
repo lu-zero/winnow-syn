@@ -41,27 +41,6 @@ pub enum Direction {
 }
 
 impl Direction {
-    /// Past tense, for generated diagnostics.
-    pub fn name(self) -> &'static str {
-        match self {
-            Direction::Serialize => "serialized",
-            Direction::Deserialize => "deserialized",
-        }
-    }
-
-    pub fn other(self) -> Self {
-        match self {
-            Direction::Serialize => Direction::Deserialize,
-            Direction::Deserialize => Direction::Serialize,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Direction::Serialize => "serialize",
-            Direction::Deserialize => "deserialize",
-        }
-    }
 }
 
 /// `name = value` sets both directions; `name(serialize = value,
@@ -82,16 +61,6 @@ impl<T> Default for Directional<T> {
 }
 
 impl<T> Directional<T> {
-    pub fn get(&self, direction: Direction) -> Option<&T> {
-        match direction {
-            Direction::Serialize => self.ser.as_ref(),
-            Direction::Deserialize => self.de.as_ref(),
-        }
-    }
-
-    pub fn any(&self) -> bool {
-        self.ser.is_some() || self.de.is_some()
-    }
 }
 
 /// The eight `rename_all` styles of deser.
@@ -267,12 +236,6 @@ impl Name {
         }
     }
 
-    pub fn display(&self) -> String {
-        match self {
-            Name::Lit(s) => s.to_string(),
-            Name::Expr(e) => format!("{e:?}"),
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -328,16 +291,8 @@ impl Diagnostics {
         self.items.extend(other.items);
     }
 
-    pub fn items(&self) -> &[Diagnostic] {
-        &self.items
-    }
-
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
     }
 
     /// Render `compile_error!` invocations at the original spans.
@@ -351,9 +306,6 @@ impl Diagnostics {
         out
     }
 
-    pub fn into_result(self) -> Result<(), Self> {
-        if self.is_empty() { Ok(()) } else { Err(self) }
-    }
 }
 
 /// Attributes after grammar parsing, with the values resolved for both
@@ -431,6 +383,7 @@ pub struct DeserAttrs {
 
 impl DeserAttrs {
     /// Parse a `#[deser(...)]` inner token stream at the given level.
+    #[cfg(test)]
     pub fn parse(tokens: TokenStream, level: Level) -> Result<Self> {
         let all = token_vec(tokens);
         let mut input: Input<'_> = &all;
@@ -581,12 +534,6 @@ impl DeserAttrs {
             }
     }
 
-    /// The expression to use as a default, with strings converted with
-    /// `Into::into` as deser does.
-    pub fn default_value(&self) -> Option<&TokenStream> {
-        self.default_tokens.as_ref()
-    }
-
     /// The span of the first attribute with one of the names, if it was used.
     pub fn span_of(&self, names: &[&str]) -> Option<Span> {
         self.seen
@@ -599,89 +546,6 @@ impl DeserAttrs {
         self.seen.iter().any(|(seen, _)| seen == name)
     }
 
-    /// The name of a container after applying `rename` and `rename_all`
-    /// (the latter styles the type name for `expecting` messages only in
-    /// deser; `rename` is authoritative).
-    pub fn container_name(&self, ident: &Ident, direction: Direction) -> Name {
-        self.rename_for(direction)
-            .cloned()
-            .unwrap_or_else(|| Name::Lit(SharedStr::Owned(ident_name(ident))))
-    }
-
-    /// The name of a named field after applying `rename` / `rename_all`.
-    pub fn field_name(&self, ident: &Ident, direction: Direction) -> Name {
-        self.rename_for(direction).cloned().unwrap_or_else(|| {
-            let name = ident_name(ident);
-            Name::Lit(SharedStr::Owned(
-                self.rename_all_for(direction)
-                    .map(|style| style.apply_to_field(&name))
-                    .unwrap_or(name),
-            ))
-        })
-    }
-
-    /// The name of a variant after applying `rename` / `rename_all` or a
-    /// discriminant from `#[deser(repr)]`.
-    pub fn variant_name(
-        &self,
-        ident: &Ident,
-        direction: Direction,
-        discriminants: Option<&[(Ident, VariantName)]>,
-    ) -> VariantName {
-        if let Some(discriminants) = discriminants {
-            if let Some((_, name)) = discriminants.iter().find(|(name, _)| name == ident) {
-                return name.clone();
-            }
-        }
-        self.rename_for(direction).cloned().map_or_else(
-            || {
-                let name = ident_name(ident);
-                VariantName::Str(SharedStr::Owned(
-                    self.rename_all_for(direction)
-                        .map(|style| style.apply_to_variant(&name))
-                        .unwrap_or(name),
-                ))
-            },
-            |name| match name {
-                Name::Lit(s) => VariantName::Str(s),
-                Name::Expr(_) => VariantName::Expr(name_to_tokens(&name)),
-            },
-        )
-    }
-
-    /// Aliases of a field, including the styles from `alias_all`.
-    pub fn field_aliases(&self, ident: &Ident, name: &Name) -> Vec<Name> {
-        let ident = ident_name(ident);
-        let mut rv = self.aliases.clone();
-        for style in &self.alias_all {
-            let style = match RenameAll::from_str(style) {
-                Some(style) => style,
-                None => continue,
-            };
-            let alias = Name::Lit(SharedStr::Owned(style.apply_to_field(&ident)));
-            if alias.as_lit() != name.as_lit() && !rv.iter().any(|a| a.as_lit() == alias.as_lit()) {
-                rv.push(alias);
-            }
-        }
-        rv
-    }
-
-    /// Aliases of a variant, including the styles from `alias_all`.
-    pub fn variant_aliases(&self, ident: &Ident, name: &VariantName) -> Vec<VariantName> {
-        let ident = ident_name(ident);
-        let mut rv = Vec::new();
-        for style in &self.alias_all {
-            let style = match RenameAll::from_str(style) {
-                Some(style) => style,
-                None => continue,
-            };
-            let alias = VariantName::Str(SharedStr::Owned(style.apply_to_variant(&ident)));
-            if alias != *name && !rv.contains(&alias) {
-                rv.push(alias);
-            }
-        }
-        rv
-    }
 }
 
 /// The entries of every `#[deser(...)]` attribute.
@@ -1692,7 +1556,7 @@ mod tests {
         let attrs =
             DeserAttrs::parse(r#"default = "hello""#.parse().unwrap(), Level::NamedField).unwrap();
         assert_eq!(
-            attrs.default_value().unwrap().to_string(),
+            attrs.default_tokens.as_ref().unwrap().to_string(),
             "__deser :: __derive :: Into :: into (\"hello\")"
         );
     }
@@ -1706,7 +1570,7 @@ mod tests {
         .unwrap();
         assert!(matches!(attrs.default, Some(TypeDefault::Verbatim(_))));
         assert_eq!(
-            attrs.default_value().unwrap().to_string(),
+            attrs.default_tokens.as_ref().unwrap().to_string(),
             "make_default (1 + 2)"
         );
     }
@@ -1794,7 +1658,7 @@ mod tests {
         )
         .unwrap();
         let (parsed, diagnostics) = DeserAttrs::parse_attrs(&attrs, Level::NamedField);
-        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(diagnostics.items.len(), 2);
         assert!(parsed.skip && parsed.tag_flag);
         assert!(!diagnostics.to_compile_error().is_empty());
     }
