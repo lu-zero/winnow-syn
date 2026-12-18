@@ -359,7 +359,10 @@ impl Bound {
                     out.extend(crate::emit::for_lifetime_tokens(lt));
                 }
                 out.extend([punct_with('>', *for_span)]);
-                for b in bounds {
+                for (i, b) in bounds.iter().enumerate() {
+                    if i > 0 {
+                        out.extend([punct_with('+', b.span())]);
+                    }
                     out.extend(b.tokens());
                 }
                 out
@@ -1051,6 +1054,21 @@ mod tests {
         again[0].idents(&mut ids);
         let names: Vec<String> = ids.into_iter().map(|i| i.to_string()).collect();
         assert_eq!(names, ["a", "b", "Fn", "a", "str", "b", "str"]);
+    }
+
+    #[test]
+    fn a_higher_ranked_bound_with_several_bounds_keeps_its_plus() {
+        let mut bounds = parse_bounds("for<'a> Fn(&'a str)".parse().unwrap()).unwrap();
+        let Bound::For { bounds: inner, .. } = &mut bounds[0] else {
+            panic!()
+        };
+        inner.push(Bound::Trait(
+            crate::ty::parse_type("Send".parse().unwrap()).unwrap(),
+        ));
+        let tokens = bounds[0].tokens();
+        assert_eq!(tokens.to_string(), "for < 'a > Fn (& 'a str) + Send");
+        // The result is still a valid bound list.
+        assert_eq!(parse_bounds(tokens).unwrap().len(), 2);
     }
 
     #[test]
