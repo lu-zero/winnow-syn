@@ -8,7 +8,7 @@
 pub use crate::grammar::*;
 use crate::grammar::{name, segments};
 pub use crate::lit::{unescape, unquote};
-use crate::tokens::{at, borrowed, eat, group, inside, next, parse_inside, Next, Tokens, P};
+use crate::tokens::{at, borrowed, eat, group, next, parse_inside, Next, Tokens, P};
 use crate::{
     token_vec, Angles, Delimiter, Group, Ident, Input, Literal, Result, SharedStr, Span, SpanError,
     TokenStream, TokenTree,
@@ -470,14 +470,23 @@ impl Attribute {
     }
 }
 
-/// The tokens of `path(...)` and the `)`, or none and `end` for the other forms.
+/// The tokens of `path(...)`, `path[...]` or `path{...}` and the closing
+/// delimiter, or none and `end` for the other forms.
 fn arguments(body: &[TokenTree], end: Span) -> (Option<Vec<TokenTree>>, Span) {
     let mut input = Tokens::new(body);
-    let list = preceded(segments, group(Delimiter::Parenthesis)).parse_next(&mut input);
+    let list = preceded(segments, meta_group).parse_next(&mut input);
     match list {
         Ok(group) => (Some(token_vec(group.stream())), group.span_close()),
         Err(_) => (None, end),
     }
+}
+
+/// The argument group of an attribute or entry: any delimiter but an
+/// invisible one, which is no meta list.
+fn meta_group(input: &mut Tokens<'_>) -> Result<Group> {
+    any_group
+        .verify(|group: &Group| group.delimiter() != Delimiter::None)
+        .parse_next(input)
 }
 
 fn rest(input: &mut Tokens<'_>) -> Result<TokenStream> {
@@ -621,8 +630,15 @@ fn body(input: &mut Tokens<'_>) -> Result<(AttrPath, Vec<MetaItem>)> {
                 span: consumed_span(start, input),
             }])
         },
-        Next::Group(Delimiter::Parenthesis) =>
-            inside(Delimiter::Parenthesis, "end of attribute", entries),
+        Next::Group(_) => |input: &mut Tokens<'_>| {
+            let group = meta_group(input)?;
+            parse_inside(
+                &token_vec(group.stream()),
+                group.span_close(),
+                "end of attribute",
+                entries,
+            )
+        },
         _ => entries,
     }
     .parse_next(input)?;
@@ -911,6 +927,26 @@ mod tests {
         let attr = &attrs[1];
         assert!(attr.args().is_none());
         assert_eq!(attr.close_span().source_text().as_deref(), Some("]"));
+    }
+
+    #[test]
+    fn arguments_accept_every_delimiter() {
+        for source in ["#[arg(skip)]", "#[arg[skip]]", "#[arg{skip, name = x}]"] {
+            let attr = parse_attribute(source.parse().unwrap()).unwrap();
+            assert!(attr.args().is_some(), "{source}");
+            let items = attr.parse_args(list(entry)).unwrap();
+            assert!(!items.is_empty(), "{source}");
+        }
+        // A bare flag or a value has no argument group to lend.
+        for source in ["#[arg]", "#[arg = 1]"] {
+            let attr = parse_attribute(source.parse().unwrap()).unwrap();
+            assert!(attr.args().is_none(), "{source}");
+            assert_eq!(
+                attr.parse_args(list(entry)).unwrap_err().expected,
+                "`(`",
+                "{source}"
+            );
+        }
     }
 
     #[test]
