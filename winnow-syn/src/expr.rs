@@ -860,13 +860,17 @@ impl Expr {
             Expr::Lit(_) => Span::call_site(),
             Expr::Path(p) => p.span(),
             Expr::Macro { bang, .. } => *bang,
+            // A compound expression starts at its left operand, as syn's
+            // `Spanned` gives: not at the operator that joins it.
+            Expr::Binary { left, .. } | Expr::Assign { left, .. } => left.span(),
+            Expr::Cast { expr, .. } => expr.span(),
+            Expr::Range { start, span, .. } => start.as_ref().map_or(*span, |start| start.span()),
+            Expr::Call { func, .. } => func.span(),
+            Expr::MethodCall { recv, .. } | Expr::Field { base: recv, .. } => recv.span(),
+            Expr::Index { base, .. } => base.span(),
+            Expr::Try { expr, .. } | Expr::Await { expr, .. } => expr.span(),
+            Expr::Struct { path, .. } => path.span(),
             Expr::Unary { span, .. }
-            | Expr::Binary { span, .. }
-            | Expr::Assign { span, .. }
-            | Expr::Cast { span, .. }
-            | Expr::Range { span, .. }
-            | Expr::Try { span, .. }
-            | Expr::Await { span, .. }
             | Expr::Borrow { span, .. }
             | Expr::RawAddr { span, .. }
             | Expr::Infer { span }
@@ -889,10 +893,6 @@ impl Expr {
             | Expr::Unsafe { span, .. }
             | Expr::Yield { span, .. }
             | Expr::ConstBlock { span, .. } => *span,
-            Expr::Call { paren, .. } => *paren,
-            Expr::MethodCall { dot, .. } | Expr::Field { dot, .. } => *dot,
-            Expr::Index { bracket, .. } => *bracket,
-            Expr::Struct { brace, .. } => *brace,
             Expr::Block(b) => b.span,
             Expr::Labeled { label, .. } => label.name.span(),
         }
@@ -1067,16 +1067,24 @@ mod tests {
     }
 
     #[test]
-    fn spans_on_operators_and_nodes() {
-        let tokens: Vec<TokenTree> = "a + b"
-            .parse::<TokenStream>()
-            .unwrap()
-            .into_iter()
-            .collect();
+    fn spans_start_at_the_first_token() {
+        for source in [
+            "a + b", "a = b", "a.b", "a()", "a[0]", "a as u8", "a..b", "a?", "a.await",
+        ] {
+            let tokens: Vec<TokenTree> =
+                source.parse::<TokenStream>().unwrap().into_iter().collect();
+            let e = parse_expr(tokens.iter().cloned().collect()).unwrap();
+            // As syn's `Spanned`: the left operand, not the operator.
+            assert_eq!(
+                format!("{:?}", e.span()),
+                format!("{:?}", tokens[0].span()),
+                "{source}"
+            );
+        }
+        // A range with no start starts at its operator.
+        let tokens: Vec<TokenTree> = "..b".parse::<TokenStream>().unwrap().into_iter().collect();
         let e = parse_expr(tokens.iter().cloned().collect()).unwrap();
-        assert!(matches!(e, Expr::Binary { op: BinOp::Add, .. }));
-        // A node's span is the operator's span for binary expressions.
-        assert_eq!(format!("{:?}", e.span()), format!("{:?}", tokens[1].span()));
+        assert_eq!(format!("{:?}", e.span()), format!("{:?}", tokens[0].span()));
     }
 
     #[test]
