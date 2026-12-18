@@ -337,6 +337,38 @@ impl SpanError {
         self
     }
 
+    /// The error in syn's words for input that stopped early, at `end`:
+    /// `unexpected end of input, expected X`, or with the derive's own message
+    /// in place of `expected X` when it has one.
+    ///
+    /// An error that did not reach the end of its input is returned unchanged.
+    #[cfg(feature = "grammar")]
+    pub fn at_eof(mut self, end: Span) -> Self {
+        if std::mem::take(&mut self.at_end) {
+            self.span = end;
+            let text = match &self.message {
+                Some(message) => format!("unexpected end of input, {message}"),
+                None => format!("unexpected end of input, expected {}", self.expected),
+            };
+            self.message = Some(SharedStr::Owned(text));
+        }
+        self
+    }
+
+    /// An error for tokens left after a grammar, in syn's words:
+    /// `unexpected token, expected {expected}`.
+    ///
+    /// [`expected`](Self::expected) stays `expected`, so callers that read the
+    /// field see the token the grammar wanted, not the whole sentence.
+    pub fn unexpected(span: Span, expected: &'static str) -> Self {
+        Self {
+            message: Some(SharedStr::Owned(format!(
+                "unexpected token, expected {expected}"
+            ))),
+            ..Self::new(span, expected)
+        }
+    }
+
     /// The diagnostic text: the owned message when present, else `expected`.
     pub fn message(&self) -> &str {
         match &self.message {

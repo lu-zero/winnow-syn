@@ -3,7 +3,6 @@
 #[cfg(feature = "expr")]
 use proc_macro2::Literal;
 use proc_macro2::{Punct, TokenStream};
-use winnow::combinator::{eof, terminated};
 use winnow::error::ModalError;
 use winnow::prelude::*;
 use winnow::stream::{Stream, TokenSlice};
@@ -161,11 +160,14 @@ pub(crate) fn parse_inside<T>(
     tokens: &[TokenTree],
     end: Span,
     leftover: &'static str,
-    parser: impl FnMut(&mut Tokens<'_>) -> Result<T>,
+    mut parser: impl FnMut(&mut Tokens<'_>) -> Result<T>,
 ) -> Result<T> {
-    terminated(parser, eof.context(leftover))
-        .parse_next(&mut Tokens::new(tokens))
-        .map_err(|error| error.or_at(end).cut())
+    let mut input = Tokens::new(tokens);
+    let out = parser(&mut input).map_err(|error| error.at_eof(end).cut())?;
+    match input.first() {
+        None => Ok(out),
+        Some(token) => Err(SpanError::unexpected(token.span(), leftover)),
+    }
 }
 
 /// A group whose contents are all read by `inner`.

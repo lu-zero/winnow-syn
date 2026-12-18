@@ -1067,6 +1067,22 @@ mod tests {
         assert_eq!(error("#[arg(skip, name)]"), ("`=`", 16));
     }
 
+    #[cfg(feature = "derive")]
+    #[test]
+    fn parens_leftovers_and_end_of_input_use_syn_wording() {
+        let error = one("#[arg((a b))]").parse_args(parens(key)).unwrap_err();
+        assert_eq!(error.message(), "unexpected token, expected `)`");
+        assert_eq!(error.expected, "`)`");
+        assert_eq!(error.span.source_text().as_deref(), Some("b"));
+
+        let error = one("#[arg(())]").parse_args(parens(key)).unwrap_err();
+        assert_eq!(
+            error.message(),
+            "unexpected end of input, expected an option"
+        );
+        assert_eq!(error.span.source_text().as_deref(), Some(")"));
+    }
+
     /// `name = word` or `names(word, ...)`, each with the derive's own message.
     #[cfg(feature = "derive")]
     fn worded(input: &mut Tokens<'_>) -> Result<Vec<String>> {
