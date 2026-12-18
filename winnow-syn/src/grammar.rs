@@ -37,9 +37,16 @@ impl AttrPath {
     }
 
     /// Whether this is exactly the unqualified `name`.
+    ///
+    /// A raw identifier matches its plain spelling: `r#on_error` is
+    /// `on_error`, as syn normalizes it.
     pub fn is(&self, name: &str) -> bool {
-        self.ident()
-            .is_some_and(|ident| crate::ident_is(ident, name))
+        self.ident().is_some_and(|ident| {
+            let written = ident.to_string();
+            let written = written.strip_prefix("r#").unwrap_or(&written);
+            let name = name.strip_prefix("r#").unwrap_or(name);
+            written == name
+        })
     }
 
     /// The first name, qualified or not.
@@ -672,6 +679,17 @@ mod tests {
 
     fn tokens(text: &str) -> Vec<TokenTree> {
         token_vec(text.parse().unwrap())
+    }
+
+    #[test]
+    fn attr_paths_match_raw_identifiers_by_name() {
+        let raw = AttrPath::from(Ident::new_raw("on_error", Span::call_site()));
+        assert!(raw.is("on_error"));
+        assert!(raw.is("r#on_error"));
+        let plain = AttrPath::from(Ident::new("on_error", Span::call_site()));
+        assert!(plain.is("on_error"));
+        assert!(plain.is("r#on_error"));
+        assert!(!plain.is("error"));
     }
 
     #[test]
