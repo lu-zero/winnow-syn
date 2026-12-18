@@ -1121,8 +1121,11 @@ pub fn visit_variant<V: Visit + ?Sized>(v: &mut V, i: &Variant) {
 #[cfg(feature = "item")]
 /// The default body of [`Visit::visit_item`].
 pub fn visit_item<V: Visit + ?Sized>(v: &mut V, i: &Item) {
-    for attr in &i.attrs {
-        v.visit_attribute(attr);
+    // A struct, enum or union keeps its attributes in its DeriveInput too.
+    if !matches!(&i.kind, ItemKind::Derive(_)) {
+        for attr in &i.attrs {
+            v.visit_attribute(attr);
+        }
     }
     v.visit_item_kind(&i.kind);
 }
@@ -1949,6 +1952,16 @@ mod tests {
         fn visit_attribute(&mut self, i: &Attribute) {
             self.0.push(i.path().to_string());
         }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn visits_a_derive_items_attributes_once() {
+        let item =
+            crate::item::parse_item_stream("#[a] #[b] struct S;".parse().unwrap()).unwrap();
+        let mut visitor = Attributes::default();
+        visitor.visit_item(&item);
+        assert_eq!(visitor.0, ["a", "b"]);
     }
 
     #[cfg(feature = "item")]

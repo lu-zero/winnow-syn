@@ -1450,6 +1450,15 @@ pub fn fold_variant<V: Fold + ?Sized>(v: &mut V, mut i: Variant) -> Variant {
 #[cfg(feature = "item")]
 /// The default body of [`Fold::fold_item`].
 pub fn fold_item<V: Fold + ?Sized>(v: &mut V, mut i: Item) -> Item {
+    // A struct, enum or union keeps its attributes in its DeriveInput too:
+    // fold that copy once, then keep the item's copy for emission in step.
+    if matches!(&i.kind, ItemKind::Derive(_)) {
+        i.kind = v.fold_item_kind(i.kind);
+        if let ItemKind::Derive(d) = &i.kind {
+            i.attrs = d.attrs.clone();
+        }
+        return i;
+    }
     i.attrs = i.attrs.into_iter().map(|a| v.fold_attribute(a)).collect();
     i.kind = v.fold_item_kind(i.kind);
     i
@@ -2412,6 +2421,29 @@ mod tests {
             crate::emit::type_tokens(&ty).to_string(),
             "fn (folded : u8)"
         );
+    }
+
+    #[cfg(feature = "item")]
+    #[derive(Default)]
+    struct FoldedAttributes(Vec<String>);
+
+    #[cfg(feature = "item")]
+    impl Fold for FoldedAttributes {
+        fn fold_attribute(&mut self, i: Attribute) -> Attribute {
+            self.0.push(i.path().to_string());
+            i
+        }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn folds_a_derive_items_attributes_once() {
+        let item =
+            crate::item::parse_item_stream("#[a] #[b] struct S;".parse().unwrap()).unwrap();
+        let mut folder = FoldedAttributes::default();
+        let item = folder.fold_item(item);
+        assert_eq!(folder.0, ["a", "b"]);
+        assert_eq!(item.attrs.len(), 2);
     }
 
     #[cfg(feature = "item")]

@@ -1108,6 +1108,15 @@ pub fn visit_variant_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Variant) {
 #[cfg(feature = "item")]
 /// The default body of [`VisitMut::visit_item_mut`].
 pub fn visit_item_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Item) {
+    // A struct, enum or union keeps its attributes in its DeriveInput too:
+    // visit that copy once, then keep the item's copy for emission in step.
+    if matches!(&i.kind, ItemKind::Derive(_)) {
+        v.visit_item_kind_mut(&mut i.kind);
+        if let ItemKind::Derive(d) = &i.kind {
+            i.attrs = d.attrs.clone();
+        }
+        return;
+    }
     for attr in &mut i.attrs {
         v.visit_attribute_mut(attr);
     }
