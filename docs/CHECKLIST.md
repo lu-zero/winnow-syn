@@ -27,8 +27,6 @@ partial, `[ ]` not done. Size and speed against syn are in
 - [ ] Not represented: `Expr::Group`, `Type::Group`, `Pat::Type` (only as a
       parameter) and `Pat::Guard` (a guard is `pat::PatWithGuard`). Lifetime
       and const arguments in `ty::PathSegment::args` are `Type` variants.
-- [ ] `a..b..c`, which syn rejects, is accepted, and so are let chains in
-      any edition: rustc wants edition 2024.
 - [ ] Boundaries in generics, meta values and match-arm heads come from token
       scans; conditions end where the expression grammar ends. In a meta value,
       `X << 2, next` is ambiguous with a generic list.

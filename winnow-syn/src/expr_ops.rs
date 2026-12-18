@@ -81,6 +81,18 @@ pub(crate) fn peek_binary_tokens(input: &Tokens<'_>) -> Option<(BinOp, Span, usi
     None
 }
 
+/// A range cannot be the start or the end of another one: syn rejects
+/// `a..b..c` at the second operator, and so does rustc.
+fn reject_range_chain(input: &Tokens<'_>) -> Result<()> {
+    match peek_range(input) {
+        Some((_, span, _)) => Err(SpanError {
+            message: Some(SharedStr::Borrowed("unexpected token")),
+            ..SpanError::new(span, "error")
+        }),
+        None => Ok(()),
+    }
+}
+
 fn peek_range(input: &Tokens<'_>) -> Option<(RangeOp, Span, usize)> {
     let mut probe = input.clone();
     if let Some(span) = eat_puncts_tokens(&mut probe, &['.', '.', '=']) {
@@ -153,6 +165,7 @@ pub(crate) fn expr_prec_tokens(input: &mut Tokens<'_>, min_bp: u8, mode: Mode) -
             } else {
                 None
             };
+            reject_range_chain(input)?;
             return Ok(Expr::Range {
                 start: None,
                 op,
@@ -223,6 +236,7 @@ pub(crate) fn operators_tokens(
                     span,
                     end,
                 };
+                reject_range_chain(input)?;
                 continue;
             }
         }
@@ -909,6 +923,22 @@ mod tests {
         assert!(
             matches!(p("-1 as i64"), Expr::Cast { expr, .. } if matches!(*expr, Expr::Unary { op: '-', .. }))
         );
+    }
+
+    #[test]
+    fn ranges_do_not_chain() {
+        for src in ["a..b..c", "a..=b..c", "..b..c", "a..b..=c", "a..b.."] {
+            let error = parse_expr(src.parse().unwrap()).unwrap_err();
+            assert_eq!(error.message(), "unexpected token", "{src}: {error:?}");
+            // At the second range operator, as syn reports it.
+            let at = src.rfind("..").unwrap();
+            assert_eq!(error.span.byte_range().start, at, "{src}");
+        }
+        for src in ["a..b", "..b", "a..", "a..=b"] {
+            assert!(parse_expr(src.parse().unwrap()).is_ok(), "{src}");
+        }
+        // A range in parentheses is a fresh expression.
+        assert!(parse_expr("(a..b)..c".parse().unwrap()).is_ok());
     }
 
     #[test]
