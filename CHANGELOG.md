@@ -11,8 +11,9 @@
   `visit_fn_body`, `visit_fn_body_mut` and `fold_fn_body`, and walk the
   patterns and items kept as tokens in statements, match arms, closure
   parameters, conditions and `for` expressions. A body or pattern that does
-  not parse is skipped, and a mutable walk writes a body back only when it
-  changed.
+  not parse is skipped, and a mutable walk writes a body, pattern or item
+  back only when its re-emitted text changed: `to_string()` is the
+  comparison, so a walk that changes only spans keeps the original tokens.
 
 ### Changed
 

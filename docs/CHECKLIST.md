@@ -111,7 +111,10 @@ measure it with `just bench`.
       still hides an extension trait of the same name, which a downstream port
       has for `Data`, `Fields` and `&[Variant]` (about 90 lines).
 - [x] `syn::File` is `item::File`, and `visit`, `visit_mut` and `fold`
-      descend into fn bodies, and into the patterns and items in them.
+      descend into fn bodies, and into the patterns and items in them. A
+      mutable walk writes them back only when the re-emitted text changes
+      (`to_string()`), so span-only changes are dropped and the original
+      tokens stay.
 - [x] `Attribute` is `ParseQuote`.
 - [ ] `Type::Group` is not represented; one match arm is dropped (2 lines).
 

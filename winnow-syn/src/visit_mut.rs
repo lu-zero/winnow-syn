@@ -1556,7 +1556,8 @@ fn block_stream(block: &Block) -> TokenStream {
         .next()
     {
         Some(TokenTree::Group(group)) => group.stream(),
-        _ => TokenStream::new(),
+        // Dropping the statements silently would corrupt every rewritten body.
+        other => panic!("Expr::Block must emit its brace group first, got {other:?}"),
     }
 }
 
