@@ -379,6 +379,13 @@ pub(crate) fn type_tokens_into(ty: &Type, out: &mut TokenStream) {
                 inner_tokens,
             ))));
         }
+        Type::Group { span, elem } => {
+            let mut inner_tokens = TokenStream::new();
+            type_tokens_into(elem, &mut inner_tokens);
+            let mut group = Group::new(Delimiter::None, inner_tokens);
+            group.set_span(*span);
+            out.extend(std::iter::once(TokenTree::Group(group)));
+        }
         Type::Ptr { mutable, inner } => {
             push_punct(out, '*');
             push_ident(out, if *mutable { "mut" } else { "const" });

@@ -399,6 +399,15 @@ pub enum Expr {
         span: Span,
         expr: Box<Expr>,
     },
+    /// An invisible group around an expression, as a `$e:expr` fragment
+    /// arrives.  A visible group has its own variant (`Paren`, `Array`,
+    /// `Block`), so this is a `Delimiter::None` group.
+    Group {
+        /// The group's span.
+        span: Span,
+        /// What is inside.
+        expr: Box<Expr>,
+    },
     Tuple {
         span: Span,
         elems: Vec<Expr>,
@@ -883,6 +892,7 @@ impl Expr {
             | Expr::RawAddr { span, .. }
             | Expr::Infer { span }
             | Expr::Paren { span, .. }
+            | Expr::Group { span, .. }
             | Expr::Tuple { span, .. }
             | Expr::Array { span, .. }
             | Expr::Repeat { span, .. }
@@ -1106,6 +1116,27 @@ mod tests {
             parse_expr("(a)".parse().unwrap()).unwrap(),
             Expr::Paren { .. }
         ));
+    }
+
+    #[test]
+    fn nested_invisible_groups_are_group_expressions() {
+        // `expr` keeps a group it is given; only the entry points that read a
+        // whole stream splice them.
+        let tokens: Vec<TokenTree> = crate::test_support::invisible("a + b")
+            .into_iter()
+            .collect();
+        let mut input: Input<'_> = &tokens;
+        let e = expr(&mut input).unwrap();
+        assert!(input.is_empty());
+        let Expr::Group { expr, .. } = &e else {
+            panic!("expected a group, got {e:?}")
+        };
+        assert!(matches!(expr.as_ref(), Expr::Binary { .. }));
+
+        // It round-trips: the group keeps its delimiter.
+        let emitted = crate::emit::expr_tokens(&e);
+        let again = parse_expr(emitted).unwrap();
+        assert!(matches!(again, Expr::Binary { .. }));
     }
 
     #[test]

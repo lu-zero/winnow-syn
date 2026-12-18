@@ -33,7 +33,7 @@ use crate::item::{
 #[cfg(feature = "pat")]
 use crate::pat::{
     Binding as PatBinding, FieldPat, FieldPatKind, Guard, MacroPat, Pat, PatKind, PatWithGuard,
-    RangePat, RefPat, StructPat, TupleStructPat,
+    RangePat, RefPat, StructPat, TupleStructPat, TypePat,
 };
 #[cfg(feature = "types")]
 use crate::path::{AssocBound, Binding, GenericArg, GenericArgs, Path, PathSegment, QSelf};
@@ -153,6 +153,12 @@ pub trait Fold {
     #[cfg(feature = "types")]
     fn fold_type_paren(&mut self, i: Type) -> Type {
         fold_type_paren(self, i)
+    }
+
+    /// See [`Visit::visit_type_group`](crate::visit::Visit::visit_type_group).
+    #[cfg(feature = "types")]
+    fn fold_type_group(&mut self, i: Type) -> Type {
+        fold_type_group(self, i)
     }
 
     /// See [`Visit::visit_path`](crate::visit::Visit::visit_path).
@@ -564,6 +570,12 @@ pub trait Fold {
         fold_pat_macro(self, i)
     }
 
+    /// See [`Visit::visit_type_pat`](crate::visit::Visit::visit_type_pat).
+    #[cfg(feature = "pat")]
+    fn fold_type_pat(&mut self, i: TypePat) -> TypePat {
+        fold_type_pat(self, i)
+    }
+
     /// See [`Visit::visit_pat_with_guard`](crate::visit::Visit::visit_pat_with_guard).
     #[cfg(feature = "pat")]
     fn fold_pat_with_guard(&mut self, i: PatWithGuard) -> PatWithGuard {
@@ -610,6 +622,7 @@ pub fn fold_type<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         t @ Type::ImplTrait(_) => v.fold_type_impl_trait(t),
         t @ Type::PreciseCapture(_) => v.fold_type_precise_capture(t),
         t @ Type::Paren(_) => v.fold_type_paren(t),
+        t @ Type::Group { .. } => v.fold_type_group(t),
         Type::SelfType(ident) => Type::SelfType(v.fold_ident(ident)),
         Type::Never(span) => Type::Never(span),
         Type::Infer(span) => Type::Infer(span),
@@ -652,6 +665,7 @@ pub fn fold_type_reference<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -682,6 +696,7 @@ pub fn fold_type_ptr<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -718,6 +733,7 @@ pub fn fold_type_array<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -745,6 +761,7 @@ pub fn fold_type_slice<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -782,6 +799,7 @@ pub fn fold_type_macro<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -824,6 +842,7 @@ pub fn fold_type_fn_ptr<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -869,6 +888,7 @@ pub fn fold_parenthesized_generic_arguments<V: Fold + ?Sized>(v: &mut V, i: Type
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -899,6 +919,7 @@ pub fn fold_type_forall<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -926,6 +947,7 @@ pub fn fold_type_maybe<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -956,6 +978,7 @@ pub fn fold_type_trait_object<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -985,6 +1008,7 @@ pub fn fold_type_impl_trait<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::TraitObject { .. }
         | Type::PreciseCapture(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -1016,6 +1040,7 @@ pub fn fold_type_precise_capture<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::TraitObject { .. }
         | Type::ImplTrait(_)
         | Type::Paren(_)
+        | Type::Group { .. }
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -1043,6 +1068,38 @@ pub fn fold_type_paren<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
         | Type::TraitObject { .. }
         | Type::ImplTrait(_)
         | Type::PreciseCapture(_)
+        | Type::Group { .. }
+        | Type::Never(_)
+        | Type::Infer(_)
+        | Type::Opaque(_)) => other,
+    }
+}
+
+#[cfg(feature = "types")]
+/// The default body of [`Fold::fold_type_group`].
+pub fn fold_type_group<V: Fold + ?Sized>(v: &mut V, i: Type) -> Type {
+    match i {
+        Type::Group { span, elem } => Type::Group {
+            span,
+            elem: Box::new(v.fold_type(*elem)),
+        },
+        other @ (Type::Path(_)
+        | Type::Ref { .. }
+        | Type::Ptr { .. }
+        | Type::SelfType(_)
+        | Type::Tuple { .. }
+        | Type::Array { .. }
+        | Type::Slice(_)
+        | Type::Macro { .. }
+        | Type::BareFn { .. }
+        | Type::TraitFn { .. }
+        | Type::Forall { .. }
+        | Type::Lifetime(_)
+        | Type::Maybe(_)
+        | Type::TraitObject { .. }
+        | Type::ImplTrait(_)
+        | Type::PreciseCapture(_)
+        | Type::Paren(_)
         | Type::Never(_)
         | Type::Infer(_)
         | Type::Opaque(_)) => other,
@@ -1772,6 +1829,10 @@ pub fn fold_expr<V: Fold + ?Sized>(v: &mut V, i: Expr) -> Expr {
             span,
             expr: Box::new(v.fold_expr(*expr)),
         },
+        Expr::Group { span, expr } => Expr::Group {
+            span,
+            expr: Box::new(v.fold_expr(*expr)),
+        },
         Expr::Tuple { span, elems } => Expr::Tuple {
             span,
             elems: elems.into_iter().map(|e| v.fold_expr(e)).collect(),
@@ -2028,6 +2089,7 @@ pub fn fold_pat<V: Fold + ?Sized>(v: &mut V, mut i: Pat) -> Pat {
         PatKind::TupleStruct(p) => PatKind::TupleStruct(v.fold_pat_tuple_struct(p)),
         PatKind::Tuple(pats) => PatKind::Tuple(pats.into_iter().map(|p| v.fold_pat(p)).collect()),
         PatKind::Grouped(pat) => PatKind::Grouped(Box::new(v.fold_pat(*pat))),
+        PatKind::Type(t) => PatKind::Type(v.fold_type_pat(t)),
         PatKind::Slice(pats) => PatKind::Slice(pats.into_iter().map(|p| v.fold_pat(p)).collect()),
         PatKind::Ref(p) => PatKind::Ref(v.fold_ref_pat(p)),
         PatKind::Or { leading, cases } => PatKind::Or {
@@ -2106,6 +2168,14 @@ pub fn fold_pat_range<V: Fold + ?Sized>(v: &mut V, mut i: RangePat) -> RangePat 
 }
 
 #[cfg(feature = "pat")]
+/// The default body of [`Fold::fold_type_pat`].
+pub fn fold_type_pat<V: Fold + ?Sized>(v: &mut V, mut i: TypePat) -> TypePat {
+    i.pat = Box::new(v.fold_pat(*i.pat));
+    i.ty = Box::new(v.fold_type(*i.ty));
+    i
+}
+
+#[cfg(feature = "pat")]
 /// The default body of [`Fold::fold_pat_macro`].
 pub fn fold_pat_macro<V: Fold + ?Sized>(v: &mut V, mut i: MacroPat) -> MacroPat {
     i.path = v.fold_path(i.path);
@@ -2160,6 +2230,14 @@ mod tests {
             crate::emit::type_tokens(&ty).to_string(),
             "& 'static Vec < u8 >"
         );
+
+        // The fold descends into a group node.
+        let ty = Type::Group {
+            span: Span::call_site(),
+            elem: Box::new(crate::ty::parse_type("&u8".parse().unwrap()).unwrap()),
+        };
+        let ty = AddStatic.fold_type(ty);
+        assert_eq!(crate::emit::type_tokens(&ty).to_string(), "& 'static u8");
     }
 
     #[cfg(feature = "types")]

@@ -595,6 +595,15 @@ fn parse_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             paren_or_tuple(input)
         }
+        // An invisible group carries the precedence of what it wraps.
+        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::None => {
+            let span = g.span();
+            let expr = group_with_tokens(Delimiter::None, expr_tokens)(input)?;
+            Ok(Expr::Group {
+                span,
+                expr: Box::new(expr),
+            })
+        }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket => array(input),
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => Ok(Expr::Block(
             crate::tokens::from_input(expr_control::parse_block).parse_next(input)?,

@@ -143,6 +143,8 @@ pub enum PatKind {
     Tuple(Vec<Pat>),
     /// `(a)` — parentheses around a single pattern with no trailing comma.
     Grouped(Box<Pat>),
+    /// `pat: ty`, syn's `PatType`.
+    Type(TypePat),
     /// `[a, b, ..]`
     Slice(Vec<Pat>),
     /// `&`, `&&`, optionally `mut`.
@@ -242,6 +244,17 @@ pub struct TupleStructPat {
     pub path: PatPath,
     pub fields: Vec<Pat>,
     pub span: Span,
+}
+
+/// A pattern with a type, `pat: ty`: syn's `PatType`.
+#[derive(Debug, Clone)]
+pub struct TypePat {
+    /// The pattern.
+    pub pat: Box<Pat>,
+    /// The `:`.
+    pub colon: Span,
+    /// The type.
+    pub ty: Box<crate::ty::Type>,
 }
 
 #[derive(Debug, Clone)]
@@ -345,6 +358,10 @@ impl Pat {
                 }
             }
             PatKind::Grouped(p) | PatKind::Ref(RefPat { pat: p, .. }) => p.collect_idents(out),
+            PatKind::Type(t) => {
+                t.pat.collect_idents(out);
+                out.extend(t.ty.idents());
+            }
             PatKind::Range(r) => {
                 for bound in r.start.iter().chain(&r.end) {
                     bound.collect_idents(out);
@@ -390,6 +407,7 @@ impl Pat {
                 }
             }
             PatKind::Grouped(p) | PatKind::Ref(RefPat { pat: p, .. }) => p.collect_bindings(out),
+            PatKind::Type(t) => t.pat.collect_bindings(out),
             PatKind::Range(r) => {
                 for bound in r.start.iter().chain(&r.end) {
                     bound.collect_bindings(out);
@@ -462,14 +480,27 @@ pub fn pat(input: &mut Input<'_>) -> Result<Pat> {
 }
 
 pub(crate) fn pat_tokens(input: &mut Tokens<'_>) -> Result<Pat> {
+    pat_with(input, pat_alt_tokens)
+}
+
+/// A pattern without the `: Type` that may follow it: a `let` or a parameter
+/// keeps the type in its own field.
+pub(crate) fn pat_without_type_tokens(input: &mut Tokens<'_>) -> Result<Pat> {
+    pat_with(input, pat_alt_without_type_tokens)
+}
+
+fn pat_with(
+    input: &mut Tokens<'_>,
+    mut alt: impl FnMut(&mut Tokens<'_>) -> Result<Pat>,
+) -> Result<Pat> {
     let leading = peek_punct(input, '|').then(|| first_span(input));
     if leading.is_some() {
         input.next_token();
     }
-    let mut cases = vec![pat_alt_tokens(input)?];
+    let mut cases = vec![alt(input)?];
     while peek_punct(input, '|') {
         input.next_token();
-        cases.push(pat_alt_tokens(input)?);
+        cases.push(alt(input)?);
     }
     if leading.is_none() && cases.len() == 1 {
         return Ok(cases.remove(0));
@@ -527,14 +558,38 @@ pub fn parse_pattern_with_guard(tokens: TokenStream) -> Result<PatWithGuard> {
 // Core grammar
 // ---------------------------------------------------------------------------
 
-/// A pattern without top-level `|` alternatives.
-pub(crate) fn pat_alt(input: &mut Input<'_>) -> Result<Pat> {
-    crate::tokens::borrowed(input, pat_alt_tokens)
+pub(crate) fn pat_alt_tokens(input: &mut Tokens<'_>) -> Result<Pat> {
+    let pattern = pat_alt_without_type_tokens(input)?;
+    maybe_type(input, pattern)
 }
 
-fn pat_alt_tokens(input: &mut Tokens<'_>) -> Result<Pat> {
+/// One alternative, without the `: Type` that may follow it.
+pub(crate) fn pat_alt_without_type_tokens(input: &mut Tokens<'_>) -> Result<Pat> {
     let pattern = pat_no_top_alt(input)?;
     maybe_range(input, pattern)
+}
+
+/// The `: Type` after a pattern, syn's `PatType`.
+fn maybe_type(input: &mut Tokens<'_>, pattern: Pat) -> Result<Pat> {
+    let colon = match input.first() {
+        Some(TokenTree::Punct(p)) if p.as_char() == ':' => p.span(),
+        _ => return Ok(pattern),
+    };
+    // `::` is a path separator, not a type ascription.
+    if matches!(input.get(1), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
+        return Ok(pattern);
+    }
+    input.next_token();
+    let ty = crate::ty::ty_tokens(input)?;
+    let span = pattern.span;
+    Ok(Pat {
+        kind: PatKind::Type(TypePat {
+            pat: Box::new(pattern),
+            colon,
+            ty: Box::new(ty),
+        }),
+        span,
+    })
 }
 
 fn pat_no_top_alt(input: &mut Tokens<'_>) -> Result<Pat> {
@@ -693,7 +748,7 @@ fn binding_pat(input: &mut Tokens<'_>) -> Result<Pat> {
     // `x @ pattern` binds `x` to the whole subpattern (or-patterns included).
     // `x @ A | B` is `(x @ A) | B`.
     let subpat = if eat_punct(input, '@').is_some() {
-        match pat_alt_tokens(input) {
+        match pat_alt_without_type_tokens(input) {
             Ok(p) => Some(Box::new(p)),
             Err(e) => {
                 *input = save;
@@ -1218,6 +1273,33 @@ mod tests {
             other => panic!("expected struct pattern, got {:?}", other),
         }
         assert_eq!(names(p("Foo { a, b: c }").idents()), ["Foo", "a", "b", "c"]);
+    }
+
+    #[test]
+    fn type_patterns() {
+        let pat = p("x: u8");
+        let PatKind::Type(t) = &pat.kind else {
+            panic!("expected a type pattern, got {pat:?}")
+        };
+        assert!(matches!(t.pat.kind, PatKind::Ident(_)));
+        assert!(matches!(*t.ty, crate::ty::Type::Path(_)));
+        assert_eq!(names(pat.bindings()), ["x"]);
+        assert_eq!(names(pat.idents()), ["x", "u8"]);
+        assert_eq!(crate::emit::pat_tokens(&pat).to_string(), "x : u8");
+
+        // A struct field keeps `name: pattern` as a field, not a type pattern.
+        match p("S { x: y }").kind {
+            PatKind::Struct(s) => assert!(matches!(s.fields[0].kind, FieldPatKind::Field { .. })),
+            other => panic!("expected a struct pattern, got {other:?}"),
+        }
+        // A type pattern nested in a tuple.
+        match p("(a: u8, b)").kind {
+            PatKind::Tuple(parts) => {
+                assert!(matches!(parts[0].kind, PatKind::Type(_)));
+                assert!(matches!(parts[1].kind, PatKind::Ident(_)));
+            }
+            other => panic!("expected a tuple pattern, got {other:?}"),
+        }
     }
 
     #[test]

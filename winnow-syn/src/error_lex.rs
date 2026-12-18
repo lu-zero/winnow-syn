@@ -272,6 +272,7 @@ impl TokenSpans for crate::ty::Type {
             Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Paren(inner) => {
                 inner.collect_token_spans(out)
             }
+            Type::Group { elem, .. } => elem.collect_token_spans(out),
             Type::SelfType(ident) => ident.collect_token_spans(out),
             // These variants carry no token of their own beyond their span.
             Type::Never(_) | Type::Infer(_) => {}
@@ -540,6 +541,10 @@ impl TokenSpans for crate::expr::Expr {
                 expr.collect_token_spans(out);
             }
             Expr::Infer { span } | Expr::Paren { span, .. } => span.collect_token_spans(out),
+            Expr::Group { span, expr } => {
+                span.collect_token_spans(out);
+                expr.collect_token_spans(out);
+            }
             Expr::Tuple { span, elems } | Expr::Array { span, elems } => {
                 span.collect_token_spans(out);
                 elems.collect_token_spans(out);

@@ -235,6 +235,11 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             let expr = expr_tokens(expr);
             quote! { ( #expr ) }
         }
+        Expr::Group { span, expr } => {
+            let mut group = Group::new(Delimiter::None, expr_tokens(expr));
+            group.set_span(*span);
+            TokenTree::Group(group).into()
+        }
         Expr::Tuple { elems, .. } => {
             let elems = elems.iter().map(expr_tokens);
             quote! { ( #(#elems,)* ) }

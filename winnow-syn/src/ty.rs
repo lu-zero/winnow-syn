@@ -109,6 +109,13 @@ pub enum Type {
     PreciseCapture(Vec<GenericArg>),
     /// `(T)`.
     Paren(Box<Type>),
+    /// An invisible group around a type, as a `$t:ty` fragment arrives.
+    Group {
+        /// The group's span.
+        span: Span,
+        /// What is inside.
+        elem: Box<Type>,
+    },
     /// `!`, at its span.
     Never(Span),
     /// `_`, at its span.
@@ -177,6 +184,7 @@ impl Type {
             Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Paren(inner) => {
                 inner.collect_idents(out)
             }
+            Type::Group { elem, .. } => elem.collect_idents(out),
             Type::SelfType(ident) => out.push(ident.clone()),
             Type::Macro { path, args, .. } => {
                 path.collect_idents(out);
@@ -229,8 +237,7 @@ impl Type {
         }
     }
 
-    /// The span of its first name or nested type: for `&T`, `T`'s.  The call site for
-    /// `Self`, `!`, `_` and `()`.
+    /// The span of its first token: for `&T`, `T`'s, and `()` starts at `(`.
     pub fn span(&self) -> Span {
         match self {
             Type::Path(p) => p.span(),
@@ -239,6 +246,7 @@ impl Type {
             | Type::Array { elem: inner, .. }
             | Type::Slice(inner)
             | Type::Paren(inner) => inner.span(),
+            Type::Group { span, .. } => *span,
             Type::SelfType(ident) => ident.span(),
             Type::Macro { bang, .. } => *bang,
             Type::Lifetime(ident) => ident.span(),
@@ -266,57 +274,6 @@ impl Type {
                 .map(|tt| tt.span())
                 .unwrap_or_else(Span::call_site),
             Type::Never(span) | Type::Infer(span) => *span,
-        }
-    }
-
-    /// The span of the last token the AST keeps, for callers that need where
-    /// a type ends: it descends into the last child (the output type, the last
-    /// tuple element, the last generic argument, and so on).
-    ///
-    /// The parser does not store every closing delimiter, so this is the last
-    /// name, literal or kept token: just before the `)`, `]` or `>` of a
-    /// tuple, slice, array, parenthesized type or generic path.  [`Type::span`]
-    /// is the matching first-token span.
-    pub(crate) fn last_span(&self) -> Span {
-        match self {
-            Type::Path(path) => path.last_span(),
-            Type::Ref { inner, .. }
-            | Type::Ptr { inner, .. }
-            | Type::Slice(inner)
-            | Type::Paren(inner)
-            | Type::Forall { inner, .. }
-            | Type::Maybe(inner) => inner.last_span(),
-            Type::Array { elem, len } => len
-                .clone()
-                .into_iter()
-                .last()
-                .map_or_else(|| elem.last_span(), |tt| tt.span()),
-            Type::Tuple { elems: tys, .. }
-            | Type::TraitObject { bounds: tys, .. }
-            | Type::ImplTrait(tys) => tys.last().map_or_else(|| self.span(), Type::last_span),
-            Type::BareFn { inputs, output, .. } => output
-                .as_deref()
-                .or_else(|| inputs.last().map(|arg| &arg.ty))
-                .map_or_else(|| self.span(), Type::last_span),
-            Type::TraitFn { inputs, output, .. } => output
-                .as_deref()
-                .or_else(|| inputs.last())
-                .map_or_else(|| self.span(), Type::last_span),
-            Type::Macro { args, .. } => args
-                .clone()
-                .into_iter()
-                .last()
-                .map_or_else(|| self.span(), |tt| tt.span()),
-            Type::Lifetime(ident) => ident.span(),
-            Type::PreciseCapture(args) => args
-                .last()
-                .map_or_else(|| self.span(), GenericArg::last_span),
-            Type::Opaque(tokens) => tokens
-                .clone()
-                .into_iter()
-                .last()
-                .map_or_else(|| self.span(), |tt| tt.span()),
-            Type::SelfType(_) | Type::Never(_) | Type::Infer(_) => self.span(),
         }
     }
 
@@ -862,6 +819,14 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
                 inner: Box::new(ty_no_plus_tokens(input)?),
             })
         }
+        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::None => {
+            let span = g.span();
+            let elem = group_with_tokens(Delimiter::None, ty_tokens)(input)?;
+            Ok(Type::Group {
+                span,
+                elem: Box::new(elem),
+            })
+        }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             let span = g.span_open();
             let (mut tys, trailing_comma) =
@@ -1328,6 +1293,22 @@ mod tests {
         let ty = parse_type("[u8; m!(N)]".parse().unwrap()).unwrap();
         assert!(matches!(ty.array_len(), Some(ArrayLen::Macro { .. })));
         assert_eq!(names(&ty), ["u8", "m", "N"]);
+    }
+
+    #[test]
+    fn invisible_groups_are_group_types() {
+        // Nested in a group that the entry point did not open, an invisible
+        // group is a node of its own, not spliced.
+        let stream = crate::test_support::invisible("&'a u8");
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut input = Tokens::new(&tokens);
+        let ty = ty_tokens(&mut input).unwrap();
+        assert!(input.is_empty());
+        assert!(
+            matches!(&ty, Type::Group { elem, .. } if matches!(elem.as_ref(), Type::Ref { .. }))
+        );
+        assert_eq!(crate::emit::type_tokens(&ty).to_string(), "& 'a u8");
+        assert_eq!(names(&ty), ["a", "u8"]);
     }
 
     #[test]

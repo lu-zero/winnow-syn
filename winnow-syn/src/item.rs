@@ -1325,7 +1325,8 @@ fn parse_params(input: &mut Tokens<'_>, variadic: &mut Option<Variadic>) -> Resu
             continue;
         }
         let mut sub = Tokens::new(part);
-        let pattern = crate::pat::pat_tokens(&mut sub)?;
+        // One alternative, without a `: Type`: the type is the argument's own.
+        let pattern = crate::pat::pat_alt_without_type_tokens(&mut sub)?;
         let pat_tokens = tokens_to_stream(&part[..part.len() - sub.len()]);
         if !eat_punct(&mut sub, ':') {
             return Err(SpanError::at(&sub, "`:`"));
