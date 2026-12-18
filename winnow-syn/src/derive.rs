@@ -147,6 +147,33 @@ impl Data {
             _ => None,
         }
     }
+
+    /// The fields of a struct, as syn's `DataStruct` holds them; `None` for
+    /// an enum.
+    pub fn as_struct(&self) -> Option<&Fields> {
+        match self {
+            Data::Struct(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    /// The variants of an enum, as syn's `DataEnum` holds them; `None` for a
+    /// struct or a union.
+    pub fn as_enum(&self) -> Option<&[Variant]> {
+        match self {
+            Data::Enum(variants) => Some(variants),
+            _ => None,
+        }
+    }
+
+    /// The fields of a union, as syn's `DataUnion` holds them; `None` for an
+    /// enum or a struct.
+    pub fn as_union(&self) -> Option<&Fields> {
+        match self {
+            Data::Union(fields) => Some(fields),
+            _ => None,
+        }
+    }
 }
 
 impl Fields {
@@ -1158,6 +1185,24 @@ mod tests {
             !matches!(bounds[0], crate::ty::Type::Opaque(_)),
             "{bounds:?}"
         );
+    }
+
+    #[test]
+    fn data_accessors_are_per_kind() {
+        let unit = derive_input("struct U;".parse().unwrap()).unwrap();
+        assert!(matches!(unit.data.as_struct(), Some(Fields::Unit)));
+        assert!(unit.data.as_enum().is_none());
+        assert!(unit.data.as_union().is_none());
+
+        let en = derive_input("enum E { A, B(u8) }".parse().unwrap()).unwrap();
+        assert_eq!(en.data.as_enum().unwrap().len(), 2);
+        assert!(en.data.as_struct().is_none());
+        assert!(en.data.as_union().is_none());
+
+        let un = derive_input("union U { a: u8 }".parse().unwrap()).unwrap();
+        assert!(matches!(un.data.as_union(), Some(Fields::Named(f)) if f.len() == 1));
+        assert!(un.data.as_struct().is_none());
+        assert!(un.data.as_enum().is_none());
     }
 
     #[test]
