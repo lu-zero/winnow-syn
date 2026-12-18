@@ -98,13 +98,25 @@ impl Attribute {
     pub fn set_tokens(&mut self, tokens: TokenStream) -> Result<()> {
         let all = crate::flatten_invisible_vec(tokens.clone());
         let mut input = Tokens::new(&all);
-        let parsed = attribute(&mut input)?;
-        if !input.is_empty() {
-            return Err(SpanError::at(&input, "end of input"));
+        match attribute(&mut input) {
+            Ok(parsed) if input.is_empty() => {
+                self.tokens = tokens;
+                self.parsed = parsed.parsed;
+                Ok(())
+            }
+            Ok(_) => Err(SpanError::at(&input, "end of input")),
+            Err(error) => {
+                // Another macro's attribute is not a meta list, but its own
+                // tokens are still a valid round trip.
+                #[cfg(feature = "types")]
+                if let Some(foreign) = foreign_attribute(&all, &[]) {
+                    self.tokens = tokens;
+                    self.parsed = foreign.parsed;
+                    return Ok(());
+                }
+                Err(error)
+            }
         }
-        self.tokens = tokens;
-        self.parsed = parsed.parsed;
-        Ok(())
     }
 
     /// Replaces the entries of a list attribute and rebuilds its tokens.
@@ -1424,6 +1436,18 @@ mod tests {
         // Tokens that are not an attribute are rejected and change nothing.
         assert!(attr.set_tokens("struct S;".parse().unwrap()).is_err());
         assert_eq!(quote::quote!(#attr).to_string(), replacement.to_string());
+    }
+
+    #[cfg(feature = "derive")]
+    #[test]
+    fn a_foreign_attribute_round_trips_through_set_tokens() {
+        let mut attr = one(r#"#[error("{0}", .x)]"#);
+        let tokens = attr.tokens().clone();
+        attr.set_tokens(tokens.clone()).unwrap();
+        assert_eq!(attr.path(), "error");
+        assert!(attr.meta().is_empty());
+        assert!(attr.args().is_some());
+        assert_eq!(attr.tokens().to_string(), tokens.to_string());
     }
 
     #[test]
