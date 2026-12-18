@@ -77,10 +77,10 @@ impl TopLevelConfig {
         let other_configs = fn_item
             .attrs
             .iter()
-            .filter(|attr| attr.path == "builder")
+            .filter(|attr| attr.path() == "builder")
             .map(|attr| match attr.args() {
                 Some(args) if args.is_empty() => {
-                    bail!(&attr.span, "expected parameters in parentheses")
+                    bail!(&attr.span(), "expected parameters in parentheses")
                 }
                 Some(args) => Ok(args.iter().cloned().collect()),
                 None => Ok(TokenStream::new()),

@@ -166,7 +166,7 @@ fn setters_docs_and_vis() {
 
                 // Remove noise attributes
                 item.attrs
-                    .retain(|attr| attr.path != "allow" && attr.path != "inline");
+                    .retain(|attr| attr.path() != "allow" && attr.path() != "inline");
 
                 if let winnow_syn::item::FnBody::Block(block) = &mut fn_item.body {
                     let mut empty =

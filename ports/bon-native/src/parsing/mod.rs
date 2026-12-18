@@ -24,10 +24,10 @@ pub(crate) fn parse_non_empty_paren_meta_list<T: FromMeta>(meta: &NestedMeta) ->
 
 pub(crate) fn require_non_empty_paren_meta_list_or_name_value(meta: &NestedMeta) -> Result {
     match &meta.kind {
-        NestedMetaKind::List(items) => {
+        NestedMetaKind::List(_) => {
             meta.require_parens_delim()?;
 
-            if items.is_empty() {
+            if meta.items()?.is_empty() {
                 bail!(&meta.full_span, "expected parameters in parentheses");
             }
         }

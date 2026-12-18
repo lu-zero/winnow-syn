@@ -45,10 +45,11 @@ pub fn derive(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 }
 ```
 
-Pass `&[]` when the derive reads its attributes with grammars, as thiserror-native
-and miette-native do. A name given there is first read as a list of `MetaItem`s,
-and that parser's errors ("expected `,`") come before the grammar's own. Only
-the older `attr.meta` API needs the names.
+Pass the helper names the derive declares in
+`#[proc_macro_derive(..., attributes(...))]`. A named helper is kept as tokens,
+so the derive's grammar reads it: it is never read as a meta list first. An
+attribute that is not a helper and not a meta list is kept whole, with an empty
+`Attribute::meta`.
 
 ## Table
 
@@ -208,7 +209,7 @@ grown in `bon-native` and moved into the library.
 
 | darling | winnow-syn |
 |---|---|
-| `NestedMeta` (`Path`/`NameValue`/`List`) | `meta::NestedMeta` with `NestedMetaKind::{Flag, Value, List}` |
+| `NestedMeta` (`Path`/`NameValue`/`List`) | `meta::NestedMeta`, an alias of `attrs::MetaItem`, with `NestedMetaKind::{Flag, Value, List}` |
 | `FromMeta` | `meta::FromMeta`, with impls for `()`, `bool`, `String`, `Ident`, `Flag`, `Option`, and several AST nodes |
 | `FromAttributes` | `meta::FromAttributes`, implemented by `impl_from_meta!` with `@attributes("name")` |
 | `#[darling(rename = "x")]` | a leading string literal on the field: `"x" field: T = [];` |

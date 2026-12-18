@@ -7,7 +7,7 @@ use proc_macro2::{Delimiter, Literal, Span, TokenStream as TokenStream2, TokenTr
 use quote::{format_ident, quote, quote_spanned};
 use winnow::Parser;
 use winnow::combinator::{eof, opt, terminated};
-use winnow_syn::attrs::{Attribute, MetaKind, attributes, item_or};
+use winnow_syn::attrs::{AttrKind, Attribute, attributes, item_or};
 
 use crate::grammar::{Raw, TEXT_EXPECTED, options_list, raw_options, strings, text, text_only};
 use winnow_syn::derive::{Data, DeriveInput, Field, Fields, Variant};
@@ -236,9 +236,9 @@ fn enum_options(input: &DeriveInput, options: &mut EnumOptions) -> common::Resul
 fn docs(attrs: &[Attribute]) -> common::Result<(String, String)> {
     let verbatim = common::flag(attrs, "verbatim_doc_comment");
     let mut text = Vec::new();
-    for attr in attrs.iter().filter(|a| a.path == "doc") {
-        if let Ok(MetaKind::Value(value)) = attr.kind() {
-            text.extend(strings(&winnow_syn::token_vec(value)).and_then(|mut s| s.pop()));
+    for attr in attrs.iter().filter(|a| a.path() == "doc") {
+        if let AttrKind::Value(value) = attr.kind() {
+            text.extend(strings(&winnow_syn::token_vec(value.clone())).and_then(|mut s| s.pop()));
         }
     }
     let lines = text.into_iter().map(|line| {
@@ -485,7 +485,7 @@ fn variant_struct(
     let mut attrs: Vec<Attribute> = variant
         .attrs
         .iter()
-        .filter(|a| a.path == "doc")
+        .filter(|a| a.path() == "doc")
         .cloned()
         .collect();
     let arg = quote_spanned!(variant.span=> #[arg(#(#options),*)]);
@@ -504,7 +504,7 @@ fn variant_struct(
     // The definition has no derive, so no attribute of ours or of another
     // derive of the enum: only what the compiler itself reads.
     let plain = fields.iter().map(|field: &Field| {
-        let attrs = field.attrs.iter().filter(|a| a.path == "cfg");
+        let attrs = field.attrs.iter().filter(|a| a.path() == "cfg");
         let ident = field.ident.as_ref().expect("a named field");
         let ty = type_tokens(&field.ty);
         quote!(#(#attrs)* #ident: #ty)

@@ -18,25 +18,21 @@ fn parse_top_level_config(item_struct: &DeriveInput) -> Result<TopLevelConfig> {
     let configs = item_struct
         .attrs
         .iter()
-        .filter(|attr| attr.path == "builder")
+        .filter(|attr| attr.path() == "builder")
         .map(|attr| {
-            if attr.args().is_none()
-                && attr
-                    .meta
-                    .first()
-                    .is_some_and(|meta| matches!(meta.kind, winnow_syn::attrs::MetaKind::Value(_)))
+            if attr.args().is_none() && matches!(attr.kind(), winnow_syn::attrs::AttrKind::Value(_))
             {
                 bail!(
-                    &attr.span,
+                    &attr.span(),
                     "`#[builder = ...]` syntax is unsupported; use `#[builder(...)]` instead"
                 );
             }
 
             match attr.args() {
                 Some(args) if !args.is_empty() => Ok(args.iter().cloned().collect()),
-                Some(_) => bail!(&attr.span, "expected parameters in parentheses"),
+                Some(_) => bail!(&attr.span(), "expected parameters in parentheses"),
                 None => bail!(
-                    &attr.span,
+                    &attr.span(),
                     "this empty `#[builder]` attribute is redundant; remove it"
                 ),
             }

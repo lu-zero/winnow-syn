@@ -111,17 +111,17 @@ impl Member {
             .into_iter()
             .map(|member| {
                 for attr in &member.attrs {
-                    if attr.path != "builder" {
+                    if attr.path() != "builder" {
                         continue;
                     }
 
                     match attr.args() {
                         None => bail!(
-                            &attr.span,
+                            &attr.span(),
                             "this empty `builder` attribute is unexpected; remove it or                             pass parameters in parentheses: `builder(...)`"
                         ),
                         Some([]) => {
-                            bail!(&attr.span, "expected parameters in parentheses");
+                            bail!(&attr.span(), "expected parameters in parentheses");
                         }
                         Some(_) => {}
                     }

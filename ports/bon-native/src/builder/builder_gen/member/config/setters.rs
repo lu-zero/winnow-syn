@@ -29,7 +29,7 @@ impl FromMeta for SettersConfig {
         crate::parsing::require_non_empty_paren_meta_list_or_name_value(meta)?;
 
         let items = match &meta.kind {
-            winnow_syn::meta::NestedMetaKind::List(items) => items.clone(),
+            winnow_syn::meta::NestedMetaKind::List(_) => meta.items()?,
             _ => return Err(Error::unsupported_format("meta").with_span_span(meta.full_span)),
         };
 

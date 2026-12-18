@@ -399,7 +399,7 @@ impl DeserAttrs {
     pub fn from_attrs(attrs: &[Attribute], level: Level) -> Result<Self> {
         let mut parser = AttrParser::default();
         for item in deser_items(attrs) {
-            parser.apply(item.clone(), level)?;
+            parser.apply(item?, level)?;
         }
         Ok(parser.attrs)
     }
@@ -410,7 +410,8 @@ impl DeserAttrs {
         let mut parser = AttrParser::default();
         let mut diagnostics = Diagnostics::new();
         for item in deser_items(attrs) {
-            if let Err(err) = parser.apply(item.clone(), level) {
+            let applied = item.and_then(|item| parser.apply(item, level));
+            if let Err(err) = applied {
                 diagnostics.push_span_error(err);
             }
         }
@@ -543,12 +544,24 @@ impl DeserAttrs {
     }
 }
 
-/// The entries of every `#[deser(...)]` attribute.
-fn deser_items(attrs: &[Attribute]) -> impl Iterator<Item = &MetaItem> {
-    attrs
-        .iter()
-        .filter(|attr| attr.path == "deser" || attr.path.ends_with("::deser"))
-        .flat_map(|attr| &attr.meta)
+/// The entries of every `#[deser(...)]` attribute, parsed here so that a
+/// derive helper attribute is never read as a meta list before its own
+/// grammar.
+fn deser_items(attrs: &[Attribute]) -> Vec<Result<MetaItem>> {
+    let mut items = Vec::new();
+    for attr in attrs {
+        if attr.path() != "deser" && !attr.path().ends_with("::deser") {
+            continue;
+        }
+        let Some(args) = attr.args() else {
+            continue;
+        };
+        match winnow_syn::attrs::meta_list_tokens(args) {
+            Ok(entries) => items.extend(entries.into_iter().map(Ok)),
+            Err(error) => items.push(Err(error)),
+        }
+    }
+    items
 }
 
 /// State shared by strict and tolerant attribute parsing.
@@ -705,7 +718,7 @@ fn flag(item: &MetaItem, slot: &mut bool) -> Result<()> {
 }
 
 fn value(item: &MetaItem) -> Result<&TokenStream> {
-    item.value()
+    item.value_tokens()
         .ok_or_else(|| SpanError::new(item.path.span, "expected a value"))
 }
 

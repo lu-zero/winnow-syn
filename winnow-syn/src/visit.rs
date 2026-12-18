@@ -1004,7 +1004,7 @@ pub fn visit_bound_lifetimes<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast 
 
 /// The default body of [`Visit::visit_attribute`].
 pub fn visit_attribute<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Attribute) {
-    for meta in &i.meta {
+    for meta in i.meta() {
         v.visit_meta(meta);
     }
 }
@@ -1012,7 +1012,9 @@ pub fn visit_attribute<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast Attrib
 /// The default body of [`Visit::visit_meta`].
 pub fn visit_meta<'ast, V: Visit<'ast> + ?Sized>(v: &mut V, i: &'ast MetaItem) {
     match &i.kind {
-        crate::attrs::MetaKind::Flag => v.visit_meta_path(&i.path),
+        crate::attrs::MetaKind::Flag | crate::attrs::MetaKind::Opaque(_) => {
+            v.visit_meta_path(&i.path)
+        }
         crate::attrs::MetaKind::Value(_) => v.visit_meta_name_value(i),
         crate::attrs::MetaKind::List(_) => v.visit_meta_list(i),
     }
@@ -1864,7 +1866,7 @@ mod tests {
     #[cfg(feature = "item")]
     impl<'ast> Visit<'ast> for Attributes {
         fn visit_attribute(&mut self, i: &'ast Attribute) {
-            self.0.push(i.path.to_string());
+            self.0.push(i.path().to_string());
         }
     }
 

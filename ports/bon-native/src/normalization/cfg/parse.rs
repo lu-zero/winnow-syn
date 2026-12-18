@@ -97,13 +97,13 @@ pub(crate) enum CfgSyntax {
 
 impl CfgSyntax {
     pub(crate) fn from_attr(attr: &winnow_syn::attrs::Attribute) -> Result<Option<Self>> {
-        if attr.path == "cfg" {
-            let predicate: TokenStream = join_meta(&attr.meta);
+        if attr.path() == "cfg" {
+            let predicate: TokenStream = join_meta(attr.meta());
             return Ok(Some(Self::Cfg(predicate)));
         }
 
-        if attr.path == "cfg_attr" {
-            let mut metas = attr.meta.iter();
+        if attr.path() == "cfg_attr" {
+            let mut metas = attr.meta().iter();
             let Some(predicate) = metas.next() else {
                 return Ok(None);
             };

@@ -102,11 +102,7 @@ impl Spanned for TokenStream {
 }
 
 #[cfg(feature = "attrs")]
-impl Spanned for crate::attrs::Attribute {
-    fn span(&self) -> Span {
-        self.span
-    }
-}
+impl_spanned!(crate::attrs::Attribute => |this| crate::attrs::Attribute::span(this));
 
 #[cfg(feature = "attrs")]
 impl_spanned!(crate::attrs::MetaItem => |this| this.path.span);
@@ -231,11 +227,7 @@ impl_spanned!(crate::item::UsePath => |this| crate::item::UsePath::span(this));
 #[cfg(feature = "grammar")]
 impl_spanned!(crate::grammar::AttrPath => span);
 #[cfg(feature = "meta")]
-impl_spanned!(crate::meta::NestedMeta => span);
-#[cfg(feature = "meta")]
 impl_spanned!(crate::meta::CfgAttr => span);
-#[cfg(feature = "meta")]
-impl_spanned!(crate::meta::Attr => span);
 #[cfg(feature = "meta")]
 impl_spanned!(crate::meta::MetaValue => |this| crate::meta::MetaValue::span(this));
 #[cfg(feature = "pat")]
@@ -636,11 +628,11 @@ mod tests {
         assert!(same_span(Spanned::span(&fields[0].ty), fields[0].ty.span()));
         assert!(same_span(
             Spanned::span(&parsed.attrs[0]),
-            parsed.attrs[0].span
+            parsed.attrs[0].span()
         ));
         assert!(same_span(
-            Spanned::span(&parsed.attrs[0].meta[0]),
-            parsed.attrs[0].meta[0].path.span
+            Spanned::span(&parsed.attrs[0].meta()[0]),
+            parsed.attrs[0].meta()[0].path.span
         ));
 
         let ty = crate::ty::parse_type("Option<Vec<u8>>".parse().unwrap()).unwrap();

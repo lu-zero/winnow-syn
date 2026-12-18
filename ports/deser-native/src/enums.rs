@@ -1242,7 +1242,7 @@ pub fn derive_deserialize(
                     .field
                     .attrs
                     .iter()
-                    .filter(|attr| attr.path == "deser")
+                    .filter(|attr| attr.path() == "deser")
                     .collect::<Vec<_>>();
                 let name = field.field.ident.as_ref().unwrap();
                 let ty = type_tokens(field.ty());

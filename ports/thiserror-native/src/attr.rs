@@ -7,7 +7,7 @@ use crate::tokens::{
 use proc_macro2::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned, ToTokens};
 use std::collections::BTreeSet as Set;
-use winnow_syn::attrs::{Attribute, MetaKind};
+use winnow_syn::attrs::{AttrKind, Attribute};
 
 pub struct Attrs<'a> {
     pub display: Option<Display<'a>>,
@@ -78,9 +78,9 @@ pub fn get(input: &[Attribute]) -> Result<Attrs<'_>> {
     };
 
     for attr in input {
-        if attr.path == "error" {
+        if attr.path() == "error" {
             parse_error_attribute(&mut attrs, attr)?;
-        } else if attr.path == "source" {
+        } else if attr.path() == "source" {
             require_path_only(attr)?;
             if attrs.source.is_some() {
                 return Err(Error::new_spanned(attr, "duplicate #[source] attribute"));
@@ -89,16 +89,16 @@ pub fn get(input: &[Attribute]) -> Result<Attrs<'_>> {
                 original: attr,
                 span: joined_span(attr),
             });
-        } else if attr.path == "backtrace" {
+        } else if attr.path() == "backtrace" {
             require_path_only(attr)?;
             if attrs.backtrace.is_some() {
                 return Err(Error::new_spanned(attr, "duplicate #[backtrace] attribute"));
             }
             attrs.backtrace = Some(attr);
-        } else if attr.path == "from" {
-            match attr.kind()? {
-                MetaKind::Flag => {}
-                MetaKind::List(_) | MetaKind::Value(_) => {
+        } else if attr.path() == "from" {
+            match attr.kind() {
+                AttrKind::Flag => {}
+                AttrKind::List(_) | AttrKind::Value(_) => {
                     // Assume this is meant for derive_more crate or something.
                     continue;
                 }
@@ -119,9 +119,9 @@ pub fn get(input: &[Attribute]) -> Result<Attrs<'_>> {
 /// The `#` and the brackets, as one span where the compiler can join them, or
 /// else the name.
 fn joined_span(attr: &Attribute) -> Span {
-    let tokens: Vec<TokenTree> = attr.tokens.clone().into_iter().collect();
+    let tokens: Vec<TokenTree> = attr.tokens().clone().into_iter().collect();
     let (Some(pound), Some(brackets)) = (tokens.first(), tokens.last()) else {
-        return attr.span;
+        return attr.span();
     };
     pound
         .span()
@@ -131,7 +131,7 @@ fn joined_span(attr: &Attribute) -> Span {
 
 /// The tokens inside `#[...]`.
 fn body(attr: &Attribute) -> Vec<TokenTree> {
-    match attr.tokens.clone().into_iter().last() {
+    match attr.tokens().clone().into_iter().last() {
         Some(TokenTree::Group(group)) => {
             flatten_none(&group.stream().into_iter().collect::<Vec<_>>())
         }
@@ -150,7 +150,7 @@ fn path_spans(attr: &Attribute) -> (Span, Span) {
             _ => false,
         })
         .filter(|token| matches!(token, TokenTree::Ident(_)));
-    let first = idents.next().map_or(attr.span, TokenTree::span);
+    let first = idents.next().map_or(attr.span(), TokenTree::span);
     let last = idents.last().map_or(first, TokenTree::span);
     (first, last)
 }
@@ -160,14 +160,14 @@ fn eq_span(attr: &Attribute) -> Span {
     body(attr)
         .iter()
         .find(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == '='))
-        .map_or(attr.span, TokenTree::span)
+        .map_or(attr.span(), TokenTree::span)
 }
 
 fn require_path_only(attr: &Attribute) -> Result<()> {
-    let span = match attr.kind()? {
-        MetaKind::Flag => return Ok(()),
-        MetaKind::List(group) => group.span_open(),
-        MetaKind::Value(_) => eq_span(attr),
+    let span = match attr.kind() {
+        AttrKind::Flag => return Ok(()),
+        AttrKind::List(group) => group.span_open(),
+        AttrKind::Value(_) => eq_span(attr),
     };
     Err(Error::new(span, "unexpected token in attribute"))
 }
@@ -179,9 +179,9 @@ enum Args {
 }
 
 fn parse_error_attribute<'a>(attrs: &mut Attrs<'a>, attr: &'a Attribute) -> Result<()> {
-    let group = match attr.kind()? {
-        MetaKind::List(group) => group,
-        MetaKind::Flag => {
+    let group = match attr.kind() {
+        AttrKind::List(group) => group,
+        AttrKind::Flag => {
             let (start, end) = path_spans(attr);
             return Err(Error::new2(
                 start,
@@ -189,7 +189,7 @@ fn parse_error_attribute<'a>(attrs: &mut Attrs<'a>, attr: &'a Attribute) -> Resu
                 "expected attribute arguments in parentheses: #[error(...)]",
             ));
         }
-        MetaKind::Value(_) => {
+        AttrKind::Value(_) => {
             return Err(Error::new(
                 eq_span(attr),
                 "expected parentheses: #[error(...)]",

@@ -1269,13 +1269,25 @@ pub fn fold_bound<V: Fold + ?Sized>(v: &mut V, i: Bound) -> Bound {
 
 /// The default body of [`Fold::fold_attribute`].
 pub fn fold_attribute<V: Fold + ?Sized>(v: &mut V, mut i: Attribute) -> Attribute {
-    i.meta = i.meta.into_iter().map(|meta| v.fold_meta(meta)).collect();
+    if i.meta().is_empty() {
+        return i;
+    }
+    let meta = i
+        .meta()
+        .iter()
+        .cloned()
+        .map(|meta| v.fold_meta(meta))
+        .collect();
+    i.set_meta(meta);
     i
 }
 
 /// The default body of [`Fold::fold_meta`].
 pub fn fold_meta<V: Fold + ?Sized>(v: &mut V, mut i: MetaItem) -> MetaItem {
-    if matches!(&i.kind, crate::attrs::MetaKind::Flag) {
+    if matches!(
+        &i.kind,
+        crate::attrs::MetaKind::Flag | crate::attrs::MetaKind::Opaque(_)
+    ) {
         i.path = v.fold_meta_path(i.path);
         i
     } else if matches!(&i.kind, crate::attrs::MetaKind::Value(_)) {

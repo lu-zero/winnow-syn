@@ -168,11 +168,11 @@ impl<'a> FnInputCtx<'a> {
             None => return Ok(None),
         };
 
-        let builder_attr_on_receiver = receiver.attrs.iter().find(|attr| attr.path == "builder");
+        let builder_attr_on_receiver = receiver.attrs.iter().find(|attr| attr.path() == "builder");
 
         if let Some(attr) = builder_attr_on_receiver {
             bail!(
-                &attr.span,
+                &attr.span(),
                 "#[builder] attributes on the receiver are not supported"
             );
         }
@@ -274,7 +274,7 @@ impl<'a> FnInputCtx<'a> {
         }
 
         // Remove any `#[builder]` attributes that were meant for this proc macro.
-        orig.attrs.retain(|attr| attr.path != "builder");
+        orig.attrs.retain(|attr| attr.path() != "builder");
 
         // Remove all doc comments attributes from function arguments, because they are
         // not valid in that position in regular Rust code. The cool trick is that they
@@ -289,7 +289,7 @@ impl<'a> FnInputCtx<'a> {
                 FnArg::Typed(arg) => &mut arg.attrs,
                 FnArg::Receiver(arg) => &mut arg.attrs,
             };
-            attrs.retain(|attr| !attr.is_doc_expr() && attr.path != "builder");
+            attrs.retain(|attr| !attr.is_doc_expr() && attr.path() != "builder");
         }
 
         orig.attrs
@@ -559,13 +559,13 @@ fn find_propagated_attr(
     attrs: &[winnow_syn::meta::Attribute],
     needle: &str,
 ) -> Result<Option<winnow_syn::meta::Attribute>> {
-    let mut iter = attrs.iter().filter(|attr| attr.path == needle);
+    let mut iter = attrs.iter().filter(|attr| attr.path() == needle);
 
     let result = iter.next();
 
     if let Some(second) = iter.next() {
         bail!(
-            &second.span,
+            &second.span(),
             "found multiple #[{}], but bon only works with exactly one or zero.",
             needle
         );
@@ -575,7 +575,7 @@ fn find_propagated_attr(
         && is_inner_attribute(attr)
     {
         bail!(
-            &attr.span,
+            &attr.span(),
             "#[{}] attribute must be placed on the function itself, not inside it.",
             needle
         );
@@ -587,7 +587,7 @@ fn find_propagated_attr(
 fn is_inner_attribute(attr: &winnow_syn::meta::Attribute) -> bool {
     use proc_macro2::TokenTree;
 
-    let mut tokens = attr.tokens.clone().into_iter();
+    let mut tokens = attr.tokens().clone().into_iter();
     matches!(tokens.next(), Some(TokenTree::Punct(punct)) if punct.as_char() == '#')
         && matches!(tokens.next(), Some(TokenTree::Punct(punct)) if punct.as_char() == '!')
 }

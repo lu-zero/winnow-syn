@@ -234,7 +234,7 @@ mod tests {
     fn an_attribute_parses_quote() {
         use crate::attrs::Attribute;
         let attr: Attribute = parse_quote!(#[serde(rename = "x")]);
-        assert_eq!(attr.path, "serde");
+        assert_eq!(attr.path(), "serde");
         let name = "renamed";
         let attr: Attribute = parse_quote!(#[doc = #name]);
         assert_eq!(attr.doc_text().as_deref(), Some("renamed"));

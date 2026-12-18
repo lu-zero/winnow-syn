@@ -6,13 +6,14 @@
 //! attributes and a nested-meta AST with expression values.  Every node keeps
 //! its original tokens so codegen can emit them verbatim.
 
-pub use crate::attrs::{attr_path, AttrPath};
-use crate::attrs::{
-    consumed_span, raw_until_comma_closure, string_list_tokens, unquote, unquote_char,
+use crate::attrs::raw_until_comma_closure;
+pub use crate::attrs::{
+    attr_path, AttrPath, AttrStyle, MetaItem, MetaKind, MetaValue, MetaValueKind,
 };
+use crate::grammar::unquote_char;
+use crate::lit::unquote;
 use crate::*;
 use proc_macro2::{Punct, Spacing};
-use quote::ToTokens;
 
 #[cfg(feature = "meta-derive")]
 mod config;
@@ -21,56 +22,16 @@ mod config;
 #[cfg(feature = "meta-derive")]
 pub use config::*;
 
-/// `#` vs `#!`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttrStyle {
-    Outer,
-    Inner,
-}
+/// The richer form of a meta entry: the same type as [`MetaItem`].
+///
+/// `attrs::MetaItem` is the one entry representation.  This alias keeps the
+/// name the nested-meta API was published under.
+pub type NestedMeta = MetaItem;
 
-/// What kind of value a `key = value` entry carries.
-#[derive(Debug, Clone)]
-pub enum MetaValueKind {
-    /// A string literal, already unquoted (raw strings and escapes handled).
-    Str(SharedStr),
-    /// Another literal, kept as source text.
-    Lit(String),
-    /// A delimited group (`(...)`, `[...]`, `{...}`), tokens kept verbatim.
-    Group(Delimiter),
-    /// A parsed expression (only with feature `expr`).
-    #[cfg(feature = "expr")]
-    Expr(Box<crate::expr::Expr>),
-    /// Anything outside the subset, kept verbatim.
-    Opaque,
-}
-
-/// A `key = value` value: parsed view plus the untouched original tokens.
-#[derive(Debug, Clone)]
-pub struct MetaValue {
-    /// The exact source tokens, for `quote!` emission.
-    pub tokens: TokenStream,
-    pub kind: MetaValueKind,
-}
+/// The kind of a meta entry: the same enum as [`MetaKind`].
+pub type NestedMetaKind = MetaKind;
 
 impl MetaValue {
-    pub fn as_str(&self) -> Option<&str> {
-        match &self.kind {
-            MetaValueKind::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// Decode a character literal such as `short = 'o'`.
-    pub fn as_char(&self) -> Option<char> {
-        unquote_char(&self.tokens)
-    }
-
-    /// Decode a parenthesised, comma-separated list of string literals such as
-    /// `alias("a", "b")`.  Every element must be a string literal.
-    pub fn as_str_list(&self) -> Option<Vec<SharedStr>> {
-        string_list_tokens(&self.tokens)
-    }
-
     /// Parse the value into typed atoms (strings, chars, ints, bools, paths and
     /// expression tokens), accepting a trailing comma.
     pub fn atoms(&self) -> Result<Vec<MetaAtom>> {
@@ -82,39 +43,9 @@ impl MetaValue {
         self.atoms().ok()
     }
 
-    #[cfg(feature = "expr")]
-    pub fn as_expr(&self) -> Option<&crate::expr::Expr> {
-        match &self.kind {
-            MetaValueKind::Expr(e) => Some(e),
-            _ => None,
-        }
-    }
-
-    /// The value as one typed literal, when it is exactly one.
-    pub fn lit(&self) -> Option<crate::grammar::Lit> {
-        let tokens = token_vec(self.tokens.clone());
-        let mut input = crate::Tokens::new(&tokens);
-        let lit = crate::grammar::lit(&mut input).ok()?;
-        input.is_empty().then_some(lit)
-    }
-
     /// Reads the value as `T`, when it has that shape.
     pub fn from_meta<T: FromMeta>(&self) -> Option<T> {
         T::from_meta(self)
-    }
-
-    pub fn span(&self) -> Span {
-        self.tokens
-            .clone()
-            .into_iter()
-            .next()
-            .map(|tt: TokenTree| tt.span())
-            .unwrap_or_else(Span::call_site)
-    }
-
-    /// Span covering every token of the value, not just the first one.
-    pub fn full_span(&self) -> Span {
-        crate::attrs::span_over(&token_vec(self.tokens.clone()))
     }
 }
 
@@ -146,10 +77,11 @@ pub trait FromMeta: Sized {
         let result = match &meta.kind {
             NestedMetaKind::Flag => Self::from_word(),
             NestedMetaKind::Value(value) => Self::from_value(value),
-            NestedMetaKind::List(items) => Self::from_list(items),
-            NestedMetaKind::WherePredicates(_) | NestedMetaKind::Opaque(_) => {
-                Err(ConfigError::unsupported_format("meta"))
-            }
+            NestedMetaKind::List(_) => match meta.items() {
+                Ok(items) => Self::from_list(&items),
+                Err(error) => Err(error.into()),
+            },
+            NestedMetaKind::Opaque(_) => Err(ConfigError::unsupported_format("meta")),
         };
         result.map_err(|error| error.with_span_span(meta.full_span))
     }
@@ -565,105 +497,23 @@ fn parse_meta_atom(input: &[TokenTree]) -> Result<(MetaAtom, usize)> {
     Ok((atom, used))
 }
 
-/// A single nested meta entry: `flag`, `key = value` or `key(...)`.
-#[derive(Debug, Clone)]
-pub struct NestedMeta {
-    /// The (possibly qualified) key, e.g. `serde::rename`.
-    pub path: AttrPath,
-    pub kind: NestedMetaKind,
-    /// The exact source tokens of this entry, for `quote!` emission.
-    pub raw: TokenStream,
-    /// Span of the key, kept for compatibility.
-    pub span: Span,
-    /// Span covering the whole entry (`flag`, `key = value` or `key(...)`).
-    pub full_span: Span,
-}
-
-/// The nested form of a meta item.
-///
-/// The tokens are always kept; when the nested grammar cannot read them, the
-/// kind is [`NestedMetaKind::Opaque`] instead of the original one.
-impl From<crate::attrs::MetaItem> for NestedMeta {
-    fn from(item: crate::attrs::MetaItem) -> Self {
-        let raw = item.to_token_stream();
-        let all = token_vec(raw.clone());
-        let mut input = Tokens::new(&all);
-        if let Ok(meta) = nested_meta_tokens(&mut input) {
-            if input.is_empty() {
-                return meta;
-            }
-        }
-        NestedMeta {
-            path: item.path,
-            kind: NestedMetaKind::Opaque(raw.clone()),
-            raw,
-            span: item.span,
-            full_span: item.span,
-        }
-    }
-}
-
-/// The meta item form of a nested entry, when its tokens are one.
-///
-/// This is the lossy direction: a [`NestedMetaKind::WherePredicates`] becomes a
-/// plain list (its typed predicates are gone), and a [`NestedMetaKind::Opaque`]
-/// entry that is not a meta item is an error.
-impl TryFrom<NestedMeta> for crate::attrs::MetaItem {
-    type Error = SpanError;
-
-    fn try_from(meta: NestedMeta) -> std::result::Result<Self, SpanError> {
-        let all = token_vec(meta.raw);
-        let mut input = Tokens::new(&all);
-        let item = crate::attrs::entry(&mut input)?;
-        if !input.is_empty() {
-            let rest = input.peek_finish();
-            return Err(SpanError::at(rest, "end of meta item").cut());
-        }
-        Ok(item)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum NestedMetaKind {
-    Flag,
-    Value(MetaValue),
-    /// `key(a, b = c, d(...))`, parsed recursively.
-    List(Vec<NestedMeta>),
-    /// A bound-style list such as `bound(T: Clone, U: Send)`, parsed with the
-    /// shared where-predicate grammar.  Only available with `generics`; the
-    /// original tokens remain available in the enclosing [`NestedMeta::raw`].
-    #[cfg(feature = "generics")]
-    WherePredicates(Vec<crate::generics::WherePredicate>),
-    /// An entry that is not a meta item, e.g. a `bound(T: Clone)` predicate.
-    /// Its tokens remain available in `raw`.
-    Opaque(TokenStream),
-}
-
-impl NestedMeta {
-    /// The key, if it is not qualified.
-    pub fn ident(&self) -> Option<&Ident> {
-        self.path.ident()
+impl MetaItem {
+    /// Reads the value as `T`, when it has that shape.
+    pub fn from_meta<T: FromMeta>(&self) -> Option<T> {
+        self.value().and_then(T::from_meta)
     }
 
     /// The where predicates inside a `bound(...)`-style entry, when the
-    /// `generics` feature is on.  The raw tokens of the entry are always kept
-    /// in [`NestedMeta::raw`] for verbatim code generation.
+    /// `generics` feature is on.  See [`MetaItem::as_where_predicates`].
     #[cfg(feature = "generics")]
-    pub fn where_predicates(&self) -> Option<&[crate::generics::WherePredicate]> {
-        match &self.kind {
-            NestedMetaKind::WherePredicates(predicates) => Some(predicates),
-            _ => None,
-        }
+    pub fn where_predicates(&self) -> Option<Vec<crate::generics::WherePredicate>> {
+        self.as_where_predicates()
     }
 
     /// Parse the parenthesised contents of any `key(...)` entry as where
-    /// predicates, even when the entry was parsed as a generic [`NestedMetaKind::List`].
-    /// Returns `None` when the contents are not a where-predicate list.
+    /// predicates.  Returns `None` when the contents are not a where-predicate list.
     #[cfg(feature = "generics")]
     pub fn as_where_predicates(&self) -> Option<Vec<crate::generics::WherePredicate>> {
-        if let Some(predicates) = self.where_predicates() {
-            return Some(predicates.to_vec());
-        }
         let mut paren = None;
         for tt in self.raw.clone() {
             if let TokenTree::Group(g) = tt {
@@ -680,181 +530,27 @@ impl NestedMeta {
         input.is_empty().then_some(predicates)
     }
 
-    pub fn is(&self, name: &str) -> bool {
-        self.path.is(name)
-    }
-
-    pub fn is_flag(&self) -> bool {
-        matches!(self.kind, NestedMetaKind::Flag)
-    }
-
-    pub fn value(&self) -> Option<&MetaValue> {
-        match &self.kind {
-            NestedMetaKind::Value(v) => Some(v),
-            _ => None,
-        }
-    }
-
-    pub fn items(&self) -> Option<&[NestedMeta]> {
-        match &self.kind {
-            NestedMetaKind::List(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    /// The value as one typed literal, when it is exactly one.
-    pub fn lit(&self) -> Option<crate::grammar::Lit> {
-        self.value().and_then(MetaValue::lit)
-    }
-
-    /// Reads the value as `T`, when it has that shape.
-    pub fn from_meta<T: FromMeta>(&self) -> Option<T> {
-        self.value().and_then(T::from_meta)
-    }
-
-    /// The meta item form of this entry, when it is one.
-    pub fn as_meta_item(&self) -> Result<crate::attrs::MetaItem> {
-        self.clone().try_into()
-    }
-
-    pub fn value_str(&self) -> Option<&str> {
-        self.value().and_then(MetaValue::as_str)
-    }
-
-    /// Decode a character literal value such as `short = 'o'`.
-    pub fn as_char(&self) -> Option<char> {
-        self.value().and_then(MetaValue::as_char)
-    }
-
-    /// Decode a parenthesised string-literal list such as `alias("a", "b")`.
-    pub fn as_str_list(&self) -> Option<Vec<SharedStr>> {
-        self.value().and_then(MetaValue::as_str_list)
-    }
-
-    /// Span covering all tokens of this entry, not just the key.
-    pub fn full_span(&self) -> Span {
-        self.full_span
-    }
-
-    #[cfg(feature = "expr")]
-    pub fn as_expr(&self) -> Option<&crate::expr::Expr> {
-        self.value().and_then(MetaValue::as_expr)
-    }
-
     /// Every identifier appearing in this entry, including nested groups.
     pub fn idents(&self) -> Vec<Ident> {
         let mut out = Vec::new();
         push_idents(&self.raw, &mut out);
         out
     }
-
-    pub fn span(&self) -> Span {
-        self.span
-    }
 }
 
 /// Parse one nested meta entry.
 pub fn nested_meta(input: &mut Input<'_>) -> Result<NestedMeta> {
-    crate::tokens::borrowed(input, nested_meta_tokens)
-}
-
-pub(crate) fn nested_meta_tokens(input: &mut Tokens<'_>) -> Result<NestedMeta> {
-    let start = input.peek_finish();
-    let span = span_of(input);
-    let path = crate::grammar::name(input)?;
-    let kind = if first_is(input, '=') {
-        input.next_token();
-        NestedMetaKind::Value(meta_value_tokens(input)?)
-    } else if matches!(
-        input.first(),
-        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-    ) {
-        let TokenTree::Group(group) = input.first().unwrap() else {
-            unreachable!()
-        };
-        let group = group.clone();
-        input.next_token();
-        let inner = token_vec(group.stream());
-        // The cascade: a bound predicate wins over a meta list, and a meta
-        // list that is not consumed fully falls back to an opaque group.
-        #[cfg(feature = "generics")]
-        let bound_predicates =
-            if path.is("bound") || path.is("serialize_bound") || path.is("deserialize_bound") {
-                let mut sub = Tokens::new(&inner);
-                crate::generics::where_predicates_tokens(&mut sub)
-                    .ok()
-                    .filter(|predicates| sub.is_empty() && !predicates.is_empty())
-            } else {
-                None
-            };
-        #[cfg(feature = "generics")]
-        let kind = match bound_predicates {
-            Some(predicates) => NestedMetaKind::WherePredicates(predicates),
-            None => nested_meta_list_kind(&Tokens::new(&inner), &group),
-        };
-        #[cfg(not(feature = "generics"))]
-        let kind = nested_meta_list_kind(&Tokens::new(&inner), &group);
-        kind
-    } else {
-        // A flag, or a where-predicate-like entry (`T: Clone`) that is not a
-        // meta item at all.  Keep the leftover tokens rather than rejecting.
-        let rest = crate::tokens::raw_until_comma(input)?;
-        if rest.is_empty() {
-            NestedMetaKind::Flag
-        } else {
-            NestedMetaKind::Opaque(rest)
-        }
-    };
-    let raw = consumed_tokens(start, input.peek_finish());
-    let full_span = consumed_span(start, input.peek_finish());
-    Ok(NestedMeta {
-        path,
-        kind,
-        raw,
-        span,
-        full_span,
-    })
-}
-
-/// Classify the contents of a `key(...)` entry.  Meta-list syntax wins; when
-/// the contents are not meta items (e.g. `alias("a", "b")`) the group is kept
-/// verbatim as a `MetaValueKind::Group` value so typed accessors can read it.
-fn nested_meta_list_kind(inner: &Tokens<'_>, group: &Group) -> NestedMetaKind {
-    let mut sub = inner.clone();
-    match nested_meta_list_tokens(&mut sub) {
-        Ok(items) if sub.is_empty() => NestedMetaKind::List(items),
-        _ => {
-            let mut tokens = TokenStream::new();
-            tokens.extend(std::iter::once(TokenTree::Group(group.clone())));
-            NestedMetaKind::Value(MetaValue {
-                tokens,
-                kind: MetaValueKind::Group(group.delimiter()),
-            })
-        }
-    }
+    crate::tokens::borrowed(input, crate::attrs::entry)
 }
 
 /// Parse a comma-separated nested meta list (trailing comma allowed).
 pub fn nested_meta_list(input: &mut Input<'_>) -> Result<Vec<NestedMeta>> {
-    crate::tokens::borrowed(input, nested_meta_list_tokens)
-}
-
-pub(crate) fn nested_meta_list_tokens(input: &mut Tokens<'_>) -> Result<Vec<NestedMeta>> {
-    let mut out = Vec::new();
-    while !input.is_empty() {
-        out.push(nested_meta_tokens(input)?);
-        if first_is(input, ',') {
-            input.next_token();
-        } else if !input.is_empty() {
-            return Err(SpanError::at(input, "`,`"));
-        }
-    }
-    Ok(out)
+    crate::tokens::borrowed(input, crate::attrs::entries)
 }
 
 /// Parse a standalone nested meta list from a token stream.
 pub fn parse_nested_meta(tokens: TokenStream) -> Result<Vec<NestedMeta>> {
-    crate::parse_stream_tokens(tokens, nested_meta_list_tokens)
+    crate::parse_stream_tokens(tokens, crate::attrs::entries)
 }
 
 /// What a recovering meta parse read, and what it skipped.
@@ -883,7 +579,7 @@ fn nested_meta_list_recovering_tokens(input: &mut Tokens<'_>) -> RecoveredMeta {
             continue;
         }
         let start = input.clone();
-        match nested_meta_tokens(input) {
+        match crate::attrs::entry(input) {
             Ok(entry) => out.entries.push(entry),
             Err(error) => {
                 out.errors.push(error);
@@ -903,41 +599,6 @@ pub fn parse_nested_meta_recovering(tokens: TokenStream) -> RecoveredMeta {
     let tokens = crate::flatten_invisible_groups(tokens);
     let all = token_vec(tokens);
     nested_meta_list_recovering_tokens(&mut Tokens::new(&all))
-}
-
-/// Parse a value up to the next top-level comma, deriving a typed view from
-/// the original tokens.  An `expr` failure is never fatal: the raw tokens are
-/// kept as `Opaque` so codegen can still emit them.
-pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
-    let start = input.peek_finish();
-    let tokens = crate::attrs::raw_until_comma_closure_tokens(input);
-    let flat = &start[..start.len() - input.len()];
-    let kind = if let [TokenTree::Literal(lit)] = flat {
-        let text = lit.to_string();
-        if is_string_text(&text) {
-            MetaValueKind::Str(unquote(&tokens).unwrap_or(SharedStr::Owned(text)))
-        } else {
-            MetaValueKind::Lit(text)
-        }
-    } else if let [TokenTree::Group(g)] = flat {
-        MetaValueKind::Group(g.delimiter())
-    } else if flat.is_empty() {
-        MetaValueKind::Opaque
-    } else {
-        #[cfg(feature = "expr")]
-        {
-            let mut sub = Tokens::new(flat);
-            match crate::expr::expr_tokens(&mut sub) {
-                Ok(e) if sub.is_empty() => MetaValueKind::Expr(Box::new(e)),
-                _ => MetaValueKind::Opaque,
-            }
-        }
-        #[cfg(not(feature = "expr"))]
-        {
-            MetaValueKind::Opaque
-        }
-    };
-    Ok(MetaValue { tokens, kind })
 }
 
 /// Tool attributes namespaced by an external tool, e.g. `#[rustfmt::skip]`.
@@ -1102,7 +763,7 @@ pub(crate) fn cfg_predicate_tokens(input: &mut Tokens<'_>) -> Result<CfgPredicat
         if first_is(&probe, '=') {
             let eq = probe[0].span();
             probe.next_token();
-            let value = meta_value_tokens(&mut probe)?;
+            let value = crate::attrs::meta_value_tokens(&mut probe)?;
             *input = probe;
             return Ok(CfgPredicate {
                 kind: CfgPredicateKind::Eq { key, eq, value },
@@ -1169,56 +830,86 @@ pub fn parse_cfg_predicate(tokens: TokenStream) -> CfgPredicate {
     }
 }
 
-/// A full attribute: style, path, nested meta, recognised form and raw tokens.
-#[derive(Debug, Clone)]
-pub struct Attr {
-    pub style: AttrStyle,
-    pub path: AttrPath,
-    pub meta: Vec<NestedMeta>,
-    pub form: AttrForm,
-    /// The exact `#`/`#!` `[...]` tokens, for `quote!` emission.
-    pub raw: TokenStream,
-    pub span: Span,
-}
+/// A full attribute: the same type as [`crate::attrs::Attribute`].
+///
+/// `Attribute` is the one attribute representation.  This alias keeps the
+/// name the meta API was published under.
+pub type Attr = crate::attrs::Attribute;
 
 impl Attr {
-    pub fn is(&self, name: &str) -> bool {
-        self.path.is(name)
-    }
-
-    pub fn is_inner(&self) -> bool {
-        self.style == AttrStyle::Inner
-    }
-
-    pub fn doc_text(&self) -> Option<&str> {
-        match &self.form {
-            AttrForm::Doc(s) => Some(s),
-            _ => None,
+    /// What this attribute is, as a view over its tokens.
+    pub fn form(&self, helpers: &[&str]) -> Result<AttrForm> {
+        if let Some(cfg) = self.cfg_attr() {
+            return Ok(AttrForm::CfgAttr(cfg));
         }
+        if let Some(text) = self.doc_text() {
+            return Ok(AttrForm::Doc(text.into_owned()));
+        }
+        let first = self
+            .path_ast()
+            .first()
+            .map(Ident::to_string)
+            .unwrap_or_default();
+        if TOOL_NAMES.contains(&first.as_str())
+            || (self.is_inner() && INNER_TOOL_NAMES.contains(&first.as_str()))
+        {
+            return Ok(AttrForm::Tool);
+        }
+        if helpers.iter().any(|helper| first == *helper) {
+            return Ok(AttrForm::DeriveHelper);
+        }
+        Ok(AttrForm::Normal)
     }
 
-    pub fn cfg_attr(&self) -> Option<&CfgAttr> {
-        match &self.form {
-            AttrForm::CfgAttr(c) => Some(c),
-            _ => None,
+    /// The `cfg_attr(predicate, attr, ...)` view, when this attribute is one.
+    ///
+    /// It is parsed from the attribute's tokens on demand, so nothing is kept
+    /// that could disagree with them.
+    pub fn cfg_attr(&self) -> Option<CfgAttr> {
+        if !self.is("cfg_attr") {
+            return None;
         }
+        let group = self.args_group()?;
+        if group.delimiter() != Delimiter::Parenthesis {
+            return None;
+        }
+        let args = token_vec(group.stream());
+        let parts = comma_ranges(&args);
+        let (predicate, nested) = parts.split_first()?;
+        let predicate: TokenStream = args[predicate.clone()].iter().cloned().collect();
+        let mut attrs = Vec::new();
+        for range in nested {
+            let part = &args[range.clone()];
+            if part.is_empty() {
+                continue;
+            }
+            let wrapped: TokenStream = [
+                TokenTree::Punct(Punct::new('#', Spacing::Alone)),
+                TokenTree::Group(Group::new(
+                    Delimiter::Bracket,
+                    part.iter().cloned().collect(),
+                )),
+            ]
+            .into_iter()
+            .collect();
+            attrs.push(crate::attrs::parse_attribute(wrapped).ok()?);
+        }
+        Some(CfgAttr {
+            predicate,
+            attrs,
+            span: self.span(),
+        })
     }
 
     /// Typed view of this attribute's `cfg_attr` predicate, if it has one.
     pub fn cfg_predicate(&self) -> Option<CfgPredicate> {
-        self.cfg_attr().map(CfgAttr::typed_predicate)
+        self.cfg_attr().map(|cfg| cfg.typed_predicate())
     }
 
-    /// True when the first path segment is one of the declared helper names.
-    pub fn is_helper(&self, declared: &[&str]) -> bool {
-        self.path
-            .first()
-            .is_some_and(|i| declared.iter().any(|d| i == d))
-    }
-
+    /// Every identifier in the attribute, including nested ones.
     pub fn idents(&self) -> Vec<Ident> {
-        let mut out = self.path.idents();
-        for item in &self.meta {
+        let mut out = self.path_ast().idents();
+        for item in self.meta() {
             out.extend(item.idents());
         }
         if let Some(cfg) = self.cfg_attr() {
@@ -1229,203 +920,26 @@ impl Attr {
         }
         out
     }
-
-    pub fn span(&self) -> Span {
-        self.span
-    }
 }
 
-/// Parse one attribute, marking first path segments in `helpers` as derive
-/// helper attributes.
-pub fn attr_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Attr> {
-    let mut tokens = Tokens::new(input);
-    let out = attr_with_helpers_tokens(&mut tokens, helpers);
-    *input = tokens.peek_finish();
-    out
-}
-
-pub(crate) fn attr_with_helpers_tokens(input: &mut Tokens<'_>, helpers: &[&str]) -> Result<Attr> {
-    let start = input.peek_finish();
-    let Some(TokenTree::Punct(hash)) = input.first() else {
-        return Err(SpanError::at(input, "`#[...]`"));
-    };
-    if hash.as_char() != '#' {
-        return Err(SpanError::at(input, "`#[...]`"));
-    }
-    let span = hash.span();
-    input.next_token();
-    let style = if first_is(input, '!') {
-        input.next_token();
-        AttrStyle::Inner
-    } else {
-        AttrStyle::Outer
-    };
-    let group: Group = match input.first() {
-        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => {
-            let group = group.clone();
-            input.next_token();
-            group
-        }
-        _ => return Err(SpanError::at(input, "token")),
-    };
-    let inner = token_vec(group.stream());
-    let mut sub = Tokens::new(&inner);
-    let path = crate::grammar::name(&mut sub)?;
-
-    let mut meta = Vec::new();
-    let mut form = AttrForm::Normal;
-
-    if path.is("cfg_attr") {
-        // `cfg_attr(pred, attr, ...)` is one parenthesised group; split the
-        // group's *contents* on top-level commas.
-        let TokenTree::Group(args) = sub
-            .first()
-            .ok_or_else(|| SpanError::at(&sub, "`cfg_attr(...)`"))?
-        else {
-            return Err(SpanError::at(&sub, "`cfg_attr(...)`"));
-        };
-        let args = token_vec(args.stream());
-        let parts = comma_ranges(&args);
-        let Some((predicate, nested)) = parts.split_first() else {
-            return Err(SpanError::at(&args, "`cfg_attr` predicate"));
-        };
-        sub.next_slice(sub.len());
-        let predicate: TokenStream = args[predicate.clone()].iter().cloned().collect();
-        let mut attrs = Vec::new();
-        for range in nested {
-            let part = &args[range.clone()];
-            if part.is_empty() {
-                continue; // trailing comma
-            }
-            let mut wrapped = TokenStream::new();
-            wrapped.extend([
-                TokenTree::Punct(Punct::new('#', Spacing::Alone)),
-                TokenTree::Group(Group::new(
-                    Delimiter::Bracket,
-                    part.iter().cloned().collect(),
-                )),
-            ]);
-            let wrapped = token_vec(wrapped);
-            attrs.push(attr_with_helpers_tokens(
-                &mut Tokens::new(&wrapped),
-                helpers,
-            )?);
-        }
-        form = AttrForm::CfgAttr(CfgAttr {
-            predicate,
-            attrs,
-            span,
-        });
-    } else if first_is(&sub, '=') {
-        // `#[doc = "..."]` and `#[serde::rename = "..."]`.
-        let name = path
-            .segments
-            .last()
-            .cloned()
-            .ok_or_else(|| SpanError::at(input, "attribute name"))?;
-        sub.next_token();
-        let value = meta_value_tokens(&mut sub)?;
-        meta.push(NestedMeta {
-            path: name.into(),
-            kind: NestedMetaKind::Value(value),
-            raw: consumed_tokens(&inner, sub.peek_finish()),
-            span,
-            full_span: consumed_span(&inner, sub.peek_finish()),
-        });
-    } else if matches!(
-        sub.first(),
-        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-    ) {
-        let TokenTree::Group(g) = sub.first().unwrap() else {
-            unreachable!()
-        };
-        let g = g.clone();
-        sub.next_token();
-        let inner2 = token_vec(g.stream());
-        let mut sub2 = Tokens::new(&inner2);
-        meta = nested_meta_list_tokens(&mut sub2)?;
-        if !sub2.is_empty() {
-            return Err(SpanError::at(&sub2, "end of attribute"));
-        }
-    } else if !sub.is_empty() {
-        meta = nested_meta_list_tokens(&mut sub)?;
-    }
-
-    if !sub.is_empty() {
-        return Err(SpanError::at(&sub, "end of attribute"));
-    }
-
-    if matches!(form, AttrForm::Normal) {
-        form = recognise(&path, &meta, style, helpers);
-    }
-    let raw = consumed_tokens(start, input.peek_finish());
-    Ok(Attr {
-        style,
-        path,
-        meta,
-        form,
-        raw,
-        span,
-    })
-}
-
-/// Parse one attribute without a declared helper list.
+/// Parse one attribute.
 pub fn attr(input: &mut Input<'_>) -> Result<Attr> {
-    attr_with_helpers(input, &[])
-}
-
-/// Parse all leading attributes, threading a declared helper-name list through
-/// nested `cfg_attr` attributes as well.
-pub fn attrs_with_helpers(input: &mut Input<'_>, helpers: &[&str]) -> Result<Vec<Attr>> {
-    let mut tokens = Tokens::new(input);
-    let out = attrs_with_helpers_tokens(&mut tokens, helpers);
-    *input = tokens.peek_finish();
-    out
-}
-
-fn attrs_with_helpers_tokens(input: &mut Tokens<'_>, helpers: &[&str]) -> Result<Vec<Attr>> {
-    let mut out = Vec::new();
-    while matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#') {
-        out.push(attr_with_helpers_tokens(input, helpers)?);
-    }
-    Ok(out)
+    crate::tokens::borrowed(input, crate::attrs::attribute)
 }
 
 /// Parse all leading attributes.
 pub fn attrs(input: &mut Input<'_>) -> Result<Vec<Attr>> {
-    attrs_with_helpers(input, &[])
+    crate::attrs::attributes(input)
 }
 
 /// Parse a standalone attribute token stream.
 pub fn parse_attr(tokens: TokenStream) -> Result<Attr> {
-    crate::parse_stream_tokens(tokens, |input: &mut Tokens<'_>| {
-        attr_with_helpers_tokens(input, &[])
-    })
+    crate::attrs::parse_attribute(tokens)
 }
 
 /// Parse a standalone list of attributes.
 pub fn parse_attrs(tokens: TokenStream) -> Result<Vec<Attr>> {
-    crate::parse_stream_tokens(tokens, |input: &mut Tokens<'_>| {
-        attrs_with_helpers_tokens(input, &[])
-    })
-}
-
-fn recognise(path: &AttrPath, meta: &[NestedMeta], style: AttrStyle, helpers: &[&str]) -> AttrForm {
-    if path.is("doc") {
-        if let Some(text) = meta.first().and_then(NestedMeta::value_str) {
-            return AttrForm::Doc(text.to_string());
-        }
-    }
-    let first = path.first().map(Ident::to_string).unwrap_or_default();
-    if TOOL_NAMES.contains(&first.as_str())
-        || (style == AttrStyle::Inner && INNER_TOOL_NAMES.contains(&first.as_str()))
-    {
-        return AttrForm::Tool;
-    }
-    if helpers.iter().any(|h| first == *h) {
-        return AttrForm::DeriveHelper;
-    }
-    AttrForm::Normal
+    crate::parse_stream(tokens, crate::attrs::attributes)
 }
 
 fn first_is(input: &[TokenTree], c: char) -> bool {
@@ -1470,11 +984,11 @@ mod tests {
     }
 
     /// Parse leading attributes even when an item follows them.
-    fn leading(src: &str, helpers: &[&str]) -> Vec<Attr> {
+    fn leading(src: &str) -> Vec<Attr> {
         let tokens: TokenStream = src.parse().unwrap();
         let all = token_vec(tokens);
         let mut input: Input<'_> = &all;
-        attrs_with_helpers(&mut input, helpers).unwrap()
+        attrs(&mut input).unwrap()
     }
 
     #[test]
@@ -1554,38 +1068,31 @@ mod tests {
     }
 
     #[test]
-    fn meta_items_and_nested_meta_convert() {
-        use crate::attrs::{attributes, MetaItem, MetaKind};
+    fn meta_items_and_nested_meta_are_one_type() {
         let all = token_vec("#[a(b = 1, c)]".parse().unwrap());
-        let attrs = attributes(&mut all.as_slice()).unwrap();
+        let attrs = crate::attrs::attributes(&mut all.as_slice()).unwrap();
         let item = attrs[0].meta_item().unwrap();
-        let nested: NestedMeta = item.clone().into();
-        assert_eq!(nested.path.to_string(), "a");
-        let NestedMetaKind::List(entries) = &nested.kind else {
-            panic!("{:?}", nested.kind)
-        };
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].path.to_string(), "b");
-        assert!(matches!(entries[1].kind, NestedMetaKind::Flag));
-
-        let back: MetaItem = nested.as_meta_item().unwrap();
-        assert_eq!(
-            back.to_token_stream().to_string(),
-            item.to_token_stream().to_string()
+        assert!(
+            matches!(&item.kind, NestedMetaKind::List(_)),
+            "{:?}",
+            item.kind
         );
-        assert!(matches!(back.kind, MetaKind::List(_)));
+        let items = item.items().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].path.to_string(), "b");
+        assert!(matches!(items[1].kind, NestedMetaKind::Flag));
 
+        // A group that is not a meta list stays a value with its tokens.
         let bound = list("bound(T: Clone)").remove(0);
-        let item = bound.as_meta_item().unwrap();
-        assert!(matches!(item.kind, MetaKind::List(_)));
+        assert!(matches!(bound.kind, NestedMetaKind::List(_)));
+        assert_eq!(bound.as_where_predicates().unwrap().len(), 1);
 
-        let opaque = list("T: Clone").remove(0);
-        assert!(matches!(opaque.kind, NestedMetaKind::Opaque(_)));
-        assert!(opaque.as_meta_item().is_err());
-
-        let value: NestedMeta = list("x = 3").remove(0);
-        let item: MetaItem = value.try_into().unwrap();
-        assert!(matches!(item.kind, MetaKind::Value(_)));
+        let value = list("x = 3").remove(0);
+        assert!(matches!(value.kind, NestedMetaKind::Value(_)));
+        assert!(matches!(
+            MetaItem { ..value.clone() }.kind,
+            MetaKind::Value(_)
+        ));
     }
 
     #[test]
@@ -1622,38 +1129,35 @@ mod tests {
     fn attr_styles_doc_and_tool_forms() {
         let attrs = leading(
             "#![allow(dead_code)] #[doc = \" hello \\n world \"] #[rustfmt::skip] struct X;",
-            &[],
         );
         assert_eq!(attrs.len(), 3);
         assert!(attrs[0].is_inner());
-        assert!(matches!(attrs[0].form, AttrForm::Tool));
-        assert_eq!(attrs[1].doc_text(), Some(" hello \n world "));
-        assert_eq!(attrs[2].path.to_string(), "rustfmt::skip");
+        assert!(matches!(attrs[0].form(&[]).unwrap(), AttrForm::Tool));
+        assert_eq!(attrs[1].doc_text().as_deref(), Some(" hello \n world "));
+        assert_eq!(attrs[2].path_ast().to_string(), "rustfmt::skip");
         assert!(!attrs[2].is("skip"));
-        assert!(matches!(attrs[2].form, AttrForm::Tool));
-        assert!(attrs[1].raw.to_string().starts_with("# [doc"));
+        assert!(matches!(attrs[2].form(&[]).unwrap(), AttrForm::Tool));
+        assert!(attrs[1].tokens().to_string().starts_with("# [doc"));
     }
 
     #[test]
     fn cfg_attr_nested_attributes() {
         let attrs = leading(
             "#[cfg_attr(all(unix, feature = \"x\"), serde(rename = \"y\"), doc = \"z\")] struct X;",
-            &[],
         );
         assert_eq!(attrs.len(), 1);
         let cfg = attrs[0].cfg_attr().expect("cfg_attr form");
         assert_eq!(cfg.predicate.to_string(), "all (unix , feature = \"x\")");
         assert_eq!(cfg.attrs.len(), 2);
-        assert_eq!(cfg.attrs[0].path.to_string(), "serde");
-        assert_eq!(cfg.attrs[0].meta[0].value_str(), Some("y"));
-        assert_eq!(cfg.attrs[1].doc_text(), Some("z"));
+        assert_eq!(cfg.attrs[0].path_ast().to_string(), "serde");
+        assert_eq!(cfg.attrs[0].meta()[0].value_str(), Some("y"));
+        assert_eq!(cfg.attrs[1].doc_text().as_deref(), Some("z"));
     }
 
     #[test]
     fn typed_cfg_predicates() {
         let attrs = leading(
             "#[cfg_attr(all(unix, feature = \"x\", not(windows)), serde(rename = \"y\"))] struct X;",
-            &[],
         );
         let cfg = attrs[0].cfg_attr().expect("cfg_attr form");
         let pred = cfg.typed_predicate();
@@ -1717,38 +1221,35 @@ mod tests {
     fn typed_bound_predicates() {
         let items = list("bound(T: Clone, U: Send), serialize_bound(V: 'static), other(a, b)");
         let first = &items[0];
-        let predicates = first.where_predicates().expect("typed bound");
+        let predicates = first.as_where_predicates().expect("typed bound");
         assert_eq!(predicates.len(), 2);
         assert_eq!(predicates[0].bounded.idents()[0].to_string(), "T");
         assert_eq!(predicates[1].bounded.idents()[0].to_string(), "U");
         // The raw form is still available for codegen.
         assert_eq!(first.raw.to_string(), "bound (T : Clone , U : Send)");
-        assert!(items[1].where_predicates().is_some());
+        assert!(items[1].as_where_predicates().is_some());
         // A list that is not a where list keeps the generic nested-meta form,
         // but is still inspectable on demand.
         assert!(items[2].where_predicates().is_none());
         assert!(items[2].as_where_predicates().is_none());
         // A `bound` path that is not a where list falls through to the meta list.
         let bound_list = list("bound(a, b)").remove(0);
-        assert!(bound_list.where_predicates().is_none());
+        assert!(bound_list.as_where_predicates().is_none());
         assert!(matches!(bound_list.kind, NestedMetaKind::List(_)));
     }
 
     #[test]
     fn inner_cfg_attr_and_group_values() {
-        let attrs = leading(
-            "#![cfg_attr(unix, feature = \"x\",)] #[foo(bar = [1, 2])] struct X;",
-            &[],
-        );
+        let attrs = leading("#![cfg_attr(unix, feature = \"x\",)] #[foo(bar = [1, 2])] struct X;");
         assert_eq!(attrs.len(), 2);
         let cfg = attrs[0].cfg_attr().expect("inner cfg_attr");
         assert!(attrs[0].is_inner());
         assert_eq!(cfg.predicate.to_string(), "unix");
         assert_eq!(cfg.attrs.len(), 1);
-        assert_eq!(cfg.attrs[0].path.to_string(), "feature");
-        assert_eq!(cfg.attrs[0].meta[0].value_str(), Some("x"));
+        assert_eq!(cfg.attrs[0].path_ast().to_string(), "feature");
+        assert_eq!(cfg.attrs[0].meta()[0].value_str(), Some("x"));
         assert!(matches!(
-            attrs[1].meta[0].value().unwrap().kind,
+            attrs[1].meta()[0].value().unwrap().kind,
             MetaValueKind::Group(Delimiter::Bracket)
         ));
         let idents: Vec<String> = attrs[1].idents().iter().map(ToString::to_string).collect();
@@ -1762,19 +1263,25 @@ mod tests {
             .unwrap();
         let all = token_vec(tokens);
         let mut input: Input<'_> = &all;
-        let attrs = attrs_with_helpers(&mut input, &["deser"]).unwrap();
+        let attrs = attrs(&mut input).unwrap();
         assert_eq!(attrs.len(), 2);
-        assert!(matches!(attrs[0].form, AttrForm::DeriveHelper));
+        assert!(matches!(
+            attrs[0].form(&["deser"]).unwrap(),
+            AttrForm::DeriveHelper
+        ));
         assert!(attrs[0].is_helper(&["deser"]));
-        assert_eq!(attrs[0].path.to_string(), "deser");
+        assert_eq!(attrs[0].path_ast().to_string(), "deser");
         assert_eq!(
-            attrs[0].meta[0].value().unwrap().tokens.to_string(),
+            attrs[0].meta()[0].value().unwrap().tokens.to_string(),
             "foo :: bar"
         );
-        assert_eq!(attrs[1].path.to_string(), "serde::rename");
-        assert_eq!(attrs[1].meta[0].value_str(), Some("x"));
+        assert_eq!(attrs[1].path_ast().to_string(), "serde::rename");
+        assert_eq!(attrs[1].meta()[0].value_str(), Some("x"));
         assert_eq!(input[0].to_string(), "struct");
-        assert_eq!(attrs[0].raw.to_string(), "# [deser (crate = foo :: bar)]");
+        assert_eq!(
+            attrs[0].tokens().to_string(),
+            "# [deser (crate = foo :: bar)]"
+        );
     }
 
     #[test]
@@ -1810,20 +1317,7 @@ mod tests {
         let expected = key.join(value).unwrap_or(key);
         assert_eq!(span_key(items[0].full_span()), span_key(expected));
         assert_eq!(span_key(items[2].full_span()), span_key(items[2].span));
-        assert_eq!(
-            span_key(items[1].value().unwrap().full_span()),
-            span_key(
-                items[1]
-                    .value()
-                    .unwrap()
-                    .tokens
-                    .clone()
-                    .into_iter()
-                    .next()
-                    .unwrap()
-                    .span()
-            )
-        );
+        assert!(items[1].list_group().is_some());
     }
 
     #[test]
@@ -1870,7 +1364,10 @@ mod tests {
         );
 
         // A parenthesised list is split into typed atoms (trailing comma ok).
-        let atoms = items[7].value().unwrap().atoms().unwrap();
+        let group = items[7].list_group().unwrap();
+        let atoms = MetaValueCursor::new(group.stream())
+            .parse_terminated(MetaValueCursor::next_atom)
+            .unwrap();
         assert_eq!(atoms.len(), 2);
         assert_eq!(atoms[0].as_str(), Some("x"));
         assert_eq!(atoms[1].as_str(), Some("y"));

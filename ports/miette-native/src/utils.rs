@@ -11,7 +11,7 @@ pub(crate) fn find_field<'a>(fields: &'a Fields, name: &str) -> Option<(Member, 
     fields
         .iter()
         .enumerate()
-        .find(|(_, field)| field.attrs.iter().any(|attr| attr.path == name))
+        .find(|(_, field)| field.attrs.iter().any(|attr| attr.path() == name))
         .map(|(i, field)| (Member::of(i, field), field))
 }
 

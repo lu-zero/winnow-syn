@@ -14,7 +14,7 @@ use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
 use quote::quote;
 use winnow::combinator::{eof, terminated};
 use winnow::prelude::*;
-use winnow_syn::attrs::{list, Attribute, MetaKind};
+use winnow_syn::attrs::{list, AttrKind, Attribute};
 use winnow_syn::derive::{Data, DeriveInput, Fields};
 use winnow_syn::generics::Generics;
 use winnow_syn::Tokens;
@@ -134,21 +134,21 @@ impl DiagnosticConcreteArgs {
 
 /// The options of `#[diagnostic(...)]`, which syn reads in any delimiter.
 fn parse_args(attr: &Attribute) -> Result<Vec<DiagnosticArg>> {
-    let group = match attr.kind()? {
-        MetaKind::List(group) => group,
-        MetaKind::Flag => {
+    let group = match attr.kind() {
+        AttrKind::List(group) => group,
+        AttrKind::Flag => {
             let path = body(attr)
                 .into_iter()
                 .next()
-                .map_or(attr.span, |token| token.span());
+                .map_or(attr.span(), |token| token.span());
             return Err(Error::new(
                 path,
                 "expected attribute arguments in parentheses: #[diagnostic(...)]",
             ));
         }
-        MetaKind::Value(_) => {
+        AttrKind::Value(_) => {
             let eq = body(attr).into_iter().find(|token| is_punct(token, '='));
-            let span = eq.map_or(attr.span, |token| token.span());
+            let span = eq.map_or(attr.span(), |token| token.span());
             return Err(Error::new(span, "expected parentheses: #[diagnostic(...)]"));
         }
     };
@@ -165,7 +165,7 @@ fn diagnostic_args(input: &mut Tokens<'_>) -> Parsed<Vec<DiagnosticArg>> {
 
 /// The tokens inside `#[...]`.
 fn body(attr: &Attribute) -> Vec<TokenTree> {
-    match attr.tokens.clone().into_iter().last() {
+    match attr.tokens().clone().into_iter().last() {
         Some(TokenTree::Group(group)) => winnow_syn::token_vec(group.stream()),
         _ => Vec::new(),
     }
@@ -227,7 +227,7 @@ impl DiagnosticDefArgs {
 }
 
 fn diagnostic_attrs(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
-    attrs.iter().filter(|attr| attr.path == "diagnostic")
+    attrs.iter().filter(|attr| attr.path() == "diagnostic")
 }
 
 impl Diagnostic {

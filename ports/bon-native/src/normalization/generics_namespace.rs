@@ -20,15 +20,15 @@ impl<'ast> Visit<'ast> for GenericsNamespace {
 
     fn visit_meta_list(&mut self, meta_list: &'ast winnow_syn::attrs::MetaItem) {
         winnow_syn::visit::visit_meta_list(self, meta_list);
-        if let MetaKind::List(tokens) = &meta_list.kind {
-            self.visit_token_stream(tokens.stream());
+        if let MetaKind::List(group) = &meta_list.kind {
+            self.visit_token_stream(group.stream());
         }
     }
 
     fn visit_meta_name_value(&mut self, meta: &'ast winnow_syn::attrs::MetaItem) {
         winnow_syn::visit::visit_meta_name_value(self, meta);
-        if let MetaKind::Value(tokens) = &meta.kind {
-            self.visit_token_stream(tokens.clone());
+        if let MetaKind::Value(value) = &meta.kind {
+            self.visit_token_stream(value.tokens.clone());
         }
     }
 

@@ -130,9 +130,10 @@ measure it with `just bench`.
 - [~] Each feature builds alone (the library), checked by hand with
       `cargo check` per feature; no test does it. Some features also need
       `diagnostics` to test, for example `meta-derive`.
-- [ ] One attribute API: `MetaItem`, `meta::NestedMeta` and `meta::Attr` overlap
-      with the attribute grammars. A helper name given to
-      `derive_input_with_helpers` is read as a meta list before the grammar.
+- [x] One attribute API: `Attribute` is the attribute type and `MetaItem` the
+      entry type; `meta::Attr` and `meta::NestedMeta` are aliases, and the
+      richer meta views are parsed on demand. A helper name given to
+      `derive_input_with_helpers` is kept as tokens for the derive's grammar.
 - [x] One generics type: `Generics` keeps parameters, bounds, defaults and
       the `where` clause; `Bound` keeps `?`/`for<...>` structure and converts
       to and from `Type`.
@@ -153,6 +154,13 @@ measure it with `just bench`.
 - **The syn facade in `winnow-syn-compat/` is a migration aid for syn 3 only.** The native
   API may change as often as needed.
 - **Code generation stays with `quote!`.**
+- **One attribute API: `Attribute` and `MetaItem`.** `Attribute::tokens` is
+  the only source of truth, and `set_tokens` rebuilds its parsed views, so
+  eager parsing cannot go stale. `MetaItem` is the one entry type, keeping its
+  tokens and exact spans; the `meta` layer's `NestedMeta` and `Attr` are
+  aliases, and `cfg_attr`, the attribute form and the typed list contents are
+  views parsed from the tokens on demand. Helper attributes are kept as
+  tokens, because a derive's grammar is the authority on them.
 - **An attribute's argument group stays opaque.** Its values are emitted
   again, and a fragment's group carries their precedence, so the parsers
   flatten the tokens around it but not inside it.
