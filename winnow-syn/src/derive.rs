@@ -1418,6 +1418,22 @@ mod tests {
     }
 
     #[test]
+    fn a_doc_helper_is_still_a_doc() {
+        let input: TokenStream = "/// first\n#[doc = \" second\"] struct S;".parse().unwrap();
+        let parsed = derive_input_with_helpers(input, &["doc"]).unwrap();
+        assert_eq!(parsed.attrs.len(), 2);
+        // Helpers keep their entries as tokens, but a doc is read from them anyway.
+        assert!(parsed.attrs[0].meta().is_empty());
+        assert_eq!(parsed.attrs[0].doc_text().as_deref(), Some(" first"));
+        assert_eq!(parsed.attrs[1].doc_text().as_deref(), Some(" second"));
+        #[cfg(feature = "meta")]
+        assert!(matches!(
+            parsed.attrs[0].form(&["doc"]).unwrap(),
+            crate::meta::AttrForm::Doc(_)
+        ));
+    }
+
+    #[test]
     fn full_span_covers_attributes() {
         let input: TokenStream = r#"
             enum E {

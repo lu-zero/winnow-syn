@@ -209,20 +209,22 @@ impl Attribute {
     }
 
     /// True for `#[doc = "..."]` (including `///` comments).
+    ///
+    /// This reads the kind, not the entries: a helper attribute named `doc`
+    /// keeps its entries as tokens, and is still a doc.
     pub fn is_doc(&self) -> bool {
-        self.parsed.path_text == "doc"
-            && self
-                .parsed
-                .meta
-                .first()
-                .is_some_and(|m| m.value().is_some())
+        self.parsed.path_text == "doc" && matches!(&self.parsed.kind, AttrKind::Value(_))
     }
 
     /// The unquoted text of a `#[doc = "..."]` attribute.
     pub fn doc_text(&self) -> Option<SharedStr> {
-        self.is_doc()
-            .then(|| self.parsed.meta.first()?.unquoted())
-            .flatten()
+        if !self.is_doc() {
+            return None;
+        }
+        match &self.parsed.kind {
+            AttrKind::Value(value) => unquote(value),
+            AttrKind::Flag | AttrKind::List(_) => None,
+        }
     }
 
     /// The attribute itself as one meta item: its path and its flag, value or
