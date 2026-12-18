@@ -612,7 +612,14 @@ impl TryFrom<NestedMeta> for crate::attrs::MetaItem {
     type Error = SpanError;
 
     fn try_from(meta: NestedMeta) -> std::result::Result<Self, SpanError> {
-        crate::attrs::parse_meta_item(meta.raw)
+        let all = token_vec(meta.raw);
+        let mut input = Tokens::new(&all);
+        let item = crate::attrs::entry(&mut input)?;
+        if !input.is_empty() {
+            let rest = input.peek_finish();
+            return Err(SpanError::at(&rest, "end of meta item").cut());
+        }
+        Ok(item)
     }
 }
 

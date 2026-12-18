@@ -207,7 +207,8 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             ..
         } => {
             let recv = expr_tokens(recv);
-            let generics = generic_args_tokens(turbofish, true, method.span());
+            let mut generics = TokenStream::new();
+            generic_args_tokens_into(turbofish, true, method.span(), &mut generics);
             let args = args.iter().map(expr_tokens);
             quote! { #recv . #method #generics ( #(#args),* ) }
         }

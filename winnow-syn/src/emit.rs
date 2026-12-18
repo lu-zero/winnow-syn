@@ -171,13 +171,6 @@ pub(crate) fn path_tokens_with(path: &Path, expr: bool) -> TokenStream {
     out
 }
 
-/// The `<…>` of a segment, nothing when none was written; `expr` asks for a turbofish.
-pub(crate) fn generic_args_tokens(args: &GenericArgs, expr: bool, span: Span) -> TokenStream {
-    let mut out = TokenStream::new();
-    generic_args_tokens_into(args, expr, span, &mut out);
-    out
-}
-
 /// Appends the `<…>` of a segment.
 pub(crate) fn generic_args_tokens_into(
     args: &GenericArgs,

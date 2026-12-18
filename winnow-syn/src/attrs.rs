@@ -508,20 +508,8 @@ fn kind(input: &mut Tokens<'_>) -> Result<MetaKind> {
     .parse_next(input)
 }
 
-/// Parse one `name`, `name = value` or `name(...)` entry, and nothing after it.
-pub(crate) fn parse_meta_item(tokens: TokenStream) -> Result<MetaItem> {
-    let all = token_vec(tokens);
-    let mut input = Tokens::new(&all);
-    let item = entry(&mut input)?;
-    if !input.is_empty() {
-        let rest = input.peek_finish();
-        return Err(SpanError::at(&rest, "end of meta item").cut());
-    }
-    Ok(item)
-}
-
 /// `name`, `name = value` or `name(...)`
-fn entry(input: &mut Tokens<'_>) -> Result<MetaItem> {
+pub(crate) fn entry(input: &mut Tokens<'_>) -> Result<MetaItem> {
     let start = input.peek_finish();
     let path = name(input)?;
     let kind = kind(input)?;
