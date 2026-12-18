@@ -288,14 +288,14 @@ impl<'a> GenericSettersCtx<'a> {
     }
 }
 
-struct TypeParamFinder<'ty, 'ast> {
+struct TypeParamFinder<'ty> {
     type_params: &'ty [&'ty Ident],
 
     // Use a `BTreeSet` for deterministic ordering
-    found: BTreeSet<&'ast Ident>,
+    found: BTreeSet<Ident>,
 }
 
-impl<'ty> TypeParamFinder<'ty, '_> {
+impl<'ty> TypeParamFinder<'ty> {
     fn new(type_params: &'ty [&'ty Ident]) -> Self {
         Self {
             type_params,
@@ -304,13 +304,13 @@ impl<'ty> TypeParamFinder<'ty, '_> {
     }
 }
 
-impl<'ast> Visit<'ast> for TypeParamFinder<'_, 'ast> {
-    fn visit_path(&mut self, path: &'ast Path) {
+impl Visit for TypeParamFinder<'_> {
+    fn visit_path(&mut self, path: &Path) {
         // Check if this path is one of our type parameters
         if let Some(param) = path.get_ident()
             && self.type_params.contains(&param)
         {
-            self.found.insert(param);
+            self.found.insert(param.clone());
         }
 
         // Continue visiting nested paths
@@ -374,8 +374,8 @@ fn type_uses_generic_param(ty: &winnow_syn::ty::Type, param_ident: &Ident) -> bo
         found: bool,
     }
 
-    impl<'ast> Visit<'ast> for GenericParamVisitor<'_> {
-        fn visit_type_path(&mut self, path: &'ast Path) {
+    impl Visit for GenericParamVisitor<'_> {
+        fn visit_type_path(&mut self, path: &Path) {
             // Early return if already found to avoid unnecessary recursion
             if self.found {
                 return;

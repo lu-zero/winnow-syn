@@ -88,6 +88,7 @@ impl VisitMut for WinnowNormalizeLifetimes<'_> {
             .inputs
             .first()
             .and_then(receiver_lifetime)
+            .cloned()
             .or_else(|| {
                 let lifetime =
                     signature
@@ -111,7 +112,10 @@ impl VisitMut for WinnowNormalizeLifetimes<'_> {
             _ => return,
         };
 
-        ElideOutputLifetime { elided_lifetime }.visit_type_mut(return_type);
+        ElideOutputLifetime {
+            elided_lifetime: &elided_lifetime,
+        }
+        .visit_type_mut(return_type);
     }
 }
 
@@ -212,29 +216,29 @@ impl AssignLifetimes<'_, '_> {
     }
 }
 
-enum LifetimeCollector<'a> {
+enum LifetimeCollector {
     None,
-    Single(&'a Ident),
+    Single(Ident),
     Multiple,
 }
 
-impl<'ast> Visit<'ast> for LifetimeCollector<'ast> {
-    fn visit_item(&mut self, _item: &'ast Item) {
+impl Visit for LifetimeCollector {
+    fn visit_item(&mut self, _item: &Item) {
         // Don't recurse into nested items because lifetimes aren't available there.
     }
 
-    fn visit_type_fn_ptr(&mut self, _fn_ptr: &'ast Type) {
+    fn visit_type_fn_ptr(&mut self, _fn_ptr: &Type) {
         // Skip function pointers because anon lifetimes that appear in them
         // don't belong to the surrounding function signature.
     }
 
-    fn visit_parenthesized_generic_arguments(&mut self, _args: &'ast Type) {
+    fn visit_parenthesized_generic_arguments(&mut self, _args: &Type) {
         // Skip Fn traits for the same reason as function pointers described higher.
     }
 
-    fn visit_lifetime(&mut self, lifetime: &'ast Ident) {
+    fn visit_lifetime(&mut self, lifetime: &Ident) {
         match self {
-            Self::None => *self = Self::Single(lifetime),
+            Self::None => *self = Self::Single(lifetime.clone()),
             Self::Single(_) => *self = Self::Multiple,
             Self::Multiple => {}
         }

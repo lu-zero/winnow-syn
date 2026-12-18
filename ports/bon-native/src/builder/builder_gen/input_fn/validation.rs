@@ -65,13 +65,13 @@ struct FindSelfReference {
     self_span: Option<Span>,
 }
 
-impl<'ast> Visit<'ast> for FindSelfReference {
-    fn visit_item(&mut self, _: &'ast Item) {
+impl Visit for FindSelfReference {
+    fn visit_item(&mut self, _: &Item) {
         // Don't recurse into nested items. We are interested in the reference
         // to `Self` on the current item level
     }
 
-    fn visit_path(&mut self, path: &'ast Path) {
+    fn visit_path(&mut self, path: &Path) {
         if self.self_span.is_some() {
             return;
         }

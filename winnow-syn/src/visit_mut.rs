@@ -26,9 +26,9 @@ use crate::expr::{
 use crate::generics::{GenericParam, Generics, WhereClause, WherePredicate};
 #[cfg(feature = "item")]
 use crate::item::{
-    ConstItem, ExternCrate, FnArg, FnItem, ForeignItem, ForeignMod, ImplItem, Item, ItemKind,
-    Macro2Item, MacroItem, ModItem, Receiver, Signature, StaticItem, TraitAlias, TraitItem,
-    TypeItem, TypedArg, UseTree, Variadic,
+    ConstItem, ExternCrate, FnArg, FnBody, FnItem, ForeignItem, ForeignMod, ImplItem, Item,
+    ItemKind, Macro2Item, MacroItem, ModItem, Receiver, Signature, StaticItem, TraitAlias,
+    TraitItem, TypeItem, TypedArg, UseTree, Variadic,
 };
 #[cfg(feature = "pat")]
 use crate::pat::{
@@ -40,6 +40,8 @@ use crate::path::{AssocBound, Binding, GenericArg, GenericArgs, Path, PathSegmen
 #[cfg(feature = "types")]
 use crate::ty::{BareFnArg, ConstArg, ForLifetime, Type};
 use crate::*;
+#[cfg(feature = "expr")]
+use quote::ToTokens;
 
 /// A mutable walk over the AST.  See the [module documentation](self).
 pub trait VisitMut {
@@ -324,6 +326,12 @@ pub trait VisitMut {
     #[cfg(feature = "item")]
     fn visit_item_fn_mut(&mut self, i: &mut FnItem) {
         visit_item_fn_mut(self, i);
+    }
+
+    /// See [`Visit::visit_fn_body`](crate::visit::Visit::visit_fn_body).
+    #[cfg(feature = "item")]
+    fn visit_fn_body_mut(&mut self, i: &mut FnBody) {
+        visit_fn_body_mut(self, i);
     }
 
     /// See [`Visit::visit_signature`](crate::visit::Visit::visit_signature).
@@ -1078,6 +1086,30 @@ pub fn visit_item_kind_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut ItemKind) {
 /// The default body of [`VisitMut::visit_item_fn_mut`].
 pub fn visit_item_fn_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut FnItem) {
     v.visit_signature_mut(&mut i.sig);
+    v.visit_fn_body_mut(&mut i.body);
+}
+
+#[cfg(feature = "item")]
+/// The default body of [`VisitMut::visit_fn_body_mut`].
+///
+/// The block is parsed, walked and written back only when the walk changed
+/// its tokens; a body that does not parse keeps its tokens untouched.
+pub fn visit_fn_body_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut FnBody) {
+    let FnBody::Block(group) = i else {
+        return;
+    };
+    let Ok(mut block) = crate::expr::parse_block(TokenTree::Group(group.clone()).into()) else {
+        return;
+    };
+    let before = block_stream(&block);
+    v.visit_block_mut(&mut block);
+    let after = block_stream(&block);
+    if before.to_string() != after.to_string() {
+        let span = group.span();
+        let mut group_new = Group::new(Delimiter::Brace, after);
+        group_new.set_span(span);
+        *group = group_new;
+    }
 }
 
 #[cfg(feature = "item")]
@@ -1173,6 +1205,7 @@ pub fn visit_impl_item_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Item) {
 /// The default body of [`VisitMut::visit_impl_item_fn_mut`].
 pub fn visit_impl_item_fn_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut FnItem) {
     v.visit_signature_mut(&mut i.sig);
+    v.visit_fn_body_mut(&mut i.body);
 }
 
 #[cfg(feature = "item")]
@@ -1459,11 +1492,16 @@ pub fn visit_expr_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Expr) {
             v.visit_block_mut(body);
         }
         Expr::For {
-            label, expr, body, ..
+            label,
+            pat,
+            expr,
+            body,
+            ..
         } => {
             if let Some(label) = label {
                 v.visit_label_mut(label);
             }
+            visit_pattern_tokens_mut(v, pat);
             v.visit_expr_mut(expr);
             v.visit_block_mut(body);
         }
@@ -1509,6 +1547,19 @@ pub fn visit_block_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Block) {
     }
 }
 
+/// A block's statements without the braces, as the expression emitter writes them.
+#[cfg(feature = "item")]
+fn block_stream(block: &Block) -> TokenStream {
+    match crate::expr::Expr::Block(block.clone())
+        .to_token_stream()
+        .into_iter()
+        .next()
+    {
+        Some(TokenTree::Group(group)) => group.stream(),
+        _ => TokenStream::new(),
+    }
+}
+
 #[cfg(feature = "expr")]
 /// The default body of [`VisitMut::visit_stmt_mut`].
 pub fn visit_stmt_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Stmt) {
@@ -1524,8 +1575,12 @@ pub fn visit_stmt_kind_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut StmtKind) {
     match i {
         StmtKind::Expr(expr) => v.visit_expr_mut(expr),
         StmtKind::Let {
-            ty, expr, else_, ..
+            pat,
+            ty,
+            expr,
+            else_,
         } => {
+            visit_pattern_tokens_mut(v, pat);
             if let Some((_, ty)) = ty {
                 v.visit_type_mut(ty);
             }
@@ -1536,8 +1591,47 @@ pub fn visit_stmt_kind_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut StmtKind) {
                 v.visit_block_mut(else_);
             }
         }
-        StmtKind::Item(_) | StmtKind::Empty => {}
+        StmtKind::Item(tokens) => visit_item_tokens_mut(v, tokens),
+        StmtKind::Empty => {}
     }
+}
+
+/// Visit a pattern kept as raw tokens and write it back when it changed.
+#[cfg(feature = "expr")]
+fn visit_pattern_tokens_mut<V: VisitMut + ?Sized>(v: &mut V, tokens: &mut TokenStream) {
+    #[cfg(feature = "pat")]
+    {
+        let Ok(mut pat) = crate::pat::parse_pattern(tokens.clone()) else {
+            return;
+        };
+        let before = crate::emit::pat_tokens(&pat).to_string();
+        v.visit_pat_mut(&mut pat);
+        let after = crate::emit::pat_tokens(&pat);
+        if after.to_string() != before {
+            *tokens = after;
+        }
+    }
+    #[cfg(not(feature = "pat"))]
+    let _ = (v, tokens);
+}
+
+/// Visit an item kept as raw tokens and write it back when it changed.
+#[cfg(feature = "expr")]
+fn visit_item_tokens_mut<V: VisitMut + ?Sized>(v: &mut V, tokens: &mut TokenStream) {
+    #[cfg(feature = "item")]
+    {
+        let Ok(mut item) = crate::item::parse_item_stream(tokens.clone()) else {
+            return;
+        };
+        let before = crate::emit::item_tokens(&item).to_string();
+        v.visit_item_mut(&mut item);
+        let after = crate::emit::item_tokens(&item);
+        if after.to_string() != before {
+            *tokens = after;
+        }
+    }
+    #[cfg(not(feature = "item"))]
+    let _ = (v, tokens);
 }
 
 #[cfg(feature = "expr")]
@@ -1545,7 +1639,10 @@ pub fn visit_stmt_kind_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut StmtKind) {
 pub fn visit_cond_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Cond) {
     match i {
         Cond::Expr(expr) => v.visit_expr_mut(expr),
-        Cond::Let { expr, .. } => v.visit_expr_mut(expr),
+        Cond::Let { pat, expr, .. } => {
+            visit_pattern_tokens_mut(v, pat);
+            v.visit_expr_mut(expr);
+        }
         Cond::Chain(conds) => {
             for cond in conds {
                 v.visit_cond_mut(cond);
@@ -1557,6 +1654,7 @@ pub fn visit_cond_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Cond) {
 #[cfg(feature = "expr")]
 /// The default body of [`VisitMut::visit_match_arm_mut`].
 pub fn visit_match_arm_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut MatchArm) {
+    visit_pattern_tokens_mut(v, &mut i.pat);
     if let Some(guard) = &mut i.guard {
         v.visit_cond_mut(guard);
     }
@@ -1579,6 +1677,7 @@ pub fn visit_closure_param_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut ClosureP
     for attr in &mut i.attrs {
         v.visit_attribute_mut(attr);
     }
+    visit_pattern_tokens_mut(v, &mut i.pat);
     if let Some((_, ty)) = &mut i.ty {
         v.visit_type_mut(ty);
     }
@@ -1695,7 +1794,17 @@ pub fn visit_pat_with_guard_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut PatWith
 
 #[cfg(feature = "pat")]
 /// The default body of [`VisitMut::visit_guard_mut`].
-pub fn visit_guard_mut<V: VisitMut + ?Sized>(_v: &mut V, _i: &mut Guard) {}
+pub fn visit_guard_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Guard) {
+    let Ok(mut expr) = crate::expr::parse_expr(i.expr.clone()) else {
+        return;
+    };
+    let before = crate::emit::expr_tokens(&expr).to_string();
+    v.visit_expr_mut(&mut expr);
+    let after = crate::emit::expr_tokens(&expr);
+    if after.to_string() != before {
+        i.expr = after;
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1771,5 +1880,64 @@ mod tests {
         let text = crate::emit::expr_tokens(&expr).to_string();
         assert!(text.contains("'z : loop"), "{text}");
         assert!(text.contains("'z : while"), "{text}");
+    }
+
+    #[cfg(feature = "item")]
+    struct RenameLifetime;
+
+    #[cfg(feature = "item")]
+    impl VisitMut for RenameLifetime {
+        fn visit_lifetime_mut(&mut self, i: &mut Ident) {
+            if i == "a" {
+                *i = Ident::new("renamed", i.span());
+            }
+        }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn rewrites_a_lifetime_in_a_function_body() {
+        let mut item = crate::item::parse_item_stream(
+            "fn f() { let x: &'a u8 = &y; fn inner(w: &'a u8) {} }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        RenameLifetime.visit_item_mut(&mut item);
+        let text = crate::emit::item_tokens(&item).to_string();
+        assert_eq!(text.matches("'renamed").count(), 2, "{text}");
+        assert!(!text.contains("'a"), "{text}");
+    }
+
+    #[cfg(feature = "item")]
+    struct RenameBinding;
+
+    #[cfg(feature = "item")]
+    impl VisitMut for RenameBinding {
+        fn visit_ident_mut(&mut self, i: &mut Ident) {
+            if i == "x" {
+                *i = Ident::new("renamed", i.span());
+            }
+        }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn rewrites_a_pattern_in_a_function_body() {
+        let mut item =
+            crate::item::parse_item_stream("fn f() { let x @ Some(_) = y; }".parse().unwrap())
+                .unwrap();
+        RenameBinding.visit_item_mut(&mut item);
+        let text = crate::emit::item_tokens(&item).to_string();
+        assert!(text.contains("renamed @ Some"), "{text}");
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn an_unparsed_function_body_keeps_its_tokens() {
+        let mut item = crate::item::parse_item_stream("fn f() { a b }".parse().unwrap()).unwrap();
+        let before = crate::emit::item_tokens(&item).to_string();
+        RenameLifetime.visit_item_mut(&mut item);
+        assert_eq!(crate::emit::item_tokens(&item).to_string(), before);
     }
 }

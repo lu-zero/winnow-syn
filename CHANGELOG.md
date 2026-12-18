@@ -2,8 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- `item::File`, a whole Rust file with a shebang, inner attributes and items,
+  with `item::parse_file` for a token stream and `item::parse_file_str` for
+  source text, and `ParseQuote` for it behind `parse-quote`.
+- `Visit`, `VisitMut` and `Fold` descend into `FnBody::Block`, with
+  `visit_fn_body`, `visit_fn_body_mut` and `fold_fn_body`, and walk the
+  patterns and items kept as tokens in statements, match arms, closure
+  parameters, conditions and `for` expressions. A body or pattern that does
+  not parse is skipped, and a mutable walk writes a body back only when it
+  changed.
+
 ### Changed
 
+- `Visit` no longer takes a lifetime: `Visit<'ast>` is `Visit`, and its
+  methods take `&T` instead of `&'ast T`. The AST owns its data, and the
+  lifetime blocked walking a node parsed on demand inside a walk (0.3.0,
+  breaking).
 - `emit::lifetime_names` returns `HashSet<&Ident>`, borrowed from the
   generics, instead of `HashSet<String>`, and `emit::bound_tokens` and
   `emit::where_predicate_tokens_with` take that borrowed set. `static` is

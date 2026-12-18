@@ -110,8 +110,8 @@ measure it with `just bench`.
 - [~] `Data` has `as_struct`/`as_enum`/`as_union`; its inherent `fields()`
       still hides an extension trait of the same name, which a downstream port
       has for `Data`, `Fields` and `&[Variant]` (about 90 lines).
-- [ ] No `syn::File`, and `visit` does not descend into fn bodies;
-      a downstream port's hygiene test scans tokens instead (about 147 lines).
+- [x] `syn::File` is `item::File`, and `visit`, `visit_mut` and `fold`
+      descend into fn bodies, and into the patterns and items in them.
 - [x] `Attribute` is `ParseQuote`.
 - [ ] `Type::Group` is not represented; one match arm is dropped (2 lines).
 
@@ -135,7 +135,10 @@ measure it with `just bench`.
       `derive_input_with_helpers` is read as a meta list before the grammar.
 - [ ] One generics type: `Generics` and `GenericsExt` each lose something.
 - [ ] One emission trait for every node; some only have `*_tokens` functions.
-- [ ] A `Parse` trait or plain parsers: try both on the same code first.
+- [x] Plain parsers, no `Parse` trait: the spike that tried one (every AST
+      type through `T::parse`/`T::parse_tokens`) only rewrote call sites and had
+      to keep the free functions for the types with several grammars, so it
+      added a second API without removing the first.
 - [ ] Which of `value_or`, `item_or`, `parens_list` and the `attr-values`
       recogniser a second port uses; the rest belongs in args-native.
 - [ ] Fewer generic copies of the grammar helpers: args-native's add about 20 KB.
@@ -155,6 +158,10 @@ measure it with `just bench`.
   again, and a fragment's group carries their precedence, so the parsers
   flatten the tokens around it but not inside it.
 - **A derive's features never change to make a port or a benchmark easier.**
+- **Parsers stay free functions; there is no `Parse` trait.** A type can have
+  several grammars (`Generics` has five entry points) and the parsers compose
+  with winnow combinators, which a single trait method cannot express.
+  `ParseQuote` stays as the whole-stream trait behind `parse_quote!`.
 - **A fn-pointer parameter is a subset of syn 3's `NamedArg`.** `fn(#[allow(x)] u8)`
   is held as `Type::Opaque`, and `args: ...` is an ordinary input where syn 3
   has `NamedArg.attrs` and `FnPtrVariadic`.
@@ -178,9 +185,10 @@ Variant counts. Equal counts do not mean equal coverage.
 
 syn also has `parse_quote!`, `Punctuated`, lookahead, visitors and
 `syn::File`, and keeps every token and span. The native crate has
-`parse_quote!` behind `parse-quote`, its own `Punctuated`, and `visit`,
-`visit_mut` and `fold` for traversal, but no lookahead or `File`; the facade
-in `winnow-syn-compat/` has syn-shaped `parse_quote!` and `Punctuated`.
+`parse_quote!` behind `parse-quote`, its own `Punctuated`, `visit`,
+`visit_mut` and `fold` for traversal, and `item::File`, but no lookahead; the
+facade in `winnow-syn-compat/` has syn-shaped `parse_quote!` and
+`Punctuated`.
 
 ## Performance
 

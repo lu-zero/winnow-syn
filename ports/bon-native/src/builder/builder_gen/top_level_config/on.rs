@@ -116,8 +116,8 @@ fn parse_on_config(tokens: TokenStream) -> Result<OnConfig> {
         attr: Option<Span>,
     }
 
-    impl<'ast> Visit<'ast> for FindAttr {
-        fn visit_attribute(&mut self, attr: &'ast winnow_syn::attrs::Attribute) {
+    impl Visit for FindAttr {
+        fn visit_attribute(&mut self, attr: &winnow_syn::attrs::Attribute) {
             self.attr.get_or_insert(attr.span);
         }
     }

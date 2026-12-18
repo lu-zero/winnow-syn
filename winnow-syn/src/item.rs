@@ -1,5 +1,5 @@
 //! WP6 — Rust items: `use`, `mod`, `extern`, `fn`, `trait`, `impl`, aliases,
-//! constants, statics and macros.
+//! constants, statics and macros, and whole files ([`File`]).
 //!
 //! The parser borrows its tokens (`Tokens`) and delegates the layers it does
 //! not own: attributes to `crate::attrs`, paths and patterns to
@@ -22,6 +22,18 @@ use quote::ToTokens;
 // ---------------------------------------------------------------------------
 // AST
 // ---------------------------------------------------------------------------
+
+/// A whole Rust file: a shebang line, inner attributes and items, like syn's `File`.
+#[derive(Debug, Clone)]
+pub struct File {
+    /// The `#!...` line of a script, with its `#!`.  A [`TokenStream`] has no
+    /// comments, so [`parse_file`] leaves it `None`; [`parse_file_str`] reads it.
+    pub shebang: Option<String>,
+    /// Inner attributes, `#![...]`, before the first item.
+    pub attrs: Vec<Attribute>,
+    /// The items, in order.
+    pub items: Vec<Item>,
+}
 
 /// One Rust item, with the tokens of its attributes, visibility and body.
 #[derive(Debug, Clone)]
@@ -1048,15 +1060,62 @@ pub fn parse_items(tokens: TokenStream) -> Result<Vec<Item>> {
 fn items(tokens: TokenStream, in_impl: bool) -> Result<Vec<Item>> {
     let all = crate::token_vec(crate::flatten_invisible_groups(tokens));
     let mut input = Tokens::new(&all);
+    items_tokens(&mut input, in_impl)
+}
+
+fn items_tokens(input: &mut Tokens<'_>, in_impl: bool) -> Result<Vec<Item>> {
     let mut out = Vec::new();
     while !input.is_empty() {
         let before = input.len();
-        out.push(parse_item_tokens(&mut input, in_impl)?);
+        out.push(parse_item_tokens(input, in_impl)?);
         if input.len() >= before {
-            return Err(SpanError::at(&input, "item progress"));
+            return Err(SpanError::at(input, "item progress"));
         }
     }
     Ok(out)
+}
+
+/// Parse a whole token stream as a file: inner attributes, then items.
+///
+/// The shebang is always `None`: it is a comment, and a [`TokenStream`] has no
+/// comments.  [`parse_file_str`] reads source text instead and keeps it.
+pub fn parse_file(tokens: TokenStream) -> Result<File> {
+    let all = crate::token_vec(crate::flatten_invisible_groups(tokens));
+    let mut end = 0;
+    while matches!(all.get(end), Some(TokenTree::Punct(p)) if p.as_char() == '#')
+        && matches!(all.get(end + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
+        && matches!(all.get(end + 2), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
+    {
+        end += 3;
+    }
+    let mut attr_input = Tokens::new(&all[..end]);
+    let attrs = crate::attrs::attributes_tokens(&mut attr_input)?;
+    let mut input = Tokens::new(&all[end..]);
+    let items = items_tokens(&mut input, false)?;
+    Ok(File {
+        shebang: None,
+        attrs,
+        items,
+    })
+}
+
+/// Parse source text as a file, keeping a leading `#!` line as the shebang.
+pub fn parse_file_str(source: &str) -> Result<File> {
+    let mut content = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut shebang = None;
+    if let Some(rest) = content.strip_prefix("#!") {
+        if !rest.trim_start().starts_with('[') {
+            let end = content.find('\n').unwrap_or(content.len());
+            shebang = Some(content[..end].to_string());
+            content = &content[end..];
+        }
+    }
+    let tokens: TokenStream = content.parse().map_err(|error: proc_macro2::LexError| {
+        SpanError::new_owned(error.span(), error.to_string())
+    })?;
+    let mut file = parse_file(tokens)?;
+    file.shebang = shebang;
+    Ok(file)
 }
 
 /// Associated items of a `trait` / `impl` body.  They share the item grammar;
@@ -1656,12 +1715,12 @@ pub fn validate_fn_bodies(item: &Item) -> Result<()> {
         }
     }
 
-    impl<'ast> crate::visit::Visit<'ast> for Validate {
-        fn visit_item_fn(&mut self, item: &'ast FnItem) {
+    impl crate::visit::Visit for Validate {
+        fn visit_item_fn(&mut self, item: &FnItem) {
             self.check(item);
         }
 
-        fn visit_impl_item_fn(&mut self, item: &'ast FnItem) {
+        fn visit_impl_item_fn(&mut self, item: &FnItem) {
             self.check(item);
         }
     }
@@ -2256,6 +2315,40 @@ mod tests {
         let first = src.clone().into_iter().next().unwrap().span();
         let parsed = parse_item_stream(src).unwrap();
         assert_eq!(format!("{:?}", parsed.span()), format!("{:?}", first));
+    }
+
+    #[test]
+    fn file_keeps_inner_attributes_and_items() {
+        let file = parse_file(
+            "#![no_std] #![allow(dead_code)] fn f() {} struct S;"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(file.shebang.is_none());
+        assert_eq!(file.attrs.len(), 2);
+        assert_eq!(file.attrs[0].path, "no_std");
+        assert_eq!(file.items.len(), 2);
+
+        // An outer attribute belongs to the first item, not to the file.
+        let file = parse_file("#[inline] fn f() {}".parse().unwrap()).unwrap();
+        assert!(file.attrs.is_empty());
+        assert_eq!(file.items[0].attrs.len(), 1);
+    }
+
+    #[test]
+    fn file_str_keeps_the_shebang() {
+        let file = parse_file_str("#!/usr/bin/env rust\nfn f() {}\n").unwrap();
+        assert_eq!(file.shebang.as_deref(), Some("#!/usr/bin/env rust"));
+        assert_eq!(file.items.len(), 1);
+
+        let file = parse_file_str("#![no_std]\nfn f() {}\n").unwrap();
+        assert!(file.shebang.is_none());
+        assert_eq!(file.attrs.len(), 1);
+
+        let file = parse_file_str("#!/usr/bin/env rust").unwrap();
+        assert_eq!(file.shebang.as_deref(), Some("#!/usr/bin/env rust"));
+        assert!(file.items.is_empty());
     }
 
     #[test]
