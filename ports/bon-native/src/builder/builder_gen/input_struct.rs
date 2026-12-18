@@ -32,8 +32,8 @@ fn parse_top_level_config(item_struct: &DeriveInput) -> Result<TopLevelConfig> {
                 );
             }
 
-            match attr.args_tokens() {
-                Some(tokens) if !tokens.is_empty() => Ok(tokens),
+            match attr.args() {
+                Some(args) if !args.is_empty() => Ok(args.iter().cloned().collect()),
                 Some(_) => bail!(&attr.span, "expected parameters in parentheses"),
                 None => bail!(
                     &attr.span,

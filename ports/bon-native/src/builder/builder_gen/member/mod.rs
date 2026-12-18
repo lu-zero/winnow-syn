@@ -115,12 +115,12 @@ impl Member {
                         continue;
                     }
 
-                    match attr.args_tokens() {
+                    match attr.args() {
                         None => bail!(
                             &attr.span,
                             "this empty `builder` attribute is unexpected; remove it or                             pass parameters in parentheses: `builder(...)`"
                         ),
-                        Some(tokens) if tokens.is_empty() => {
+                        Some([]) => {
                             bail!(&attr.span, "expected parameters in parentheses");
                         }
                         Some(_) => {}

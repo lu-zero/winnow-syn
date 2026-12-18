@@ -78,14 +78,12 @@ impl TopLevelConfig {
             .attrs
             .iter()
             .filter(|attr| attr.path == "builder")
-            .map(|attr| {
-                let tokens = attr.args_tokens().unwrap_or_default();
-
-                if attr.args_tokens().is_some() && tokens.is_empty() {
-                    bail!(&attr.span, "expected parameters in parentheses");
+            .map(|attr| match attr.args() {
+                Some(args) if args.is_empty() => {
+                    bail!(&attr.span, "expected parameters in parentheses")
                 }
-
-                Ok(tokens)
+                Some(args) => Ok(args.iter().cloned().collect()),
+                None => Ok(TokenStream::new()),
             });
 
         let configs = config
