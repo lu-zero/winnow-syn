@@ -327,7 +327,7 @@ pub fn same_span(a: Span, b: Span) -> bool {
 /// This mirrors the parser-local `err_at` helpers and gives diagnostics users
 /// the same construction path without reaching into a parser module.
 pub fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
-    SpanError::at(&tokens, expected)
+    SpanError::at(tokens, expected)
 }
 
 /// A message for [`compile_error_tokens`]: a static `expected` form or an

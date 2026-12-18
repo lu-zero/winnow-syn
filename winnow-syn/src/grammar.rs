@@ -370,7 +370,10 @@ pub fn list<'t, T>(
 ) -> impl Parser<Tokens<'t>, Vec<T>, SpanError> {
     move |input: &mut Tokens<'t>| {
         let mut items = Vec::new();
-        list_loop(input, &mut |input| Ok(items.push(item.parse_next(input)?)))?;
+        list_loop(input, &mut |input| {
+            items.push(item.parse_next(input)?);
+            Ok(())
+        })?;
         Ok(items)
     }
 }

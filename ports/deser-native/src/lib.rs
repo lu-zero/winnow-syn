@@ -103,7 +103,7 @@ pub fn variant(
     expand(args, input, crate::open_enum::expand_variant)
 }
 
-use quote::{quote, quote_spanned};
+use quote::quote_spanned;
 use winnow_syn::derive::derive_input_with_helpers;
 
 fn expand_derive(
@@ -146,12 +146,6 @@ pub fn derive_serialize(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 #[proc_macro_derive(Deserialize, attributes(deser))]
 pub fn derive_deserialize(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand_derive(input, codegen::Direction::Deserialize)
-}
-
-// Keep quote imported for the diagnostic emission above.
-#[allow(dead_code)]
-fn _quote_marker() -> proc_macro2::TokenStream {
-    quote! {}
 }
 
 // In tests/, which the benchmark does not copy; here, because a proc-macro crate exports only macros.

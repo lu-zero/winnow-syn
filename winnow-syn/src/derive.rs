@@ -370,7 +370,7 @@ fn tokens_to_stream(tokens: &[TokenTree]) -> TokenStream {
 /// `SpanError::at` takes a reference to the input slice; this helper accepts
 /// the slice directly so call sites read naturally.
 fn err_at(tokens: &[TokenTree], expected: &'static str) -> SpanError {
-    SpanError::at(&tokens, expected)
+    SpanError::at(tokens, expected)
 }
 
 /// Parse `pub`, `pub(crate)`, `pub(super)`, `pub(self)` or `pub(in path)`.

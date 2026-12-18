@@ -34,8 +34,6 @@ pub enum Entry {
 /// The input of every winnow parser in this crate.
 pub type Input<'a> = &'a [Entry];
 
-/// The result of a winnow parser in this crate.
-
 /// What a parser expected, and where.
 ///
 /// At the end of its input a parser does not know which group it is in, so it

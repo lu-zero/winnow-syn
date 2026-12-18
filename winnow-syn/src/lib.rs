@@ -371,7 +371,7 @@ impl<I: Stream + Deref<Target = [TokenTree]>> ParserError<I> for SpanError {
     type Inner = Self;
 
     fn from_input(input: &I) -> Self {
-        Self::at(&**input, "token")
+        Self::at(input, "token")
     }
 
     fn is_backtrack(&self) -> bool {
@@ -448,7 +448,7 @@ pub fn ident(input: &mut Input<'_>) -> Result<Ident> {
             *input = &input[1..];
             Ok(ident)
         }
-        _ => Err(SpanError::at(&*input, "token")),
+        _ => Err(SpanError::at(input, "token")),
     }
 }
 
@@ -459,7 +459,7 @@ pub fn punct<'a>(c: char) -> impl Parser<Input<'a>, (), SpanError> + Clone {
             *input = &input[1..];
             Ok(())
         }
-        _ => Err(SpanError::at(&*input, "token")),
+        _ => Err(SpanError::at(input, "token")),
     }
 }
 
@@ -471,7 +471,7 @@ pub fn literal(input: &mut Input<'_>) -> Result<Literal> {
             *input = &input[1..];
             Ok(literal)
         }
-        _ => Err(SpanError::at(&*input, "token")),
+        _ => Err(SpanError::at(input, "token")),
     }
 }
 
@@ -483,7 +483,7 @@ pub fn keyword<'a>(kw: &'static str) -> impl Parser<Input<'a>, Ident, SpanError>
             *input = &input[1..];
             Ok(ident)
         }
-        _ => Err(SpanError::at(&*input, "token")),
+        _ => Err(SpanError::at(input, "token")),
     }
 }
 
@@ -499,7 +499,7 @@ pub fn group_with<O>(
                 *input = &input[1..];
                 group
             }
-            _ => return Err(SpanError::at(&*input, "token")),
+            _ => return Err(SpanError::at(input, "token")),
         };
         // The group was opened on purpose, so it is no longer opaque: the
         // fragments `macro_rules!` wrapped in invisible groups are spliced in,
@@ -509,7 +509,7 @@ pub fn group_with<O>(
         let mut sub: Input<'_> = &tokens;
         let out = inner(&mut sub)?;
         if !sub.is_empty() {
-            return Err(SpanError::at(&sub, "end of group"));
+            return Err(SpanError::at(sub, "end of group"));
         }
         Ok(out)
     }
@@ -647,7 +647,7 @@ pub fn angle_args(input: &mut Input<'_>) -> Result<Vec<TokenTree>> {
         }
         out.push(tt.clone());
     }
-    Err(SpanError::at(&*input, "`>`"))
+    Err(SpanError::at(input, "`>`"))
 }
 
 /// Collect a `TokenStream` into the slice winnow parses.
@@ -797,7 +797,7 @@ pub fn parse_stream<T>(
     let mut input: Input<'_> = &all;
     let out = parser(&mut input)?;
     if !input.is_empty() {
-        return Err(SpanError::at(&input, "end of input"));
+        return Err(SpanError::at(input, "end of input"));
     }
     Ok(out)
 }

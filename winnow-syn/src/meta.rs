@@ -497,7 +497,7 @@ impl MetaValueCursor {
 }
 
 fn value_error(input: &[TokenTree], expected: &'static str) -> SpanError {
-    SpanError::at(&input, expected)
+    SpanError::at(input, expected)
 }
 
 /// Consume one value's tokens up to a top-level comma.  Closure parameter
@@ -544,7 +544,7 @@ fn parse_meta_atom(input: &[TokenTree]) -> Result<(MetaAtom, usize)> {
     let atom = if let [TokenTree::Literal(lit)] = flat {
         let text = lit.to_string();
         if is_string_text(&text) {
-            MetaAtom::Str(unquote(&value).unwrap_or_else(|| SharedStr::Owned(text)))
+            MetaAtom::Str(unquote(&value).unwrap_or(SharedStr::Owned(text)))
         } else if text.starts_with('\'') {
             let ch = unquote_char(&value).ok_or_else(|| value_error(input, "character literal"))?;
             MetaAtom::Char(ch)
@@ -617,7 +617,7 @@ impl TryFrom<NestedMeta> for crate::attrs::MetaItem {
         let item = crate::attrs::entry(&mut input)?;
         if !input.is_empty() {
             let rest = input.peek_finish();
-            return Err(SpanError::at(&rest, "end of meta item").cut());
+            return Err(SpanError::at(rest, "end of meta item").cut());
         }
         Ok(item)
     }
@@ -915,7 +915,7 @@ pub(crate) fn meta_value_tokens(input: &mut Tokens<'_>) -> Result<MetaValue> {
     let kind = if let [TokenTree::Literal(lit)] = flat {
         let text = lit.to_string();
         if is_string_text(&text) {
-            MetaValueKind::Str(unquote(&tokens).unwrap_or_else(|| SharedStr::Owned(text)))
+            MetaValueKind::Str(unquote(&tokens).unwrap_or(SharedStr::Owned(text)))
         } else {
             MetaValueKind::Lit(text)
         }

@@ -744,7 +744,7 @@ fn generics_ext_tokens(input: &mut Tokens<'_>) -> Result<GenericsExt> {
             if params.is_empty() {
                 break;
             }
-            rv.params.push(parse_param_ext(&mut params)?);
+            rv.params.push(parse_param_ext(&params)?);
             // A parameter ends at a comma; what it left before one is dropped,
             // as the split part was.
             skip_to_comma(&mut params);

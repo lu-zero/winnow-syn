@@ -327,7 +327,7 @@ pub fn string_list_tokens(tokens: &TokenStream) -> Option<Vec<SharedStr>> {
         }
         let mut stream = TokenStream::new();
         stream.extend(std::iter::once(TokenTree::Literal(lit.clone())));
-        out.push(unquote(&stream).unwrap_or_else(|| SharedStr::Owned(text)));
+        out.push(unquote(&stream).unwrap_or(SharedStr::Owned(text)));
     }
     Some(out)
 }

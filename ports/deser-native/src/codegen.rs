@@ -140,7 +140,6 @@ pub(crate) fn name_tokens(name: &Name) -> TokenStream {
 }
 
 /// The name of a value for diagnostics (a literal or the original expression).
-#[allow(dead_code)]
 pub(crate) fn name_display(name: &Name) -> SharedStr {
     match name {
         Name::Lit(s) => s.clone(),
@@ -177,7 +176,6 @@ impl GenericTokens {
     }
 
     /// The impl generics including a trailing `where` clause.
-    #[allow(dead_code)]
     pub fn where_tokens(&self) -> TokenStream {
         self.where_clause()
     }
@@ -214,7 +212,6 @@ impl GenericTokens {
         }
     }
 
-    #[allow(dead_code)]
     pub fn helper_ty_args(&self) -> &TokenStream {
         &self.ty_args
     }

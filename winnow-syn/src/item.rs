@@ -1253,7 +1253,7 @@ fn parse_params(input: &mut Tokens<'_>, variadic: &mut Option<Variadic>) -> Resu
         let attrs = any_attributes_tokens(&mut rest)?;
         let part = rest.peek_finish();
         if part.len() >= 3
-            && is_punct(part.get(0), '.')
+            && is_punct(part.first(), '.')
             && is_punct(part.get(1), '.')
             && is_punct(part.get(2), '.')
         {
