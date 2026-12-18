@@ -1217,7 +1217,13 @@ pub fn visit_pat_type_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut TypedArg) {
     for attr in &mut i.attrs {
         v.visit_attribute_mut(attr);
     }
+    // The pattern is kept twice: parsed, and as written for emission.
+    let before = crate::emit::pat_tokens(&i.pat).to_string();
     v.visit_pat_mut(&mut i.pat);
+    let after = crate::emit::pat_tokens(&i.pat);
+    if after.to_string() != before {
+        i.pat_tokens = after;
+    }
     v.visit_type_mut(&mut i.ty);
 }
 
@@ -2037,6 +2043,16 @@ mod tests {
             .collect();
         assert_eq!(before, after);
         assert!(after[0].0.starts_with("#!"), "{:?}", after[0].0);
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn rewrites_a_fn_arg_pattern() {
+        let mut item =
+            crate::item::parse_item_stream("fn f(x: u8) {}".parse().unwrap()).unwrap();
+        RenameBinding.visit_item_mut(&mut item);
+        let text = crate::emit::item_tokens(&item).to_string();
+        assert!(text.contains("fn f (renamed : u8)"), "{text}");
     }
 
     #[cfg(feature = "item")]

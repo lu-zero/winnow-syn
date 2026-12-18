@@ -1553,7 +1553,13 @@ pub fn fold_receiver<V: Fold + ?Sized>(v: &mut V, mut i: Receiver) -> Receiver {
 /// The default body of [`Fold::fold_pat_type`].
 pub fn fold_pat_type<V: Fold + ?Sized>(v: &mut V, mut i: TypedArg) -> TypedArg {
     i.attrs = i.attrs.into_iter().map(|a| v.fold_attribute(a)).collect();
+    // The pattern is kept twice: parsed, and as written for emission.
+    let before = crate::emit::pat_tokens(&i.pat).to_string();
     i.pat = v.fold_pat(i.pat);
+    let after = crate::emit::pat_tokens(&i.pat);
+    if after.to_string() != before {
+        i.pat_tokens = after;
+    }
     i.ty = v.fold_type(i.ty);
     i
 }
@@ -2420,6 +2426,30 @@ mod tests {
                 i
             }
         }
+    }
+
+    #[cfg(feature = "item")]
+    struct RenameBinding;
+
+    #[cfg(feature = "item")]
+    impl Fold for RenameBinding {
+        fn fold_ident(&mut self, i: Ident) -> Ident {
+            if i == "x" {
+                Ident::new("renamed", i.span())
+            } else {
+                i
+            }
+        }
+    }
+
+    #[cfg(feature = "item")]
+    #[test]
+    fn folds_a_fn_arg_pattern() {
+        let item =
+            crate::item::parse_item_stream("fn f(x: u8) {}".parse().unwrap()).unwrap();
+        let item = RenameBinding.fold_item(item);
+        let text = crate::emit::item_tokens(&item).to_string();
+        assert!(text.contains("fn f (renamed : u8)"), "{text}");
     }
 
     #[cfg(feature = "item")]
