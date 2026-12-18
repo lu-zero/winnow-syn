@@ -74,6 +74,9 @@ the `bon` runtime crate, which `bench/runtime` depends on for the checks.
 The winnow-args cases are both 0.6.8: `args-native` ports the released
 derive's behavior, so the comparison is like for like; the differences that
 remain are error message texts and spans, recorded in `docs/CHECKLIST.md`.
+0.6.8 is the last release whose derive is syn-based - 0.6.9's derive is built
+on winnow-syn - so `args-syn` cannot move past it. `bench/runtime` pins the
+runtime separately, and that pin can follow a newer release.
 The benchmark leaves
 `WINNOW_ARGS_SPEC` unset, so the port's fragment emitter is compiled out, as
 it is for users who do not write documentation fragments.
