@@ -110,7 +110,8 @@ impl Attribute {
     /// Replaces the entries of a list attribute and rebuilds its tokens.
     ///
     /// This is for the visit and fold traits.  It leaves the attribute as it
-    /// was when it has no meta list, or when the rebuilt tokens do not parse.
+    /// was when it has no meta list, when the rebuilt entries are the same as
+    /// the ones it has, or when the rebuilt tokens do not parse.
     pub(crate) fn set_meta(&mut self, meta: Vec<MetaItem>) {
         let path = &self.parsed.path;
         let mut inner = TokenStream::new();
@@ -120,22 +121,49 @@ impl Attribute {
             }
             item.to_tokens(&mut inner);
         }
-        let group = match &self.parsed.kind {
-            AttrKind::List(group) => Group::new(group.delimiter(), inner),
+        let old_group = match &self.parsed.kind {
+            AttrKind::List(group) => group,
             AttrKind::Flag | AttrKind::Value(_) => return,
         };
-        let mut tokens = TokenStream::new();
-        tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
-            '#',
-            proc_macro2::Spacing::Alone,
-        ))]);
-        if self.parsed.style == AttrStyle::Inner {
-            tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
-                '!',
-                proc_macro2::Spacing::Alone,
-            ))]);
+        let old = self.parsed.args.as_deref().unwrap_or(&[]);
+        // The entries are the tokens, so a trailing comma is kept too.
+        if matches!(old.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') && !meta.is_empty() {
+            inner.extend(quote::quote!(,));
         }
-        tokens.extend(quote::quote!([#path #group]));
+        let old_inner: TokenStream = old.iter().cloned().collect();
+        if old_inner.to_string() == inner.to_string() {
+            return;
+        }
+        let mut group = Group::new(old_group.delimiter(), inner);
+        group.set_span(old_group.span());
+
+        // Reuse the `#` and `!` as written: `#` is joint before `!`.
+        let mut original = self.tokens.clone().into_iter();
+        let mut tokens = TokenStream::new();
+        match original.next() {
+            Some(TokenTree::Punct(hash)) => tokens.extend([TokenTree::Punct(hash)]),
+            _ => tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
+                '#',
+                proc_macro2::Spacing::Alone,
+            ))]),
+        }
+        if self.parsed.style == AttrStyle::Inner {
+            match original.next() {
+                Some(TokenTree::Punct(bang)) => tokens.extend([TokenTree::Punct(bang)]),
+                _ => tokens.extend([TokenTree::Punct(proc_macro2::Punct::new(
+                    '!',
+                    proc_macro2::Spacing::Alone,
+                ))]),
+            }
+        }
+        let mut body = TokenStream::new();
+        path.to_tokens(&mut body);
+        body.extend([TokenTree::Group(group)]);
+        let mut bracket = Group::new(Delimiter::Bracket, body);
+        if let Some(TokenTree::Group(original)) = original.next() {
+            bracket.set_span(original.span());
+        }
+        tokens.extend([TokenTree::Group(bracket)]);
         let _ = self.set_tokens(tokens);
     }
 

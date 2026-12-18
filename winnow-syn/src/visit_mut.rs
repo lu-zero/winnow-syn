@@ -2004,6 +2004,41 @@ mod tests {
         assert!(text.contains("renamed @ Some"), "{text}");
     }
 
+    struct NoOp;
+
+    impl VisitMut for NoOp {}
+
+    #[test]
+    fn a_no_op_walk_keeps_an_attribute_as_written() {
+        let all = crate::token_vec("#![a(b)] #[f(g(h),)]".parse().unwrap());
+        let mut attrs = crate::attrs::attributes(&mut all.as_slice()).unwrap();
+        let before: Vec<_> = attrs
+            .iter()
+            .map(|attr| {
+                (
+                    attr.tokens().to_string(),
+                    format!("{:?}", attr.span()),
+                    format!("{:?}", attr.close_span()),
+                )
+            })
+            .collect();
+        for attr in &mut attrs {
+            NoOp.visit_attribute_mut(attr);
+        }
+        let after: Vec<_> = attrs
+            .iter()
+            .map(|attr| {
+                (
+                    attr.tokens().to_string(),
+                    format!("{:?}", attr.span()),
+                    format!("{:?}", attr.close_span()),
+                )
+            })
+            .collect();
+        assert_eq!(before, after);
+        assert!(after[0].0.starts_with("#!"), "{:?}", after[0].0);
+    }
+
     #[cfg(feature = "item")]
     #[test]
     fn an_unparsed_function_body_keeps_its_tokens() {
