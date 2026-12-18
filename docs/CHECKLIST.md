@@ -4,9 +4,18 @@ Where winnow-syn stands, and what is open. `[x]` is done and tested, `[~]`
 partial, `[ ]` not done. Size and speed against syn are in
 [bench/RESULTS.md](../bench/RESULTS.md).
 
+## Deferred to 0.3.0
+
+Two fixes are ready but change a public shape, so they are held back:
+
+- `Lit` keeps its token, so byte and C strings round-trip and an interior NUL
+  is emitted as written (the `Lit` token shape changes).
+- `Type::span` has real spans for `Self`, `!`, `_` and `()` (the `Type` span
+  shape changes).
+
 ## Grammar
 
-- [~] Derive input: compared with syn 3.0.6 on 151,647 items that carry a
+- [~] Derive input: compared with syn 3.0.6 on 169,518 items that carry a
       derive, from the latest version of each crate in a local registry. None
       differ, allowing for the decisions below, and none is rejected.
       Attributes are compared by their exact tokens, not by how they split
@@ -31,8 +40,8 @@ partial, `[ ]` not done. Size and speed against syn are in
       scans; conditions end where the expression grammar ends. In a meta value,
       `X << 2, next` is ambiguous with a generic list.
 - [ ] Literal spelling: raw byte strings are emitted escaped, and a C string
-      with an interior NUL emits a `compile_error!`.
-- [ ] The generics parser accepts bounds after a const parameter.
+      with an interior NUL emits a `compile_error!` (deferred to 0.3.0).
+- [x] The generics parser rejects bounds after a const parameter, as syn does.
 
 ## Ports
 
@@ -53,11 +62,10 @@ with it by `just bench`.
 - [~] `bon-native`, bon-macros 3.10.3: the released derive's runtime behavior,
       with `darling` and `prettyplease` replaced. Its compile-fail UI
       diagnostics are not identical yet ([bench/README.md](../bench/README.md)).
-- [ ] `args-native` and `args-syn` to winnow-args 0.6.8, whose new features and a
-      changed internal trait keep `args-native` from building with it.
 - [ ] deser-native's conformance test runs without `DESER_SRC`; it skips today.
-- [ ] deser-native has about 30 unused items and an `#[allow(dead_code)]`, and its
-      modules do not follow deser-derive's, so the two cannot be read side by side.
+- [x] deser-native has no unused items or `#[allow(dead_code)]`: its unused
+      resolution layer is gone.  Its modules still do not follow
+      deser-derive's, so the two cannot be read side by side.
 
 Next ports, each for what it needs from the library: `facet` 0.46.5 (unsynn,
 grammars declared by other crates), `serde_derive` 1.0.229 (spans in strings,
@@ -75,36 +83,34 @@ measure it with `just bench`.
       `lifetime`/`Lifetime` and `unquote_char`; `attrs` re-exports them, and
       `LitStr` keeps its token. `member` has `Index` and `Member`. miette-native
       and thiserror-native still have their own copies.
-- [ ] A span over a whole field, as syn's `Spanned` gives: miette-native's `field_span`.
-- [ ] `Attribute::parse_args` only reads `(...)`; syn reads any delimiter.
-- [ ] An error at the end of the input in the derive's own words.
-- [ ] syn's wording for leftovers in `parens`: "unexpected token, expected `)`".
+- [x] A span over a whole field, as syn's `Spanned` gives: `Field::whole_span`.
+- [x] `Attribute::parse_args` reads any delimiter, as syn does.
+- [x] An error at the end of the input in the derive's own words:
+      `SpanError::at_eof`.
+- [x] syn's wording for leftovers in `parens`: `SpanError::unexpected`.
 - [~] Several errors at once: `SpanError::combine` keeps each message and span,
       `extend_errors` and `into_error` use it, and `render` emits all of them;
       `miette-native` combines its own ranged error type instead (`Error` in
       `ports/miette-native/src/error.rs`), and `meta-derive`'s `ConfigError`
       accumulates its own errors. A downstream port keeps a ranged error type
       of its own.
-- [~] `Generics` has no `ToTokens` (`emit::generics_declaration` and
-      `emit::generics_for_impl` are the two forms); `GenericParam`,
-      `WhereClause` and `GenericArg` are `ToTokens`.
-- [ ] `AttrPath::is` compares a raw identifier by its spelling, while syn
-      normalizes it (`r#on_error` is `on_error`); a downstream port works around
-      it (about 15 lines).
+- [x] `Generics` is `ToTokens` (the declaration form), and so are
+      `GenericParam`, `WhereClause` and `GenericArg`; `emit::generics_for_impl`
+      gives the impl form.
+- [x] `AttrPath::is` matches a raw identifier by its name (`r#on_error` is
+      `on_error`) without a downstream workaround.
 - [ ] `DeriveInput`, `Field` and `Variant` do not keep the closing delimiter,
       so `new_spanned` cannot underline the whole item from the parsed node
       alone; a downstream port keeps the source tokens in its context and falls
       back to the last field or variant token (about 60 lines).
-- [ ] `Expr::span` of a compound expression is its operator's span, not syn's
-      first token; a downstream port rebuilds the span from the tokens (10 lines).
-- [ ] `Data` keeps no `DataStruct`/`DataEnum`/`DataUnion` accessors, and its
-      inherent `fields()` hides an extension trait of the same name;
-      a downstream port has a `DataExt` trait for `Data`, `Fields` and
-      `&[Variant]` (about 90 lines).
+- [x] `Expr::span` of a compound expression is its first token's span, as
+      syn's is.
+- [~] `Data` has `as_struct`/`as_enum`/`as_union`; its inherent `fields()`
+      still hides an extension trait of the same name, which a downstream port
+      has for `Data`, `Fields` and `&[Variant]` (about 90 lines).
 - [ ] No `syn::File`, and `visit` does not descend into fn bodies;
       a downstream port's hygiene test scans tokens instead (about 147 lines).
-- [ ] `Attribute` is not `ParseQuote`; that port's tests parse through
-      `attrs::attributes` (6 lines).
+- [x] `Attribute` is `ParseQuote`.
 - [ ] `Type::Group` is not represented; one match arm is dropped (2 lines).
 
 ## API
@@ -131,8 +137,9 @@ measure it with `just bench`.
 - [ ] Which of `value_or`, `item_or`, `parens_list` and the `attr-values`
       recogniser a second port uses; the rest belongs in args-native.
 - [ ] Fewer generic copies of the grammar helpers: args-native's add about 20 KB.
-- [ ] `Type::span` is the call site for `Self`, `!`, `_` and `()`.
-- [ ] 19 clippy warnings.
+- [ ] `Type::span` is the call site for `Self`, `!`, `_` and `()` (deferred to
+      0.3.0).
+- [x] No clippy warnings.
 
 ## Decisions
 
