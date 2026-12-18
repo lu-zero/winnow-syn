@@ -1077,6 +1077,10 @@ fn items_tokens(input: &mut Tokens<'_>, in_impl: bool) -> Result<Vec<Item>> {
 
 /// Parse a whole token stream as a file: inner attributes, then items.
 ///
+/// Items are parsed structurally, but function bodies are kept as token groups
+/// and not validated: `fn f() { if 1 }` parses.  [`validate_fn_bodies`] checks
+/// one item's bodies.
+///
 /// The shebang is always `None`: it is a comment, and a [`TokenStream`] has no
 /// comments.  [`parse_file_str`] reads source text instead and keeps it.
 pub fn parse_file(tokens: TokenStream) -> Result<File> {
@@ -1100,6 +1104,8 @@ pub fn parse_file(tokens: TokenStream) -> Result<File> {
 }
 
 /// Parse source text as a file, keeping a leading `#!` line as the shebang.
+///
+/// As [`parse_file`], function bodies are kept as tokens and not validated.
 pub fn parse_file_str(source: &str) -> Result<File> {
     let mut content = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut shebang = None;
@@ -1741,6 +1747,17 @@ pub fn validate_fn_bodies(item: &Item) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_keeps_function_bodies_as_tokens() {
+        let file = parse_file("fn f() { if 1 }".parse().unwrap()).unwrap();
+        let ItemKind::Fn(f) = &file.items[0].kind else {
+            panic!()
+        };
+        assert!(matches!(f.body, FnBody::Block(_)));
+        // Kept lazily, but checked when a caller asks.
+        assert!(validate_fn_bodies(&file.items[0]).is_err());
+    }
 
     #[test]
     fn verbatim_items_keep_their_terminator() {
