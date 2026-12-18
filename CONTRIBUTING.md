@@ -127,6 +127,36 @@ to them are small patches in `bench/cases/`.
 - Never push, open a pull request, comment or publish without approval of the
   exact text or command.
 
+## Releasing
+
+Downstream crates depend on `winnow-syn = "0.2"`, so a patch release must not
+break the API: a public shape change is a minor release (`0.x` semver), not a
+patch.
+
+1. Decide the version: patch for fixes and additive APIs, minor for a public
+   shape change.
+2. Bump `version` in `winnow-syn/Cargo.toml`.
+3. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)`; keep a
+   breaking change under Changed, with a note saying which release it needs.
+4. Update the version the ports and bench pin (`ports/*/Cargo.toml`,
+   `bench/cases/*/Cargo.toml`) and their lockfiles, for example
+   `cargo update --manifest-path ports/Cargo.toml -p winnow-syn`.
+5. `just check` and `just compare <registry>` must pass.
+6. Commit and push `main`.
+7. `git tag -a vX.Y.Z -m "winnow-syn X.Y.Z"` and `git push origin vX.Y.Z`.
+8. `cargo publish -p winnow-syn`.
+9. Render the card: `just release-card X.Y.Z` (needs `resvg` or
+   `rsvg-convert`); `release.png` is not committed.
+10. Populate the GitHub release: extract the CHANGELOG section into a notes
+    file, then
+    `gh release create vX.Y.Z --title "winnow-syn X.Y.Z" --notes-file notes.md release.png`.
+    GitHub marks the last created release as latest, so run
+    `gh release edit vX.Y.Z --latest` when an older one was marked instead.
+11. Update the downstream consumers when the new version is not picked up
+    automatically.
+
+Publishing, tagging and pushing need the owner's approval, like any push.
+
 ## Commits
 
 - Small changes go directly on `main`. Longer work goes on a branch.
