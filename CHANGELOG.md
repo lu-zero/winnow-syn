@@ -17,6 +17,9 @@
   source text, and `ParseQuote` for it behind `parse-quote`.
 - `Visit::visit_file`, `VisitMut::visit_file_mut` and `Fold::fold_file`,
   walking a `File`'s inner attributes and items.
+- The `visit` feature gates the traversal layer: `Visit`, `VisitMut` and
+  `Fold` compile only when it is enabled.  `full` includes it, so the default
+  is unchanged, and a derive that does not traverse no longer compiles it.
 - `Visit`, `VisitMut` and `Fold` descend into `FnBody::Block`, with
   `visit_fn_body`, `visit_fn_body_mut` and `fold_fn_body`, and walk the
   patterns and items kept as tokens in statements, match arms, closure
@@ -74,6 +77,9 @@
 - `derive::derive_input_with_helpers` keeps helper attributes as tokens
   instead of reading them as meta lists, so the derive reads them with its
   own grammar. Their `Attribute::meta` is empty.
+
+- `winnow` is required as `1.0.5` or newer in the `1.x` series, instead of
+  exactly `1.0.5`, so a consumer is no longer forced to duplicate it.
 
 ### Fixed
 
