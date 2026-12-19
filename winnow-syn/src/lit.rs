@@ -4,6 +4,17 @@ use crate::SharedStr;
 #[cfg(any(feature = "attrs", feature = "expr"))]
 use crate::TokenStream;
 
+/// The value of an ASCII digit in `radix`, if it is one.
+pub(crate) fn digit(b: u8, radix: u32) -> Option<u32> {
+    let value = match b {
+        b'0'..=b'9' => u32::from(b - b'0'),
+        b'a'..=b'f' => u32::from(b - b'a') + 10,
+        b'A'..=b'F' => u32::from(b - b'A') + 10,
+        _ => return None,
+    };
+    if value < radix { Some(value) } else { None }
+}
+
 /// Decode Rust escapes in the body of a string or character literal.
 ///
 /// `\n`, `\r`, `\t`, `\0`, `\\`, `\"` and `\'` are decoded alongside `\xNN`
@@ -64,8 +75,8 @@ pub fn unescape(body: &str) -> String {
                 i += 1;
             }
             b'x' => {
-                let hi = bytes.get(i + 1).and_then(|b| (*b as char).to_digit(16));
-                let lo = bytes.get(i + 2).and_then(|b| (*b as char).to_digit(16));
+                let hi = bytes.get(i + 1).copied().and_then(|b| digit(b, 16));
+                let lo = bytes.get(i + 2).copied().and_then(|b| digit(b, 16));
                 if let (Some(hi), Some(lo)) = (hi, lo) {
                     let value = hi * 16 + lo;
                     out.push(char::from_u32(value).unwrap_or('\u{FFFD}'));
@@ -82,7 +93,7 @@ pub fn unescape(body: &str) -> String {
                     let mut value = 0u32;
                     let mut digits = 0;
                     while j < bytes.len() && bytes[j] != b'}' && digits < 6 {
-                        match (bytes[j] as char).to_digit(16) {
+                        match digit(bytes[j], 16) {
                             Some(digit) => {
                                 value = value * 16 + digit;
                                 digits += 1;
@@ -146,15 +157,19 @@ pub(crate) fn unquote_text(raw: &str) -> Option<SharedStr> {
 ///
 /// `None` for anything that is not an integer, a float among them.
 pub(crate) fn split_int(text: &str) -> Option<(String, &str)> {
-    let (radix, rest) = match text.get(..2) {
-        Some("0x") => (16, &text[2..]),
-        Some("0o") => (8, &text[2..]),
-        Some("0b") => (2, &text[2..]),
-        _ => (10, text),
+    let prefix = text.as_bytes();
+    let (radix, rest) = if prefix.starts_with(b"0x") {
+        (16, &text[2..])
+    } else if prefix.starts_with(b"0o") {
+        (8, &text[2..])
+    } else if prefix.starts_with(b"0b") {
+        (2, &text[2..])
+    } else {
+        (10, text)
     };
     let bytes = rest.as_bytes();
     let mut end = 0;
-    while end < bytes.len() && (bytes[end] == b'_' || (bytes[end] as char).is_digit(radix)) {
+    while end < bytes.len() && (bytes[end] == b'_' || digit(bytes[end], radix).is_some()) {
         end += 1;
     }
     let (digits, suffix) = rest.split_at(end);
@@ -163,10 +178,7 @@ pub(crate) fn split_int(text: &str) -> Option<(String, &str)> {
     }
     let value = match small_base10(digits, radix) {
         Some(value) => value.to_string(),
-        None => to_base10(
-            digits.bytes().filter_map(|b| (b as char).to_digit(radix)),
-            radix,
-        ),
+        None => to_base10(digits.as_bytes(), radix),
     };
     Some((value, suffix))
 }
@@ -193,19 +205,29 @@ fn is_float(radix: u32, suffix: &str) -> bool {
 /// The value of `digits`, while it fits in a `u64`.
 fn small_base10(digits: &str, radix: u32) -> Option<u64> {
     let mut value: u64 = 0;
-    for b in digits.bytes().filter(|&b| b != b'_') {
+    for &b in digits.as_bytes() {
+        if b == b'_' {
+            continue;
+        }
         value = value
-            .checked_mul(radix as u64)?
-            .checked_add((b as char).to_digit(radix)? as u64)?;
+            .checked_mul(u64::from(radix))?
+            .checked_add(u64::from(digit(b, radix)?))?;
     }
     Some(value)
 }
 
 /// Converts digits of any radix and length to base 10.
-fn to_base10(digits: impl Iterator<Item = u32>, radix: u32) -> String {
+fn to_base10(digits: &[u8], radix: u32) -> String {
     // Least significant digit first.
     let mut base10 = vec![0];
-    for mut carry in digits {
+    for &b in digits {
+        if b == b'_' {
+            continue;
+        }
+        let mut carry = match digit(b, radix) {
+            Some(digit) => digit,
+            None => continue,
+        };
         for digit in &mut base10 {
             carry += *digit * radix;
             *digit = carry % 10;
