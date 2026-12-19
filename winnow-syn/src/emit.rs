@@ -818,10 +818,19 @@ pub fn apply_field_style(style: Option<&str>, name: &str) -> String {
             }
             out
         }
-        Some("kebab-case") => name.replace('_', "-"),
-        Some("SCREAMING-KEBAB-CASE") => name.replace('_', "-").to_uppercase(),
+        Some("kebab-case") => underscores_to(&name, '-'),
+        Some("SCREAMING-KEBAB-CASE") => underscores_to(&name, '-').to_uppercase(),
         _ => name.to_string(),
     }
+}
+
+/// `text` with every `_` written as `ch`.
+fn underscores_to(text: &str, ch: char) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        out.push(if c == '_' { ch } else { c });
+    }
+    out
 }
 
 /// Apply a rename style to a variant name (Pascal case in Rust source).
@@ -844,12 +853,12 @@ pub fn apply_variant_style(style: Option<&str>, name: &str) -> String {
         Some(
             style @ ("snake_case" | "SCREAMING_SNAKE_CASE" | "kebab-case" | "SCREAMING-KEBAB-CASE"),
         ) => {
-            let sep = if style.to_ascii_lowercase().contains("kebab") {
-                '-'
-            } else {
-                '_'
+            let (sep, upper) = match style {
+                "kebab-case" => ('-', false),
+                "SCREAMING-KEBAB-CASE" => ('-', true),
+                "snake_case" => ('_', false),
+                _ => ('_', true),
             };
-            let upper = style.starts_with("SCREAMING");
             let mut out = String::new();
             for (index, ch) in name.chars().enumerate() {
                 if ch.is_uppercase() && index > 0 {

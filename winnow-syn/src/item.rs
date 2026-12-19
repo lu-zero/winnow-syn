@@ -86,11 +86,14 @@ impl UsePath {
 
     /// The path written as a `::`-separated string (no leading `::`).
     pub fn name(&self) -> String {
-        self.segments
-            .iter()
-            .map(|i| i.to_string())
-            .collect::<Vec<_>>()
-            .join("::")
+        let mut name = String::new();
+        for (index, segment) in self.segments.iter().enumerate() {
+            if index > 0 {
+                name.push_str("::");
+            }
+            name.push_str(&segment.to_string());
+        }
+        name
     }
 }
 
@@ -1112,7 +1115,11 @@ pub fn parse_file_str(source: &str) -> Result<File> {
     let mut shebang = None;
     if let Some(rest) = content.strip_prefix("#!") {
         if !rest.trim_start().starts_with('[') {
-            let end = content.find('\n').unwrap_or(content.len());
+            let end = content
+                .as_bytes()
+                .iter()
+                .position(|&b| b == b'\n')
+                .unwrap_or(content.len());
             shebang = Some(content[..end].to_string());
             content = &content[end..];
         }
