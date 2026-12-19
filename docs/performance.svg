@@ -9,148 +9,148 @@
 <rect x="40" y="104" width="170" height="111" rx="8" fill="#f6f8fa"/>
 <text x="52" y="121" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">winnow-args</text>
 <text x="52" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">dev</text>
-<rect x="230" y="128" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="305.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-9.4%</text>
-<rect x="392" y="128" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="467.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.1%</text>
-<rect x="554" y="128" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-6.7%</text>
+<rect x="230" y="128" width="150" height="26" rx="5" fill="#57ab5a"/>
+<text x="305.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-6.5%</text>
+<rect x="392" y="128" width="150" height="26" rx="5" fill="#eaeef2"/>
+<text x="467.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.0%</text>
+<rect x="554" y="128" width="150" height="26" rx="5" fill="#1f883d"/>
+<text x="629.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-9.7%</text>
 <rect x="716" y="128" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-26.3%</text>
+<text x="791.0" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-24.6%</text>
 <text x="52" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">release</text>
-<rect x="230" y="157" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="305.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-9.7%</text>
-<rect x="392" y="157" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="467.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.5%</text>
-<rect x="554" y="157" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-5.8%</text>
+<rect x="230" y="157" width="150" height="26" rx="5" fill="#57ab5a"/>
+<text x="305.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-6.4%</text>
+<rect x="392" y="157" width="150" height="26" rx="5" fill="#eaeef2"/>
+<text x="467.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.2%</text>
+<rect x="554" y="157" width="150" height="26" rx="5" fill="#1f883d"/>
+<text x="629.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-8.6%</text>
 <rect x="716" y="157" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-25.4%</text>
+<text x="791.0" y="175" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-23.7%</text>
 <text x="52" y="203" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">optimized</text>
 <rect x="230" y="186" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-42.1%</text>
-<rect x="392" y="186" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="467.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-21.0%</text>
+<text x="305.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-37.3%</text>
+<rect x="392" y="186" width="150" height="26" rx="5" fill="#1f883d"/>
+<text x="467.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-15.6%</text>
 <rect x="554" y="186" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="629.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.0%</text>
+<text x="629.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.5%</text>
 <rect x="716" y="186" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-45.2%</text>
+<text x="791.0" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-43.0%</text>
 <rect x="40" y="225" width="170" height="111" rx="8" fill="#f6f8fa"/>
 <text x="52" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">deser</text>
 <text x="52" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">dev</text>
-<rect x="230" y="249" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="305.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-4.5%</text>
-<rect x="392" y="249" width="150" height="26" rx="5" fill="#d29922"/>
-<text x="467.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+3.0%</text>
+<rect x="230" y="249" width="150" height="26" rx="5" fill="#eaeef2"/>
+<text x="305.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.2%</text>
+<rect x="392" y="249" width="150" height="26" rx="5" fill="#eaeef2"/>
+<text x="467.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+2.6%</text>
 <rect x="554" y="249" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.4%</text>
+<text x="629.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.9%</text>
 <rect x="716" y="249" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="791.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-16.9%</text>
+<text x="791.0" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-17.0%</text>
 <text x="52" y="295" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">release</text>
-<rect x="230" y="278" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="305.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-4.7%</text>
-<rect x="392" y="278" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="467.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+2.5%</text>
+<rect x="230" y="278" width="150" height="26" rx="5" fill="#eaeef2"/>
+<text x="305.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.9%</text>
+<rect x="392" y="278" width="150" height="26" rx="5" fill="#d29922"/>
+<text x="467.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+3.2%</text>
 <rect x="554" y="278" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-4.1%</text>
+<text x="629.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.6%</text>
 <rect x="716" y="278" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="791.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-17.3%</text>
+<text x="791.0" y="296" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-17.4%</text>
 <text x="52" y="324" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">optimized</text>
 <rect x="230" y="307" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-34.8%</text>
+<text x="305.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-32.1%</text>
 <rect x="392" y="307" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="467.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-15.7%</text>
+<text x="467.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-13.9%</text>
 <rect x="554" y="307" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="629.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.9%</text>
+<text x="629.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.3%</text>
 <rect x="716" y="307" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.5%</text>
+<text x="791.0" y="325" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.6%</text>
 <rect x="40" y="346" width="170" height="111" rx="8" fill="#f6f8fa"/>
 <text x="52" y="363" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">thiserror</text>
 <text x="52" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">dev</text>
-<rect x="230" y="370" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="305.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+2.4%</text>
+<rect x="230" y="370" width="150" height="26" rx="5" fill="#d29922"/>
+<text x="305.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+5.8%</text>
 <rect x="392" y="370" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="467.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-1.9%</text>
-<rect x="554" y="370" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-7.3%</text>
-<rect x="716" y="370" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="791.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-17.9%</text>
+<text x="467.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-2.0%</text>
+<rect x="554" y="370" width="150" height="26" rx="5" fill="#1f883d"/>
+<text x="629.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-9.5%</text>
+<rect x="716" y="370" width="150" height="26" rx="5" fill="#0b6b2f"/>
+<text x="791.0" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-21.6%</text>
 <text x="52" y="416" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">release</text>
-<rect x="230" y="399" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="305.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+2.4%</text>
+<rect x="230" y="399" width="150" height="26" rx="5" fill="#d29922"/>
+<text x="305.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+6.0%</text>
 <rect x="392" y="399" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="467.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-2.9%</text>
+<text x="467.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-2.2%</text>
 <rect x="554" y="399" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-5.8%</text>
-<rect x="716" y="399" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="791.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-18.6%</text>
+<text x="629.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-6.6%</text>
+<rect x="716" y="399" width="150" height="26" rx="5" fill="#0b6b2f"/>
+<text x="791.0" y="417" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-22.5%</text>
 <text x="52" y="445" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">optimized</text>
 <rect x="230" y="428" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-33.5%</text>
+<text x="305.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-30.6%</text>
 <rect x="392" y="428" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="467.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.1%</text>
+<text x="467.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-36.4%</text>
 <rect x="554" y="428" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="629.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.8%</text>
+<text x="629.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+1.4%</text>
 <rect x="716" y="428" width="150" height="26" rx="5" fill="#0b6b2f"/>
 <text x="791.0" y="446" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.2%</text>
 <rect x="40" y="467" width="170" height="111" rx="8" fill="#f6f8fa"/>
 <text x="52" y="484" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">miette</text>
 <text x="52" y="508" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">dev</text>
 <rect x="230" y="491" width="150" height="26" rx="5" fill="#d29922"/>
-<text x="305.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+3.5%</text>
+<text x="305.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+8.5%</text>
 <rect x="392" y="491" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="467.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.7%</text>
+<text x="467.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+1.1%</text>
 <rect x="554" y="491" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.7%</text>
+<text x="629.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-5.5%</text>
 <rect x="716" y="491" width="150" height="26" rx="5" fill="#1f883d"/>
 <text x="791.0" y="509" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-16.0%</text>
 <text x="52" y="537" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">release</text>
-<rect x="230" y="520" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="305.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+2.8%</text>
+<rect x="230" y="520" width="150" height="26" rx="5" fill="#d29922"/>
+<text x="305.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+5.9%</text>
 <rect x="392" y="520" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="467.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.9%</text>
+<text x="467.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.8%</text>
 <rect x="554" y="520" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-3.6%</text>
+<text x="629.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-5.8%</text>
 <rect x="716" y="520" width="150" height="26" rx="5" fill="#1f883d"/>
 <text x="791.0" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-16.7%</text>
 <text x="52" y="566" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">optimized</text>
 <rect x="230" y="549" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-28.7%</text>
-<rect x="392" y="549" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="467.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-21.6%</text>
+<text x="305.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-22.9%</text>
+<rect x="392" y="549" width="150" height="26" rx="5" fill="#1f883d"/>
+<text x="467.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-14.2%</text>
 <rect x="554" y="549" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="629.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-0.0%</text>
+<text x="629.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">-0.7%</text>
 <rect x="716" y="549" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.1%</text>
+<text x="791.0" y="567" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-33.8%</text>
 <rect x="40" y="588" width="170" height="111" rx="8" fill="#f6f8fa"/>
 <text x="52" y="605" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">bon</text>
 <text x="52" y="629" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">dev</text>
 <rect x="230" y="612" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-39.2%</text>
+<text x="305.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.6%</text>
 <rect x="392" y="612" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="467.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-18.5%</text>
+<text x="467.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-19.7%</text>
 <rect x="554" y="612" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="629.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-9.3%</text>
+<text x="629.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-9.5%</text>
 <rect x="716" y="612" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-32.9%</text>
+<text x="791.0" y="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-33.0%</text>
 <text x="52" y="658" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">release</text>
 <rect x="230" y="641" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-39.0%</text>
+<text x="305.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-38.9%</text>
 <rect x="392" y="641" width="150" height="26" rx="5" fill="#1f883d"/>
-<text x="467.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-18.2%</text>
-<rect x="554" y="641" width="150" height="26" rx="5" fill="#57ab5a"/>
-<text x="629.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-8.0%</text>
+<text x="467.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-18.8%</text>
+<rect x="554" y="641" width="150" height="26" rx="5" fill="#1f883d"/>
+<text x="629.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-8.6%</text>
 <rect x="716" y="641" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-31.9%</text>
+<text x="791.0" y="659" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-32.0%</text>
 <text x="52" y="687" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">optimized</text>
 <rect x="230" y="670" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="305.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-60.1%</text>
+<text x="305.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-57.1%</text>
 <rect x="392" y="670" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="467.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-46.2%</text>
+<text x="467.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-42.4%</text>
 <rect x="554" y="670" width="150" height="26" rx="5" fill="#eaeef2"/>
-<text x="629.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.1%</text>
+<text x="629.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0.8%</text>
 <rect x="716" y="670" width="150" height="26" rx="5" fill="#0b6b2f"/>
-<text x="791.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-52.0%</text>
+<text x="791.0" y="688" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">-48.3%</text>
 <rect x="40" y="711" width="14" height="14" rx="3" fill="#0b6b2f"/>
 <text x="60" y="723" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="11" font-weight="normal" fill="#59636e" text-anchor="start">≤ -20%</text>
 <rect x="180" y="711" width="14" height="14" rx="3" fill="#1f883d"/>
