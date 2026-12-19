@@ -1,8 +1,8 @@
 //! WP4 — postfix forms, operators, casts, ranges and aggregate literals.
 //! Owned by the expression agent; declared from `super::expr`.
 
-use crate::tokens::{advance, advance_tokens};
 use super::*;
+use crate::tokens::{advance, advance_tokens};
 
 /// Binding power of each binary operator.  Higher binds tighter; assignment
 /// and the other right-associative forms are handled in `expr_prec`.

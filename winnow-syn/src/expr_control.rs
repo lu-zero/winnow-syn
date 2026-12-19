@@ -1,8 +1,8 @@
 //! WP4 — blocks, closures and control-flow expressions.
 //! Owned by the expression agent; declared from `super::expr`.
 
-use crate::tokens::{advance, advance_tokens};
 use super::*;
+use crate::tokens::{advance, advance_tokens};
 
 /// Typed view of raw pattern tokens recorded in the expression AST.  A leading
 /// `|` is an optional or-pattern separator, not part of the pattern itself.

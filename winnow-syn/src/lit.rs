@@ -12,7 +12,11 @@ pub(crate) fn digit(b: u8, radix: u32) -> Option<u32> {
         b'A'..=b'F' => u32::from(b - b'A') + 10,
         _ => return None,
     };
-    if value < radix { Some(value) } else { None }
+    if value < radix {
+        Some(value)
+    } else {
+        None
+    }
 }
 
 /// Decode Rust escapes in the body of a string or character literal.
@@ -75,9 +79,10 @@ pub fn unescape(body: &str) -> String {
                 i += 1;
             }
             b'x' => {
-                let hi = bytes.get(i + 1).copied().and_then(|b| digit(b, 16));
-                let lo = bytes.get(i + 2).copied().and_then(|b| digit(b, 16));
-                if let (Some(hi), Some(lo)) = (hi, lo) {
+                let hex = |offset: usize| -> Option<u32> {
+                    bytes.get(i + offset).copied().and_then(|b| digit(b, 16))
+                };
+                if let (Some(hi), Some(lo)) = (hex(1), hex(2)) {
                     let value = hi * 16 + lo;
                     out.push(char::from_u32(value).unwrap_or('\u{FFFD}'));
                     i += 3;
@@ -103,7 +108,9 @@ pub fn unescape(body: &str) -> String {
                         }
                     }
                     if digits > 0 && bytes.get(j) == Some(&b'}') {
-                        decoded = char::from_u32(value).map(|ch| (ch, j + 1));
+                        if let Some(ch) = char::from_u32(value) {
+                            decoded = Some((ch, j + 1));
+                        }
                     }
                 }
                 if let Some((ch, end)) = decoded {
@@ -140,9 +147,18 @@ pub fn unquote(tokens: &TokenStream) -> Option<SharedStr> {
 
 pub(crate) fn unquote_text(raw: &str) -> Option<SharedStr> {
     if let Some(rest) = raw.strip_prefix('r') {
-        let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+        let bytes = rest.as_bytes();
+        let mut hashes = 0;
+        while hashes < bytes.len() && bytes[hashes] == b'#' {
+            hashes += 1;
+        }
         let inner = rest[hashes..].strip_prefix('"')?;
-        let trailing = inner.bytes().rev().take_while(|&b| b == b'#').count();
+        let inner_bytes = inner.as_bytes();
+        let mut trailing = 0;
+        while trailing < inner_bytes.len() && inner_bytes[inner_bytes.len() - 1 - trailing] == b'#'
+        {
+            trailing += 1;
+        }
         if trailing != hashes {
             return None;
         }
@@ -173,7 +189,14 @@ pub(crate) fn split_int(text: &str) -> Option<(String, &str)> {
         end += 1;
     }
     let (digits, suffix) = rest.split_at(end);
-    if !digits.bytes().any(|b| b != b'_') || is_float(radix, suffix) {
+    let mut has_digit = false;
+    for &b in digits.as_bytes() {
+        if b != b'_' {
+            has_digit = true;
+            break;
+        }
+    }
+    if !has_digit || is_float(radix, suffix) {
         return None;
     }
     let value = match small_base10(digits, radix) {
@@ -188,18 +211,21 @@ fn is_float(radix: u32, suffix: &str) -> bool {
     if suffix.starts_with('.') || suffix == "f32" || suffix == "f64" {
         return true;
     }
-    let bytes = suffix.as_bytes();
-    if radix != 10 || !matches!(bytes.first(), Some(b'e' | b'E')) {
+    if radix != 10 {
         return false;
     }
-    let after = &bytes[1..];
-    let sign = usize::from(matches!(after.first(), Some(b'+' | b'-')));
-    let exponent = &after[sign..];
-    let mut start = 0;
-    while exponent.get(start) == Some(&b'_') {
-        start += 1;
+    let bytes = suffix.as_bytes();
+    if !matches!(bytes.first(), Some(b'e' | b'E')) {
+        return false;
     }
-    matches!(exponent.get(start), Some(b) if b.is_ascii_digit())
+    let mut i = 1;
+    if matches!(bytes.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    while bytes.get(i) == Some(&b'_') {
+        i += 1;
+    }
+    matches!(bytes.get(i), Some(b) if b.is_ascii_digit())
 }
 
 /// The value of `digits`, while it fits in a `u64`.
@@ -238,11 +264,11 @@ fn to_base10(digits: &[u8], radix: u32) -> String {
             carry /= 10;
         }
     }
-    base10
-        .iter()
-        .rev()
-        .filter_map(|&digit| char::from_digit(digit, 10))
-        .collect()
+    let mut out = String::with_capacity(base10.len());
+    for &digit in base10.iter().rev() {
+        out.push(char::from_digit(digit, 10).unwrap_or('0'));
+    }
+    out
 }
 
 #[cfg(all(test, any(feature = "attrs", feature = "expr")))]

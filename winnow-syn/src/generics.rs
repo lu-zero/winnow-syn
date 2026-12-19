@@ -4,8 +4,8 @@
 //! [`Bound`], which keeps `?Sized`, `for<'a>` and the bound's tokens as
 //! written, while the type, the default and the `where` clause are parsed too.
 
-use crate::tokens::{advance, advance_tokens};
 use crate::attrs::Attribute;
+use crate::tokens::{advance, advance_tokens};
 use crate::ty::{ty_tokens, Type};
 use crate::*;
 use proc_macro2::{Punct, Spacing};

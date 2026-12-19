@@ -9,12 +9,12 @@
 //! the parsed nodes wherever code generation needs the original spelling and
 //! spans.
 
-use crate::tokens::{advance, advance_tokens};
 use crate::attrs::{any_attributes_tokens, Attribute};
 use crate::derive::DeriveInput;
 use crate::generics::{Generics, WhereClause};
 use crate::pat::{Pat, PatKind};
 use crate::path::Path;
+use crate::tokens::{advance, advance_tokens};
 use crate::ty::{ty_tokens, Type};
 use crate::*;
 use proc_macro2::Spacing;

@@ -17,10 +17,10 @@
 //! [`meta`](Attribute::meta) and [`args`](Attribute::args)) are rebuilt by
 //! [`set_tokens`](Attribute::set_tokens), so they cannot go stale.
 
-use crate::tokens::{advance, advance_tokens};
 use crate::grammar::name;
 pub use crate::grammar::*;
 pub use crate::lit::{unescape, unquote};
+use crate::tokens::{advance, advance_tokens};
 use crate::tokens::{at, borrowed, eat, group, next, parse_inside, Next, Tokens, P};
 use crate::{
     token_vec, Angles, Delimiter, Group, Ident, Input, Literal, Result, SharedStr, Span, SpanError,
@@ -733,7 +733,10 @@ pub fn raw_until_comma_closure(input: &mut Input<'_>) -> TokenStream {
 }
 
 pub(crate) fn raw_until_comma_closure_tokens(input: &mut Tokens<'_>) -> TokenStream {
-    advance_tokens(input, value_len(input)).iter().cloned().collect()
+    advance_tokens(input, value_len(input))
+        .iter()
+        .cloned()
+        .collect()
 }
 
 fn is_punct_tt(tt: &TokenTree, c: char) -> bool {

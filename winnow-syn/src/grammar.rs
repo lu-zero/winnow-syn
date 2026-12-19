@@ -7,7 +7,6 @@
 use crate::tokens::advance;
 use proc_macro2::{Ident, Literal, Spacing, Span, TokenStream, TokenTree};
 use quote::ToTokens;
-use winnow::combinator::{cut_err, preceded};
 use winnow::prelude::*;
 use winnow::stream::Stream;
 
@@ -98,7 +97,7 @@ impl ToTokens for AttrPath {
 pub(crate) fn segments(input: &mut Tokens<'_>) -> Result<Vec<Ident>> {
     let mut segments = vec![token_ident(input)?.clone()];
     while eat_path_sep(input) {
-        segments.push(cut_err(token_ident).parse_next(input)?.clone());
+        segments.push(token_ident(input).map_err(SpanError::cut)?.clone());
     }
     Ok(segments)
 }
@@ -120,9 +119,15 @@ pub fn key(input: &mut Tokens<'_>) -> Result<AttrPath> {
 
 /// `= value`
 pub fn eq<'t, T>(
-    value: impl Parser<Tokens<'t>, T, SpanError>,
+    mut value: impl Parser<Tokens<'t>, T, SpanError>,
 ) -> impl Parser<Tokens<'t>, T, SpanError> {
-    preceded(P('=').context("`=`"), value)
+    move |input: &mut Tokens<'t>| {
+        match input.first() {
+            Some(TokenTree::Punct(punct)) if punct.as_char() == '=' => advance(input),
+            _ => return Err(SpanError::at(input, "`=`")),
+        }
+        value.parse_next(input)
+    }
 }
 
 /// `(...)`, all of it read by `inner`.  Its tokens are not the attribute's, so `inner` cannot return slices of them.
@@ -204,7 +209,7 @@ pub fn lit_str_token(input: &mut Tokens<'_>) -> Result<LitStr> {
 
 /// A string literal, raw or not, unescaped.
 pub fn lit_str(input: &mut Tokens<'_>) -> Result<SharedStr> {
-    lit_str_token.map(|lit| lit.value).parse_next(input)
+    Ok(lit_str_token(input)?.value)
 }
 
 /// A `{ ... }` group whose contents are all read by `inner`.
@@ -348,11 +353,10 @@ fn list_loop<'t>(
             return Ok(());
         }
         item(input).map_err(SpanError::cut)?;
-        let after = input.checkpoint();
-        if P(',').parse_next(input).is_err() {
-            input.reset(&after);
+        if !matches!(input.first(), Some(TokenTree::Punct(punct)) if punct.as_char() == ',') {
             return Ok(());
         }
+        advance(input);
     }
 }
 
@@ -360,7 +364,11 @@ fn list_loop<'t>(
 /// or `'\u{1F600}'`.  Returns `None` for anything that is not exactly one
 /// decoded character.
 pub fn unquote_char(tokens: &TokenStream) -> Option<char> {
-    let raw = tokens.to_string();
+    unquote_char_text(&tokens.to_string())
+}
+
+/// [`unquote_char`] on text that is already written out.
+fn unquote_char_text(raw: &str) -> Option<char> {
     let body = raw.strip_prefix('\'')?.strip_suffix('\'')?;
     if body.is_empty() {
         return None;
@@ -378,7 +386,16 @@ fn first_span(input: Tokens<'_>) -> Span {
 
 /// The identifier `text`, keywords and `_` included.
 pub fn keyword<'t>(text: &'static str) -> impl Parser<Tokens<'t>, Ident, SpanError> {
-    any_ident.verify(move |word: &Ident| crate::ident_is(word, text))
+    move |input: &mut Tokens<'t>| {
+        let start = input.checkpoint();
+        let word = any_ident(input)?;
+        if crate::ident_is(&word, text) {
+            Ok(word)
+        } else {
+            input.reset(&start);
+            Err(SpanError::at(input, "token"))
+        }
+    }
 }
 
 /// The punctuation `text`, returning the span of all of it. Every character
@@ -422,13 +439,24 @@ pub struct Lifetime {
 /// A lifetime. The name can be `'static` or `'_`; other keywords are errors.
 pub fn lifetime(input: &mut Tokens<'_>) -> Result<Lifetime> {
     let mut rest = input.clone();
-    let apostrophe = match P('\'').parse_next(&mut rest) {
-        Ok(punct) if punct.spacing() == Spacing::Joint => punct.span(),
+    let apostrophe = match rest.first() {
+        Some(TokenTree::Punct(punct))
+            if punct.as_char() == '\'' && punct.spacing() == Spacing::Joint =>
+        {
+            punct.span()
+        }
         _ => return Err(SpanError::new(first_span(input.clone()), "a lifetime")),
     };
-    let ident = any_ident
-        .parse_next(&mut rest)
-        .map_err(|error| error.or_at(first_span(input.clone())).cut())?;
+    advance(&mut rest);
+    let ident = match rest.first() {
+        Some(TokenTree::Ident(ident)) => ident.clone(),
+        _ => {
+            return Err(SpanError::at(&rest, "an identifier")
+                .or_at(first_span(input.clone()))
+                .cut())
+        }
+    };
+    advance(&mut rest);
     let name = ident.to_string();
     if is_keyword(&name) && name != "static" && name != "_" {
         return Err(SpanError::new_owned(
@@ -446,7 +474,8 @@ pub fn lit_char(input: &mut Tokens<'_>) -> Result<char> {
     let Some(TokenTree::Literal(literal)) = input.first() else {
         return Err(SpanError::at(input, "a character"));
     };
-    let Some(ch) = unquote_char(&TokenTree::from(literal.clone()).into()) else {
+    let text = literal.to_string();
+    let Some(ch) = unquote_char_text(&text) else {
         return Err(SpanError::at(input, "a character"));
     };
     advance(input);
@@ -569,7 +598,7 @@ fn literal_lit(literal: &Literal) -> Option<Lit> {
             suffix: SharedStr::Owned(suffix.to_owned()),
         }));
     }
-    if let Some(value) = unquote_char(&TokenTree::from(literal.clone()).into()) {
+    if let Some(value) = unquote_char_text(&text) {
         return Some(Lit::Char {
             token: literal.clone(),
             value,
@@ -610,15 +639,21 @@ fn quoted_suffix(text: &str) -> &str {
 
 /// The suffix of a numeric literal, after its digits, fraction and exponent.
 fn numeric_suffix(text: &str) -> &str {
-    let (radix, rest, offset) = match text.get(..2) {
-        Some("0x") => (16, &text[2..], 2),
-        Some("0o") => (8, &text[2..], 2),
-        Some("0b") => (2, &text[2..], 2),
-        _ => (10, text, 0),
+    let prefix = text.as_bytes();
+    let (radix, rest, offset) = if prefix.starts_with(b"0x") {
+        (16, &text[2..], 2)
+    } else if prefix.starts_with(b"0o") {
+        (8, &text[2..], 2)
+    } else if prefix.starts_with(b"0b") {
+        (2, &text[2..], 2)
+    } else {
+        (10, text, 0)
     };
     let bytes = rest.as_bytes();
     let mut end = 0;
-    while end < bytes.len() && (bytes[end] == b'_' || (bytes[end] as char).is_digit(radix)) {
+    while end < bytes.len()
+        && (bytes[end] == b'_' || crate::lit::digit(bytes[end], radix).is_some())
+    {
         end += 1;
     }
     if radix == 10 {

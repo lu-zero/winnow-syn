@@ -6,10 +6,10 @@
 //! sibling modules: `expr_ops` owns postfix/operator/aggregate forms and
 //! `expr_control` owns blocks, closures and control flow.
 
-use crate::tokens::{advance, advance_tokens};
 pub use crate::lit::unquote;
 pub use crate::member::{Index, Member};
 use crate::path::{GenericArgs, Path};
+use crate::tokens::{advance, advance_tokens};
 use crate::ty::Type;
 use crate::*;
 

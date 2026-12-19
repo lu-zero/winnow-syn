@@ -11,9 +11,9 @@
 //! with its span, which is what a derive needs when several attributes are
 //! wrong at once.
 
-use crate::tokens::{advance, advance_tokens};
 use crate::attrs::{foreign_attribute, Attribute};
 use crate::generics::Generics;
+use crate::tokens::{advance, advance_tokens};
 use crate::ty::{ty_tokens, Type};
 use crate::*;
 use quote::ToTokens;

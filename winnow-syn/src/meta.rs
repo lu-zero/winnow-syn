@@ -6,13 +6,13 @@
 //! attributes and a nested-meta AST with expression values.  Every node keeps
 //! its original tokens so codegen can emit them verbatim.
 
-use crate::tokens::advance;
 use crate::attrs::raw_until_comma_closure;
 pub use crate::attrs::{
     attr_path, AttrPath, AttrStyle, MetaItem, MetaKind, MetaValue, MetaValueKind,
 };
 use crate::grammar::unquote_char;
 use crate::lit::unquote;
+use crate::tokens::advance;
 use crate::*;
 use proc_macro2::{Punct, Spacing};
 
