@@ -1,6 +1,7 @@
 //! WP4 — blocks, closures and control-flow expressions.
 //! Owned by the expression agent; declared from `super::expr`.
 
+use crate::tokens::{advance, advance_tokens};
 use super::*;
 
 /// Typed view of raw pattern tokens recorded in the expression AST.  A leading
@@ -101,7 +102,7 @@ pub(crate) fn parse_control_tokens(input: &mut Tokens<'_>) -> Result<Option<Expr
         Some(TokenTree::Ident(i)) if i == "continue" => parse_continue(input)?,
         Some(TokenTree::Ident(i)) if i == "unsafe" => {
             let span = input[0].span();
-            input.next_token();
+            advance(input);
             Expr::Unsafe {
                 span,
                 expr: Box::new(Expr::Block(parse_block_tokens(input)?)),
@@ -113,7 +114,7 @@ pub(crate) fn parse_control_tokens(input: &mut Tokens<'_>) -> Result<Option<Expr
                 && matches!(input.get(1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace) =>
         {
             let span = input[0].span();
-            input.next_token();
+            advance(input);
             Expr::TryBlock {
                 span,
                 expr: Box::new(Expr::Block(parse_block_tokens(input)?)),
@@ -160,7 +161,7 @@ fn parse_label(input: &mut Tokens<'_>) -> Result<Label> {
     if !matches!(input.first(), Some(tt) if is_punct(tt, '\'')) {
         return Err(SpanError::at(input, "label"));
     }
-    input.next_token();
+    advance(input);
     let name = crate::tokens::ident(input)?.clone();
     let colon =
         eat_punct_tokens(input, ':').ok_or_else(|| SpanError::at(input, "`:` after label"))?;
@@ -190,7 +191,7 @@ fn parse_cond(input: &mut Tokens<'_>, mode: expr_ops::Mode) -> Result<Cond> {
     let mut parts = vec![cond_part(input, element_bp, mode)?];
     let mut ands = Vec::new();
     while let Some((BinOp::AndAnd, span, len)) = expr_ops::peek_binary_tokens(input) {
-        input.next_slice(len);
+        advance_tokens(input, len);
         ands.push(span);
         parts.push(cond_part(input, element_bp, mode)?);
     }
@@ -367,7 +368,7 @@ fn parse_match(input: &mut Tokens<'_>) -> Result<Expr> {
             .find(|&n| is_punct(&all[n], '=') && is_punct(&all[n + 1], '>'))
             .ok_or_else(|| SpanError::at(all, "`=>` in match arm"))?;
         let arm_span = all[0].span();
-        rest.next_slice(arrow + 2);
+        advance_tokens(&mut rest, arrow + 2);
         let (body, block_like) = expr_ops::stmt_expr_tokens(&mut rest)?;
         let comma = eat_punct_tokens(&mut rest, ',');
         if comma.is_none() && !block_like && !rest.is_empty() {
@@ -448,7 +449,7 @@ fn parse_loop_kw(input: &mut Tokens<'_>, label: Option<Label>) -> Result<Expr> {
                 break;
             }
             pat.extend(std::iter::once(tt.clone()));
-            input.next_token();
+            advance(input);
         }
         if eat_keyword_tokens(input, "in").is_none() {
             return Err(SpanError::at(input, "`in` in `for` loop"));
@@ -483,7 +484,7 @@ fn parse_return(input: &mut Tokens<'_>) -> Result<Expr> {
 fn parse_break(input: &mut Tokens<'_>) -> Result<Expr> {
     let span = eat_keyword_tokens(input, "break").unwrap();
     let label = peek_label_name(input).map(|(name, len)| {
-        input.next_slice(len);
+        advance_tokens(input, len);
         name
     });
     Ok(Expr::Break {
@@ -496,7 +497,7 @@ fn parse_break(input: &mut Tokens<'_>) -> Result<Expr> {
 fn parse_continue(input: &mut Tokens<'_>) -> Result<Expr> {
     let span = eat_keyword_tokens(input, "continue").unwrap();
     let label = peek_label_name(input).map(|(name, len)| {
-        input.next_slice(len);
+        advance_tokens(input, len);
         name
     });
     Ok(Expr::Continue { span, label })
@@ -523,7 +524,7 @@ fn binder_follows(input: &[TokenTree]) -> bool {
 
 fn binder_closure(input: &mut Tokens<'_>) -> Result<Expr> {
     let span = input[0].span();
-    input.next_token();
+    advance(input);
     let lifetimes = crate::ty::for_lifetimes_tokens(input)?;
     let async_span = eat_keyword_tokens(input, "async");
     let move_span = eat_keyword_tokens(input, "move");
@@ -626,7 +627,7 @@ pub(crate) fn parse_block_recovering_tokens(input: &mut Tokens<'_>) -> Result<Re
                     span: first_span,
                     error,
                 });
-                rest.next_slice(len);
+                advance_tokens(&mut rest, len);
             }
         }
     }
@@ -652,7 +653,7 @@ fn stmt(input: &mut Tokens<'_>) -> Result<Stmt> {
     let span = input[0].span();
     if let Some(len) = item_len(input) {
         let tokens = input.peek_finish()[..len].iter().cloned().collect();
-        input.next_slice(len);
+        advance_tokens(input, len);
         return Ok(Stmt {
             attrs: Vec::new(),
             kind: StmtKind::Item(tokens),
@@ -747,7 +748,7 @@ fn pattern(input: &mut Tokens<'_>, top_alt: bool) -> Result<TokenStream> {
             }
             n += 1;
         }
-        input.next_slice(n);
+        advance_tokens(input, n);
     }
     if input.len() == start.len() {
         return Err(SpanError::at(input, "pattern"));

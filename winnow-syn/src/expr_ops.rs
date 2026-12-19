@@ -1,6 +1,7 @@
 //! WP4 — postfix forms, operators, casts, ranges and aggregate literals.
 //! Owned by the expression agent; declared from `super::expr`.
 
+use crate::tokens::{advance, advance_tokens};
 use super::*;
 
 /// Binding power of each binary operator.  Higher binds tighter; assignment
@@ -159,7 +160,7 @@ pub(crate) fn expr_prec_tokens(input: &mut Tokens<'_>, min_bp: u8, mode: Mode) -
     // Leading `..x` / `..=x`.
     if RANGE_BP >= min_bp {
         if let Some((op, span, len)) = peek_range(input) {
-            input.next_slice(len);
+            advance_tokens(input, len);
             let end = if !range_ends(input, mode) {
                 Some(Box::new(expr_prec_tokens(input, RANGE_RHS_BP, mode)?))
             } else {
@@ -224,7 +225,7 @@ pub(crate) fn operators_tokens(
     loop {
         if RANGE_BP >= min_bp {
             if let Some((op, span, len)) = peek_range(input) {
-                input.next_slice(len);
+                advance_tokens(input, len);
                 let end = if !range_ends(input, mode) {
                     Some(Box::new(expr_prec_tokens(input, RANGE_RHS_BP, mode)?))
                 } else {
@@ -247,7 +248,7 @@ pub(crate) fn operators_tokens(
         if bp < min_bp {
             break;
         }
-        input.next_slice(len);
+        advance_tokens(input, len);
         // Assignment is right-associative (and chained assignment is a
         // diagnostic in rustc); the remaining binary operators are left-assoc.
         let rhs = expr_prec_tokens(input, if op.is_assign() { bp } else { bp + 1 }, mode)?;
@@ -301,7 +302,7 @@ fn parse_prefix_unary(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         Some(TokenTree::Punct(p)) if p.as_char() == '-' || p.as_char() == '!' => {
             let op = p.as_char();
             let span = p.span();
-            input.next_token();
+            advance(input);
             Ok(Expr::Unary {
                 op,
                 span,
@@ -310,7 +311,7 @@ fn parse_prefix_unary(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '*' => {
             let span = p.span();
-            input.next_token();
+            advance(input);
             Ok(Expr::Unary {
                 op: '*',
                 span,
@@ -319,12 +320,12 @@ fn parse_prefix_unary(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
             let span = p.span();
-            input.next_token();
+            advance(input);
             let raw = matches!(input.first(), Some(tt) if is_ident(tt, "raw"))
                 && matches!(input.get(1), Some(tt) if is_ident(tt, "const") || is_ident(tt, "mut"));
             if raw {
                 let mutable = is_ident(&input[1], "mut");
-                input.next_slice(2);
+                advance_tokens(input, 2);
                 return Ok(Expr::RawAddr {
                     span,
                     mutable,
@@ -452,7 +453,7 @@ fn parse_postfix(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         if let Some(dot) = eat_punct_tokens(input, '.') {
             if matches!(input.first(), Some(tt) if is_ident(tt, "await")) {
                 let span = input[0].span();
-                input.next_token();
+                advance(input);
                 expr = Expr::Await {
                     expr: Box::new(expr),
                     span,
@@ -462,7 +463,7 @@ fn parse_postfix(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
             let member = match input.first() {
                 Some(TokenTree::Ident(i)) => {
                     let name = i.clone();
-                    input.next_token();
+                    advance(input);
                     let turbofish = crate::path::turbofish_tokens(input)?;
                     if matches!(
                         input.first(),
@@ -488,7 +489,7 @@ fn parse_postfix(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
                 }
                 Some(TokenTree::Literal(l)) => {
                     let (text, span) = (l.to_string(), l.span());
-                    input.next_token();
+                    advance(input);
                     // `t.0.1` is lexed with one float literal, `0.1`.
                     if let Some((outer, inner)) = text.split_once('.') {
                         expr = Expr::Field {
@@ -528,7 +529,7 @@ fn tuple_index(text: &str, span: Span) -> Result<Member> {
 pub(crate) fn field_member_tokens(input: &mut Tokens<'_>) -> Result<Member> {
     if let Some(TokenTree::Literal(lit)) = input.peek_token() {
         let member = tuple_index(&lit.to_string(), lit.span())?;
-        input.next_token();
+        advance(input);
         return Ok(member);
     }
     crate::tokens::ident(input).map(|ident| Member::Named(ident.clone()))
@@ -544,7 +545,7 @@ fn parse_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         Some(TokenTree::Literal(_)) => literal_expr_tokens(input),
         Some(TokenTree::Ident(i)) if i == "true" || i == "false" => {
             let value = i == "true";
-            input.next_token();
+            advance(input);
             Ok(Expr::Lit(Lit::Bool(value)))
         }
         Some(TokenTree::Ident(i)) if i == "const" && input.get(1).is_some_and(is_brace_group) => {
@@ -575,7 +576,7 @@ fn parse_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
             if i == "builtin" && matches!(input.get(1), Some(tt) if is_punct(tt, '#')) =>
         {
             let mut rest = input.clone();
-            rest.next_slice(2);
+            advance_tokens(&mut rest, 2);
             if can_start_expr(&rest) {
                 Err(SpanError::unsupported(
                     i.span(),
@@ -587,7 +588,7 @@ fn parse_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
         }
         Some(TokenTree::Ident(i)) if i == "_" => {
             let span = i.span();
-            input.next_token();
+            advance(input);
             Ok(Expr::Infer { span })
         }
         Some(TokenTree::Ident(_)) => path_atom(input, mode),
@@ -624,12 +625,12 @@ fn path_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
     {
         *input = probe;
         let bang = input[0].span();
-        input.next_token();
+        advance(input);
         let Some(TokenTree::Group(group)) = input.first() else {
             return Err(SpanError::at(input, "macro arguments"));
         };
         let (delimiter, args) = (group.delimiter(), group.stream());
-        input.next_token();
+        advance(input);
         Ok(Expr::Macro {
             path,
             bang,

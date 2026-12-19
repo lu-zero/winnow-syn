@@ -5,6 +5,7 @@
 
 pub use crate::const_arg::ConstArg;
 use crate::path::{GenericArg, Path};
+use crate::tokens::{advance, advance_tokens};
 use crate::*;
 
 /// A type.  Lifetimes are stored without their `'`.
@@ -368,7 +369,7 @@ fn lifetime_tokens(input: &mut Tokens<'_>) -> Result<Ident> {
     if !matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '\'') {
         return Err(SpanError::at(input, "lifetime"));
     }
-    input.next_token();
+    advance(input);
     crate::tokens::ident(input).cloned()
 }
 
@@ -396,7 +397,7 @@ fn comma_separated_types_tokens(input: &mut Tokens<'_>) -> Result<Vec<Type>> {
     loop {
         // Empty entries between commas are skipped, as the split left them.
         while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
-            input.next_token();
+            advance(input);
         }
         if input.is_empty() {
             break;
@@ -406,7 +407,7 @@ fn comma_separated_types_tokens(input: &mut Tokens<'_>) -> Result<Vec<Type>> {
             if !matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
                 return Err(SpanError::at(&*input, "`,`"));
             }
-            input.next_token();
+            advance(input);
         }
     }
     Ok(out)
@@ -419,7 +420,7 @@ fn bare_fn_params_tokens(input: &mut Tokens<'_>) -> Result<(Vec<BareFnArg>, bool
     loop {
         // Empty entries between commas are skipped, as the split left them.
         while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
-            input.next_token();
+            advance(input);
         }
         if input.is_empty() {
             break;
@@ -450,7 +451,7 @@ fn bare_fn_params_tokens(input: &mut Tokens<'_>) -> Result<(Vec<BareFnArg>, bool
         } else if matches!((input.first(), input.get(1), input.get(2)), (Some(a), Some(b), Some(c)) if is_punct(a, '.') && is_punct(b, '.') && is_punct(c, '.'))
             && !matches!(input.get(3), Some(tt) if !is_punct(tt, ','))
         {
-            input.next_slice(3);
+            advance_tokens(input, 3);
             variadic = true;
         } else {
             let ty = ty_tokens(input)?;
@@ -464,7 +465,7 @@ fn bare_fn_params_tokens(input: &mut Tokens<'_>) -> Result<(Vec<BareFnArg>, bool
             });
         }
         if !input.is_empty() {
-            input.next_token();
+            advance(input);
         }
     }
     Ok((out, variadic))
@@ -474,15 +475,15 @@ fn bare_fn_params_tokens(input: &mut Tokens<'_>) -> Result<(Vec<BareFnArg>, bool
 fn bare_fn_tokens(input: &mut Tokens<'_>) -> Result<Type> {
     let unsafety = input.first().is_some_and(|tt| is_kw(tt, "unsafe"));
     if unsafety {
-        input.next_token();
+        advance(input);
     }
     let mut abi = None;
     if let Some(tt) = input.first().filter(|tt| is_kw(tt, "extern")) {
         let span = tt.span();
-        input.next_token();
+        advance(input);
         let name = match input.peek_token() {
             Some(TokenTree::Literal(lit)) => {
-                input.next_token();
+                advance(input);
                 Some(lit.clone())
             }
             _ => None,
@@ -504,7 +505,7 @@ fn bare_fn_tokens(input: &mut Tokens<'_>) -> Result<Type> {
 /// An optional `-> T`.
 pub(crate) fn return_type_tokens(input: &mut Tokens<'_>) -> Result<Option<Box<Type>>> {
     if input.len() >= 2 && is_punct(&input[0], '-') && is_punct(&input[1], '>') {
-        input.next_slice(2);
+        advance_tokens(input, 2);
         Ok(Some(Box::new(ty_no_plus_tokens(input)?)))
     } else {
         Ok(None)
@@ -546,10 +547,10 @@ fn array_len_from_slice(parts: &[TokenTree]) -> Result<ArrayLen> {
         if let Ok(path) = crate::path::expr_path_tokens(&mut input) {
             if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '!') {
                 let bang = input[0].span();
-                input.next_token();
+                advance(&mut input);
                 if let Some(TokenTree::Group(g)) = input.peek_token() {
                     let args = g.stream();
-                    input.next_token();
+                    advance(&mut input);
                     if input.is_empty() {
                         return Ok(ArrayLen::Macro { path, bang, args });
                     }
@@ -597,7 +598,7 @@ fn one_bound_tokens(input: &mut Tokens<'_>) -> Result<Type> {
         return Ok(Type::Lifetime(lifetime_tokens(input)?));
     }
     if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '?') {
-        input.next_token();
+        advance(input);
         return Ok(Type::Maybe(Box::new(ty_no_plus_tokens(input)?)));
     }
     ty_no_plus_tokens(input)
@@ -634,7 +635,7 @@ fn starts_bound(input: &[TokenTree]) -> bool {
 fn more_bounds_tokens(input: &mut Tokens<'_>, first: Type) -> Result<Vec<Type>> {
     let mut out = vec![first];
     while matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '+') {
-        input.next_token();
+        advance(input);
         // A trailing `+` is legal wherever the list can end: `trait A: Copy + {}`.
         if !starts_bound(input) {
             break;
@@ -708,7 +709,7 @@ impl ForLifetime {
 
 /// Parse `for<'a, 'b> T` in type position.
 fn for_type_tokens(input: &mut Tokens<'_>) -> Result<Type> {
-    input.next_token(); // `for`
+    advance(input); // `for`
     Ok(Type::Forall {
         lifetimes: for_lifetimes_tokens(input)?,
         inner: Box::new(ty_no_plus_tokens(input)?),
@@ -725,7 +726,7 @@ fn path_or_macro_type_tokens(input: &mut Tokens<'_>) -> Result<Type> {
             return Err(SpanError::at(input, "`Self`"));
         };
         let ident = ident.clone();
-        input.next_token();
+        advance(input);
         return Ok(Type::SelfType(ident));
     }
     let path = crate::path::path_tokens(input)?;
@@ -734,12 +735,12 @@ fn path_or_macro_type_tokens(input: &mut Tokens<'_>) -> Result<Type> {
         && matches!(input.get(1), Some(TokenTree::Group(_)))
     {
         let bang = input[0].span();
-        input.next_token();
+        advance(input);
         let Some(TokenTree::Group(group)) = input.peek_token() else {
             return Err(SpanError::at(input, "macro arguments"));
         };
         let (delimiter, args) = (group.delimiter(), group.stream());
-        input.next_token();
+        advance(input);
         Ok(Type::Macro {
             path,
             bang,
@@ -783,14 +784,14 @@ pub(crate) fn ty_tokens(input: &mut Tokens<'_>) -> Result<Type> {
 pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
     match input.first() {
         Some(TokenTree::Punct(p)) if p.as_char() == '&' => {
-            input.next_token();
+            advance(input);
             let lt = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '\'') {
                 Some(lifetime_tokens(input)?)
             } else {
                 None
             };
             let mutable = if matches!(input.first(), Some(TokenTree::Ident(i)) if i == "mut") {
-                input.next_token();
+                advance(input);
                 true
             } else {
                 false
@@ -802,14 +803,14 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
             })
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '*' => {
-            input.next_token();
+            advance(input);
             let mutable = match input.first() {
                 Some(tt) if is_kw(tt, "mut") => {
-                    input.next_token();
+                    advance(input);
                     true
                 }
                 Some(tt) if is_kw(tt, "const") => {
-                    input.next_token();
+                    advance(input);
                     false
                 }
                 _ => return Err(SpanError::at(input, "`const` or `mut` after `*`")),
@@ -845,11 +846,11 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
                 group_with_tokens(Delimiter::Bracket, |input: &mut Tokens<'_>| {
                     let elem = ty_tokens(input)?;
                     if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ';') {
-                        input.next_token();
+                        advance(input);
                         let rest = input.peek_finish();
                         let mut len = TokenStream::new();
                         len.extend(rest.iter().cloned());
-                        input.next_slice(rest.len());
+                        advance_tokens(input, rest.len());
                         Ok((elem, Some(len)))
                     } else {
                         Ok((elem, None))
@@ -865,18 +866,18 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '!' => {
             let span = p.span();
-            input.next_token();
+            advance(input);
             Ok(Type::Never(span))
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '_' => {
             let span = p.span();
-            input.next_token();
+            advance(input);
             Ok(Type::Infer(span))
         }
         // proc-macro2 lexes `_` as an identifier.
         Some(TokenTree::Ident(i)) if i == "_" => {
             let span = i.span();
-            input.next_token();
+            advance(input);
             Ok(Type::Infer(span))
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '<' => {
@@ -886,7 +887,7 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
             if i == "use"
                 && matches!(input.get(1), Some(TokenTree::Punct(p)) if p.as_char() == '<') =>
         {
-            input.next_token();
+            advance(input);
             Ok(Type::PreciseCapture(
                 crate::path::angle_generic_args_tokens(input)?,
             ))
@@ -900,7 +901,7 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
         }
         Some(TokenTree::Ident(i)) if i == "dyn" || i == "impl" => {
             let is_dyn = i == "dyn";
-            input.next_token();
+            advance(input);
             let list = bounds_tokens(input)?;
             Ok(if is_dyn {
                 Type::TraitObject {

@@ -4,6 +4,7 @@
 //! groups, and parsers for identifiers and literals.  The attribute and meta
 //! types are in the `attrs` module.
 
+use crate::tokens::advance;
 use proc_macro2::{Ident, Literal, Spacing, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use winnow::combinator::{cut_err, preceded};
@@ -197,7 +198,7 @@ pub fn lit_str_token(input: &mut Tokens<'_>) -> Result<LitStr> {
         suffix: SharedStr::Owned(suffix.to_owned()),
         span: literal.span(),
     };
-    input.next_token();
+    advance(input);
     Ok(lit)
 }
 
@@ -226,7 +227,7 @@ pub fn any_ident(input: &mut Tokens<'_>) -> Result<Ident> {
         return Err(SpanError::at(input, "an identifier"));
     };
     let ident = ident.clone();
-    input.next_token();
+    advance(input);
     Ok(ident)
 }
 
@@ -239,7 +240,7 @@ pub fn ident(input: &mut Tokens<'_>) -> Result<Ident> {
         return Err(SpanError::at(input, "an identifier"));
     }
     let ident = ident.clone();
-    input.next_token();
+    advance(input);
     Ok(ident)
 }
 
@@ -263,7 +264,7 @@ pub fn lit_bool(input: &mut Tokens<'_>) -> Result<bool> {
         Some(TokenTree::Ident(word)) if crate::ident_is(word, "false") => false,
         _ => return Err(SpanError::at(input, "`true` or `false`")),
     };
-    input.next_token();
+    advance(input);
     Ok(value)
 }
 
@@ -318,7 +319,7 @@ pub fn lit_int(input: &mut Tokens<'_>) -> Result<LitInt> {
         digits: digits.into(),
         suffix: SharedStr::Owned(suffix.to_owned()),
     };
-    input.next_token();
+    advance(input);
     Ok(lit)
 }
 
@@ -448,7 +449,7 @@ pub fn lit_char(input: &mut Tokens<'_>) -> Result<char> {
     let Some(ch) = unquote_char(&TokenTree::from(literal.clone()).into()) else {
         return Err(SpanError::at(input, "a character"));
     };
-    input.next_token();
+    advance(input);
     Ok(ch)
 }
 
@@ -555,7 +556,7 @@ pub fn lit(input: &mut Tokens<'_>) -> Result<Lit> {
         },
         _ => return Err(SpanError::at(input, "a literal")),
     };
-    input.next_token();
+    advance(input);
     Ok(lit)
 }
 

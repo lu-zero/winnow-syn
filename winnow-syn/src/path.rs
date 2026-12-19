@@ -4,6 +4,7 @@
 //! [`parse_path`] reads a whole stream and [`path()`] one path in type position, where
 //! `Vec<u8>` has arguments.  In an expression or a pattern only `Vec::<u8>` does.
 
+use crate::tokens::{advance, advance_tokens};
 use crate::ty::{bounds_after_colon_tokens, ty_tokens, Type};
 use crate::*;
 
@@ -281,12 +282,12 @@ fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> 
         Some(tt) if is_punct(tt, '<') => tt.span(),
         _ => return Err(SpanError::at(input, "`<`")),
     };
-    input.next_token();
+    advance(input);
     let mut args = Vec::new();
     loop {
         match input.first() {
             Some(tt) if is_punct(tt, '>') => {
-                input.next_token();
+                advance(input);
                 break;
             }
             Some(tt) if is_punct(tt, ',') => {
@@ -298,7 +299,7 @@ fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> 
         args.push(generic_arg_tokens(input, true)?);
         match input.first() {
             Some(tt) if is_punct(tt, ',') => {
-                input.next_token();
+                advance(input);
             }
             Some(tt) if is_punct(tt, '>') => {}
             None => return Err(SpanError::at(input, "`>`")),
@@ -324,7 +325,7 @@ pub(crate) fn turbofish_tokens(input: &mut Tokens<'_>) -> Result<GenericArgs> {
     if at_double_colon(input)
         && matches!(input.get(2), Some(TokenTree::Punct(p)) if p.as_char() == '<')
     {
-        input.next_slice(2);
+        advance_tokens(input, 2);
         return generic_args(input, true);
     }
     Ok(GenericArgs::default())
@@ -336,7 +337,7 @@ fn generic_arg(part: &Tokens<'_>) -> Result<GenericArg> {
 
 fn generic_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Result<GenericArg> {
     if matches!(&**input, [TokenTree::Punct(q), TokenTree::Ident(_), ..] if q.as_char() == '\'') {
-        input.next_token();
+        advance(input);
         return Ok(GenericArg::Lifetime(crate::tokens::ident(input)?.clone()));
     }
     // proc-macro2 lexes `_` as an identifier.
@@ -407,7 +408,7 @@ fn assoc_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Result<Option<Gen
     if sep == '=' && ends_arg(&rest[1..], in_angle) {
         return Ok(None);
     }
-    input.next_token();
+    advance(input);
     let args = if at_angle(input) {
         generic_args(input, false)?
     } else {
@@ -416,7 +417,7 @@ fn assoc_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Result<Option<Gen
     match input.first() {
         Some(TokenTree::Punct(eq)) if eq.as_char() == '=' => {
             let eq_span = eq.span();
-            input.next_token();
+            advance(input);
             Ok(Some(GenericArg::Binding(Binding {
                 ident,
                 args,
@@ -426,7 +427,7 @@ fn assoc_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Result<Option<Gen
         }
         // `Item::A` is a path.
         Some(TokenTree::Punct(colon)) if colon.as_char() == ':' => {
-            input.next_token();
+            advance(input);
             Ok(Some(GenericArg::Bound(AssocBound {
                 ident,
                 args,
@@ -449,7 +450,7 @@ fn const_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Option<ConstArg> 
                 tokens: g.stream(),
                 span: g.span(),
             };
-            input.next_token();
+            advance(input);
             Some(arg)
         }
         [TokenTree::Literal(l), rest @ ..] => {
@@ -457,7 +458,7 @@ fn const_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Option<ConstArg> 
                 return None;
             }
             let arg = ConstArg::Lit(l.clone());
-            input.next_token();
+            advance(input);
             Some(arg)
         }
         [TokenTree::Ident(i), rest @ ..] if i == "true" || i == "false" => {
@@ -468,7 +469,7 @@ fn const_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Option<ConstArg> 
                 tokens: std::iter::once(TokenTree::Ident(i.clone())).collect(),
                 span: i.span(),
             };
-            input.next_token();
+            advance(input);
             Some(arg)
         }
         [TokenTree::Punct(p), TokenTree::Literal(_), rest @ ..] if p.as_char() == '-' => {
@@ -479,7 +480,7 @@ fn const_arg_tokens(input: &mut Tokens<'_>, in_angle: bool) -> Option<ConstArg> 
                 tokens: tokens[..2].iter().cloned().collect(),
                 span: p.span(),
             };
-            input.next_slice(2);
+            advance_tokens(input, 2);
             Some(arg)
         }
         _ => None,
@@ -504,7 +505,7 @@ fn segment(input: &mut Tokens<'_>, expr: bool) -> Result<PathSegment> {
     let turbofish = at_double_colon(input)
         && matches!(input.get(2), Some(TokenTree::Punct(p)) if p.as_char() == '<');
     let args = if turbofish {
-        input.next_slice(2);
+        advance_tokens(input, 2);
         generic_args(input, true)?
     } else if !expr && at_angle(input) {
         generic_args(input, false)?
@@ -517,7 +518,7 @@ fn segment(input: &mut Tokens<'_>, expr: bool) -> Result<PathSegment> {
 fn segments(input: &mut Tokens<'_>, expr: bool) -> Result<Vec<PathSegment>> {
     let mut out = vec![segment(input, expr)?];
     while at_double_colon(input) && matches!(input.get(2), Some(TokenTree::Ident(_))) {
-        input.next_slice(2);
+        advance_tokens(input, 2);
         out.push(segment(input, expr)?);
     }
     Ok(out)
@@ -541,7 +542,7 @@ fn qself(input: &mut Tokens<'_>) -> Result<QSelf> {
     if !at_double_colon(input) {
         return Err(SpanError::at(input, "`::` after a qualified path"));
     }
-    input.next_slice(2);
+    advance_tokens(input, 2);
     Ok(QSelf {
         ty: Box::new(qself_ty),
         trait_,
@@ -560,7 +561,7 @@ fn path_with(input: &mut Tokens<'_>, expr: bool) -> Result<Path> {
     }
     let leading_colon = at_double_colon(input);
     if leading_colon {
-        input.next_slice(2);
+        advance_tokens(input, 2);
     }
     Ok(Path {
         leading_colon,

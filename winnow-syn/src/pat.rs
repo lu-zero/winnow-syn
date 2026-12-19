@@ -11,6 +11,7 @@
 //! representation is intentionally small so it can be swapped for the shared
 //! path type later without changing the rest of this module.
 
+use crate::tokens::{advance, advance_tokens};
 use crate::*;
 
 // Pattern paths reuse the shared path grammar; the full path AST (qualified
@@ -36,7 +37,7 @@ fn peek_puncts(input: &Tokens<'_>, cs: &[char]) -> bool {
 fn eat_punct(input: &mut Tokens<'_>, c: char) -> Option<Span> {
     if peek_punct(input, c) {
         let span = input[0].span();
-        input.next_token();
+        advance(input);
         Some(span)
     } else {
         None
@@ -67,7 +68,7 @@ fn raw_until_pat_boundary(input: &mut Tokens<'_>) -> TokenStream {
             break;
         }
         out.extend(std::iter::once(tt.clone()));
-        input.next_token();
+        advance(input);
     }
     out
 }
@@ -82,7 +83,7 @@ fn raw_until_arm(input: &mut Tokens<'_>) -> TokenStream {
             break;
         }
         out.extend(std::iter::once(tt.clone()));
-        input.next_token();
+        advance(input);
     }
     out
 }
@@ -91,7 +92,7 @@ fn take_group(input: &mut Tokens<'_>, delim: Delimiter) -> Result<Vec<TokenTree>
     match input.peek_token() {
         Some(TokenTree::Group(g)) if g.delimiter() == delim => {
             let toks: Vec<TokenTree> = g.stream().into_iter().collect();
-            input.next_token();
+            advance(input);
             Ok(toks)
         }
         _ => Err(err(input, "delimited group")),
@@ -102,7 +103,7 @@ fn take_any_group(input: &mut Tokens<'_>) -> Result<(Delimiter, TokenStream)> {
     match input.peek_token() {
         Some(TokenTree::Group(g)) => {
             let group = (g.delimiter(), g.stream());
-            input.next_token();
+            advance(input);
             Ok(group)
         }
         _ => Err(err(input, "macro arguments")),
@@ -495,11 +496,11 @@ fn pat_with(
 ) -> Result<Pat> {
     let leading = peek_punct(input, '|').then(|| first_span(input));
     if leading.is_some() {
-        input.next_token();
+        advance(input);
     }
     let mut cases = vec![alt(input)?];
     while peek_punct(input, '|') {
-        input.next_token();
+        advance(input);
         cases.push(alt(input)?);
     }
     if leading.is_none() && cases.len() == 1 {
@@ -527,7 +528,7 @@ fn pat_with_guard_tokens(input: &mut Tokens<'_>) -> Result<PatWithGuard> {
     let pattern = pat_tokens(input)?;
     let guard = if peek_ident(input, "if") {
         let if_span = first_span(input);
-        input.next_token();
+        advance(input);
         let expr = raw_until_arm(input);
         Some(Guard {
             if_span,
@@ -579,7 +580,7 @@ fn maybe_type(input: &mut Tokens<'_>, pattern: Pat) -> Result<Pat> {
     if matches!(input.get(1), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
         return Ok(pattern);
     }
-    input.next_token();
+    advance(input);
     let ty = crate::ty::ty_tokens(input)?;
     let span = pattern.span;
     Ok(Pat {
@@ -597,7 +598,7 @@ fn pat_no_top_alt(input: &mut Tokens<'_>) -> Result<Pat> {
     match input.peek_token() {
         None => Err(err(input, "pattern")),
         Some(TokenTree::Ident(i)) if i == "_" => {
-            input.next_token();
+            advance(input);
             Ok(Pat {
                 kind: PatKind::Wildcard,
                 span,
@@ -605,7 +606,7 @@ fn pat_no_top_alt(input: &mut Tokens<'_>) -> Result<Pat> {
         }
         Some(TokenTree::Ident(i)) if i == "true" || i == "false" => {
             let value = i == "true";
-            input.next_token();
+            advance(input);
             Ok(Pat {
                 kind: PatKind::Lit(PatLit::Bool(value)),
                 span,
@@ -622,7 +623,7 @@ fn pat_no_top_alt(input: &mut Tokens<'_>) -> Result<Pat> {
         Some(TokenTree::Punct(p)) if p.as_char() == '.' => {
             if peek_puncts(input, &['.', '.', '=']) {
                 let dots_span = span;
-                input.next_slice(3);
+                advance_tokens(input, 3);
                 let end = range_bound(input)?;
                 Ok(Pat {
                     kind: PatKind::Range(RangePat {
@@ -635,7 +636,7 @@ fn pat_no_top_alt(input: &mut Tokens<'_>) -> Result<Pat> {
                     span,
                 })
             } else if peek_puncts(input, &['.', '.']) {
-                input.next_slice(2);
+                advance_tokens(input, 2);
                 if !range_end_follows(input) {
                     return Ok(Pat {
                         kind: PatKind::Rest,
@@ -726,14 +727,14 @@ fn binding_pat(input: &mut Tokens<'_>) -> Result<Pat> {
     let span = first_span(input);
     let ref_span = if peek_ident(input, "ref") {
         let s = first_span(input);
-        input.next_token();
+        advance(input);
         Some(s)
     } else {
         None
     };
     let mut_span = if peek_ident(input, "mut") {
         let s = first_span(input);
-        input.next_token();
+        advance(input);
         Some(s)
     } else {
         None
@@ -785,11 +786,11 @@ fn ref_pat(input: &mut Tokens<'_>) -> Result<Pat> {
             amp_span = first_span(input);
         }
         amp_count += 1;
-        input.next_token();
+        advance(input);
     }
     let mut_span = if peek_ident(input, "mut") {
         let s = first_span(input);
-        input.next_token();
+        advance(input);
         Some(s)
     } else {
         None
@@ -833,7 +834,7 @@ fn path_like_pat(input: &mut Tokens<'_>) -> Result<Pat> {
     };
     if peek_punct(input, '!') {
         let bang = first_span(input);
-        input.next_token();
+        advance(input);
         let (delimiter, args) = match take_any_group(input) {
             Ok(a) => a,
             Err(e) => {
@@ -998,14 +999,14 @@ fn field_kind(input: &mut Tokens<'_>) -> Result<FieldPatKind> {
     let span = first_span(input);
     let ref_span = if peek_ident(input, "ref") {
         let s = first_span(input);
-        input.next_token();
+        advance(input);
         Some(s)
     } else {
         None
     };
     let mut_span = if peek_ident(input, "mut") {
         let s = first_span(input);
-        input.next_token();
+        advance(input);
         Some(s)
     } else {
         None
@@ -1076,7 +1077,7 @@ fn maybe_range(input: &mut Tokens<'_>, pattern: Pat) -> Result<Pat> {
         return Ok(pattern);
     };
     let dots_span = first_span(input);
-    input.next_slice(len);
+    advance_tokens(input, len);
     let span = pattern.span;
     let start = match pattern.kind {
         PatKind::Lit(_) | PatKind::Path(_) => pattern,
@@ -1115,7 +1116,7 @@ fn range_bound(input: &mut Tokens<'_>) -> Result<Pat> {
         Some(TokenTree::Ident(i)) if i == "true" || i == "false" => {
             let span = first_span(input);
             let value = i == "true";
-            input.next_token();
+            advance(input);
             Ok(Pat {
                 kind: PatKind::Lit(PatLit::Bool(value)),
                 span,

@@ -6,6 +6,7 @@
 //! attributes and a nested-meta AST with expression values.  Every node keeps
 //! its original tokens so codegen can emit them verbatim.
 
+use crate::tokens::advance;
 use crate::attrs::raw_until_comma_closure;
 pub use crate::attrs::{
     attr_path, AttrPath, AttrStyle, MetaItem, MetaKind, MetaValue, MetaValueKind,
@@ -575,7 +576,7 @@ fn nested_meta_list_recovering_tokens(input: &mut Tokens<'_>) -> RecoveredMeta {
     let mut out = RecoveredMeta::default();
     while !input.is_empty() {
         if first_is(input, ',') {
-            input.next_token();
+            advance(input);
             continue;
         }
         let start = input.clone();
@@ -586,7 +587,7 @@ fn nested_meta_list_recovering_tokens(input: &mut Tokens<'_>) -> RecoveredMeta {
                 *input = start;
                 let _ = crate::tokens::raw_until_comma(input);
                 if first_is(input, ',') {
-                    input.next_token();
+                    advance(input);
                 }
             }
         }
@@ -742,8 +743,8 @@ pub(crate) fn cfg_predicate_tokens(input: &mut Tokens<'_>) -> Result<CfgPredicat
             if keyword == "not" && predicates.len() != 1 {
                 return Err(SpanError::at(&inner, "one predicate in `not(...)`"));
             }
-            input.next_token();
-            input.next_token();
+            advance(input);
+            advance(input);
             let kind = match keyword.as_str() {
                 "all" => CfgPredicateKind::All(predicates),
                 "any" => CfgPredicateKind::Any(predicates),
@@ -771,7 +772,7 @@ pub(crate) fn cfg_predicate_tokens(input: &mut Tokens<'_>) -> Result<CfgPredicat
                 span,
             });
         }
-        input.next_token();
+        advance(input);
         return Ok(CfgPredicate {
             kind: CfgPredicateKind::Flag(key),
             raw: consumed_tokens(start, input.peek_finish()),
@@ -794,7 +795,7 @@ fn cfg_predicate_list_tokens(input: &mut Tokens<'_>) -> Result<Vec<CfgPredicate>
     let mut predicates = Vec::new();
     loop {
         while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
-            input.next_token();
+            advance(input);
         }
         if input.is_empty() {
             break;
@@ -804,7 +805,7 @@ fn cfg_predicate_list_tokens(input: &mut Tokens<'_>) -> Result<Vec<CfgPredicate>
             break;
         }
         if matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
-            input.next_token();
+            advance(input);
         } else {
             return Err(SpanError::at(input, "end of cfg predicate"));
         }

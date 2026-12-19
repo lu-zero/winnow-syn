@@ -145,6 +145,7 @@
 
 #![warn(missing_docs)]
 
+use crate::tokens::advance;
 pub use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, TokenTree};
 
 /// Owned-or-borrowed string storage for AST nodes.  Borrowed variants are
@@ -573,7 +574,7 @@ pub(crate) fn group_with_tokens<'t, O>(
 fn take_group(input: &mut Tokens<'_>, delim: Delimiter) -> Result<Vec<TokenTree>> {
     let group = match input.peek_token() {
         Some(TokenTree::Group(group)) if group.delimiter() == delim => {
-            input.next_token();
+            advance(input);
             group
         }
         _ => return Err(SpanError::at(input, "token")),

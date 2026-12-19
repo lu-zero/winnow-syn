@@ -6,6 +6,7 @@
 //! sibling modules: `expr_ops` owns postfix/operator/aggregate forms and
 //! `expr_control` owns blocks, closures and control flow.
 
+use crate::tokens::{advance, advance_tokens};
 pub use crate::lit::unquote;
 pub use crate::member::{Index, Member};
 use crate::path::{GenericArgs, Path};
@@ -694,7 +695,7 @@ pub(crate) fn eat_punct_tokens(input: &mut Tokens<'_>, c: char) -> Option<Span> 
         Some(tt) if is_punct(tt, c) => tt.span(),
         _ => return None,
     };
-    input.next_token();
+    advance(input);
     Some(span)
 }
 
@@ -717,7 +718,7 @@ pub(crate) fn eat_puncts_tokens(input: &mut Tokens<'_>, chars: &[char]) -> Optio
         }
     }
     let span = input[0].span();
-    input.next_slice(chars.len());
+    advance_tokens(input, chars.len());
     Some(span)
 }
 
@@ -727,7 +728,7 @@ pub(crate) fn eat_keyword_tokens(input: &mut Tokens<'_>, kw: &str) -> Option<Spa
         Some(tt) if is_ident(tt, kw) => tt.span(),
         _ => return None,
     };
-    input.next_token();
+    advance(input);
     Some(span)
 }
 
@@ -739,7 +740,7 @@ pub(crate) fn eat_group_tokens(
     let group: Group = match input.first() {
         Some(TokenTree::Group(group)) if group.delimiter() == delim => {
             let group = group.clone();
-            input.next_token();
+            advance(input);
             group
         }
         _ => return Err(SpanError::at(input, "token")),

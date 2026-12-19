@@ -4,6 +4,7 @@
 //! [`Bound`], which keeps `?Sized`, `for<'a>` and the bound's tokens as
 //! written, while the type, the default and the `where` clause are parsed too.
 
+use crate::tokens::{advance, advance_tokens};
 use crate::attrs::Attribute;
 use crate::ty::{ty_tokens, Type};
 use crate::*;
@@ -450,7 +451,7 @@ fn take_until(input: &mut Tokens<'_>, stops: &[char]) -> TokenStream {
                 && matches!(input.get(1), Some(TokenTree::Punct(next)) if next.as_char() == ':')
             {
                 out.extend([input[0].clone(), input[1].clone()]);
-                input.next_slice(2);
+                advance_tokens(input, 2);
                 continue;
             }
             if angles.depth == 0 && stops.contains(&c) {
@@ -459,7 +460,7 @@ fn take_until(input: &mut Tokens<'_>, stops: &[char]) -> TokenStream {
         }
         angles.step(tt);
         out.extend(std::iter::once(input[0].clone()));
-        input.next_token();
+        advance(input);
     }
     out
 }
@@ -532,7 +533,7 @@ fn parse_bound(input: &mut Tokens<'_>) -> Result<Bound> {
     }
     if is_punct(&input[0], '?') {
         let question = input[0].span();
-        input.next_token();
+        advance(input);
         let inner = parse_bound(input)?;
         return Ok(Bound::Maybe {
             question,
@@ -543,7 +544,7 @@ fn parse_bound(input: &mut Tokens<'_>) -> Result<Bound> {
         && matches!(input.get(1), Some(TokenTree::Punct(p)) if p.as_char() == '<')
     {
         let for_span = input[0].span();
-        input.next_token();
+        advance(input);
         let lifetimes = crate::ty::for_lifetimes_tokens(input)?;
         // The bound after `for<...>` ends where the next one starts, which is
         // where `parse_bound` stops too: no need to copy it out and re-parse.
@@ -561,7 +562,7 @@ fn parse_bound(input: &mut Tokens<'_>) -> Result<Bound> {
     }
     if input.len() >= 2 && is_punct(&input[0], '\'') && matches!(input[1], TokenTree::Ident(_)) {
         let lt = input[1].clone();
-        input.next_slice(2);
+        advance_tokens(input, 2);
         if let TokenTree::Ident(i) = lt {
             return Ok(Bound::Lifetime(i));
         }
@@ -586,7 +587,7 @@ fn bounds_tokens(input: &mut Tokens<'_>) -> Result<Vec<Bound>> {
     }
     let mut out = vec![parse_bound(input)?];
     while matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '+') {
-        input.next_token();
+        advance(input);
         if input.is_empty()
             || matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ',')
         {
@@ -610,17 +611,17 @@ fn parse_param(part: &Tokens<'_>) -> Result<GenericParam> {
         return Err(SpanError::at(whole, "generic parameter"));
     }
     if is_punct(&input[0], '\'') {
-        input.next_token();
+        advance(&mut input);
         let name = crate::tokens::ident(&mut input)?.clone();
         let mut bounds = Vec::new();
         if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
-            input.next_token();
+            advance(&mut input);
             while let Some(tt) = input.first() {
                 if is_punct(tt, '\'') {
-                    input.next_token();
+                    advance(&mut input);
                     bounds.push(Bound::Lifetime(crate::tokens::ident(&mut input)?.clone()));
                 } else if is_punct(tt, '+') {
-                    input.next_token();
+                    advance(&mut input);
                 } else {
                     break;
                 }
@@ -636,17 +637,17 @@ fn parse_param(part: &Tokens<'_>) -> Result<GenericParam> {
         });
     }
     if matches!(input.first(), Some(TokenTree::Ident(i)) if i == "const") {
-        input.next_token();
+        advance(&mut input);
         let name = crate::tokens::ident(&mut input)?.clone();
         if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
-            input.next_token();
+            advance(&mut input);
         }
         let ty = take_until(&mut input, &['=', ',', ':']);
         if ty.is_empty() {
             return Err(SpanError::at(whole, "const parameter type"));
         }
         let default = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=') {
-            input.next_token();
+            advance(&mut input);
             let value = take_until(&mut input, &[',']);
             if value.is_empty() {
                 return Err(SpanError::at(whole, "const parameter default"));
@@ -672,13 +673,13 @@ fn parse_param(part: &Tokens<'_>) -> Result<GenericParam> {
     }
     let name = crate::tokens::ident(&mut input)?.clone();
     let bounds = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
-        input.next_token();
+        advance(&mut input);
         bounds_tokens(&mut input)?
     } else {
         Vec::new()
     };
     let default = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=') {
-        input.next_token();
+        advance(&mut input);
         let value = take_until(&mut input, &[',']);
         if value.is_empty() {
             return Err(SpanError::at(whole, "type parameter default"));
@@ -721,7 +722,7 @@ pub(crate) fn generics_tokens(input: &mut Tokens<'_>) -> Result<Generics> {
         }
     }
     if matches!(input.first(), Some(TokenTree::Ident(i)) if i == "where") {
-        input.next_token();
+        advance(input);
         let predicates = where_predicates_tokens(input)?;
         if !predicates.is_empty() {
             rv.where_clause = Some(WhereClause { predicates });
@@ -754,7 +755,7 @@ pub fn parse_where_clause(tokens: TokenStream) -> Result<WhereClause> {
     let all = token_vec(crate::flatten_invisible_groups(tokens));
     let mut input = Tokens::new(&all);
     if matches!(input.first(), Some(TokenTree::Ident(word)) if word == "where") {
-        input.next_token();
+        advance(&mut input);
     }
     Ok(WhereClause {
         predicates: where_predicates_tokens(&mut input)?,
@@ -791,7 +792,7 @@ pub(crate) fn where_predicates_tokens(input: &mut Tokens<'_>) -> Result<Vec<Wher
     }
     let mut trimmed = Tokens::new(&all[..end]);
     let predicates = where_predicates_written(&mut trimmed)?;
-    input.next_slice(all.len());
+    advance_tokens(input, all.len());
     Ok(predicates)
 }
 
@@ -800,7 +801,7 @@ fn where_predicates_written(input: &mut Tokens<'_>) -> Result<Vec<WherePredicate
     loop {
         // What the split on commas left empty between two of them.
         while matches!(input.first(), Some(tt) if is_punct(tt, ',')) {
-            input.next_token();
+            advance(input);
         }
         if input.is_empty() {
             break;
@@ -812,14 +813,14 @@ fn where_predicates_written(input: &mut Tokens<'_>) -> Result<Vec<WherePredicate
         if colon == 0 {
             return Err(SpanError::at(all, "bounded type"));
         }
-        input.next_slice(colon + 1);
+        advance_tokens(input, colon + 1);
         let bounded = ty_from_tokens(&tokens_of(&all[..colon]));
         let bounds = bounds_tokens(input)?;
         predicates.push(WherePredicate { bounded, bounds });
         // Bounds stop before a bound that is not one, as the split part did.
         skip_to_comma(input);
         if !input.is_empty() {
-            input.next_token();
+            advance(input);
         }
     }
     Ok(predicates)
@@ -835,7 +836,7 @@ fn skip_to_comma(input: &mut Tokens<'_>) {
             }
         }
         angles.step(tt);
-        input.next_token();
+        advance(input);
     }
 }
 

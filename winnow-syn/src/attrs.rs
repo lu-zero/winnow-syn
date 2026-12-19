@@ -17,6 +17,7 @@
 //! [`meta`](Attribute::meta) and [`args`](Attribute::args)) are rebuilt by
 //! [`set_tokens`](Attribute::set_tokens), so they cannot go stale.
 
+use crate::tokens::{advance, advance_tokens};
 use crate::grammar::name;
 pub use crate::grammar::*;
 pub use crate::lit::{unescape, unquote};
@@ -381,7 +382,7 @@ pub fn parens_list<'t, T>(
 /// `<...>` and the parameters of a closure that starts it.  A heuristic: a `<` that is never
 /// closed counts as a comparison, but `a < b, c > d` is read as one value.
 pub fn opaque<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
-    Ok(input.next_slice(value_len(input)))
+    Ok(advance_tokens(input, value_len(input)))
 }
 
 /// An expression value, as the tokens it was written with.  The expression decides where it
@@ -389,7 +390,7 @@ pub fn opaque<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
 #[cfg(feature = "attr-values")]
 pub fn expr<'t>(input: &mut Tokens<'t>) -> Result<&'t [TokenTree]> {
     match crate::extent::expr(input) {
-        Ok(len) => Ok(input.next_slice(len)),
+        Ok(len) => Ok(advance_tokens(input, len)),
         Err((at, expected)) => Err(SpanError::new(
             input.get(at).map_or_else(Span::call_site, TokenTree::span),
             expected,
@@ -732,7 +733,7 @@ pub fn raw_until_comma_closure(input: &mut Input<'_>) -> TokenStream {
 }
 
 pub(crate) fn raw_until_comma_closure_tokens(input: &mut Tokens<'_>) -> TokenStream {
-    input.next_slice(value_len(input)).iter().cloned().collect()
+    advance_tokens(input, value_len(input)).iter().cloned().collect()
 }
 
 fn is_punct_tt(tt: &TokenTree, c: char) -> bool {
@@ -991,9 +992,10 @@ pub(crate) fn foreign_attribute(tokens: &[TokenTree], helpers: &[&str]) -> Optio
     }
     let (kind, args, close) = match next(&mut input).ok()? {
         Next::Punct('=') => {
-            input.next_token();
+            advance(&mut input);
             let value: TokenStream = input.finish().iter().cloned().collect();
-            input.next_slice(input.len());
+            let rest = input.len();
+            advance_tokens(&mut input, rest);
             (AttrKind::Value(value), None, group.span_close())
         }
         Next::Group(_) => {
@@ -1221,7 +1223,7 @@ pub(crate) fn any_attributes_tokens(input: &mut Tokens<'_>) -> Result<Vec<Attrib
             Ok(parsed) => attrs.extend(parsed),
             Err(error) => attrs.push(foreign_attribute(part, &[]).ok_or(error)?),
         }
-        input.next_slice(end);
+        advance_tokens(input, end);
     }
 }
 

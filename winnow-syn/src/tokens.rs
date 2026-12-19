@@ -25,7 +25,7 @@ impl<'t> Parser<Tokens<'t>, &'t Punct, SpanError> for P {
         if punct.as_char() != self.0 {
             return Err(SpanError::at(input, "token"));
         }
-        input.next_token();
+        advance(input);
         Ok(punct)
     }
 }
@@ -62,7 +62,7 @@ pub(crate) fn at(input: &Tokens<'_>, c: char) -> bool {
 pub(crate) fn eat(input: &mut Tokens<'_>, c: char) -> bool {
     let found = at(input, c);
     if found {
-        input.next_token();
+        advance(input);
     }
     found
 }
@@ -81,7 +81,7 @@ pub(crate) fn ident<'t>(input: &mut Tokens<'t>) -> Result<&'t Ident> {
     let Some(TokenTree::Ident(ident)) = input.peek_token() else {
         return Err(SpanError::at(input, "token"));
     };
-    input.next_token();
+    advance(input);
     Ok(ident)
 }
 
@@ -91,7 +91,7 @@ pub(crate) fn literal<'t>(input: &mut Tokens<'t>) -> Result<&'t Literal> {
     let Some(TokenTree::Literal(literal)) = input.peek_token() else {
         return Err(SpanError::at(input, "token"));
     };
-    input.next_token();
+    advance(input);
     Ok(literal)
 }
 
@@ -105,7 +105,7 @@ pub(crate) fn keyword<'t>(kw: &'static str) -> impl Parser<Tokens<'t>, &'t Ident
         if ident != kw {
             return Err(SpanError::at(input, "token"));
         }
-        input.next_token();
+        advance(input);
         Ok(ident)
     }
 }
@@ -118,7 +118,7 @@ pub(crate) fn group<'t>(delimiter: Delimiter) -> impl Parser<Tokens<'t>, &'t Gro
         if group.delimiter() != delimiter {
             return Err(SpanError::at(input, "token"));
         }
-        input.next_token();
+        advance(input);
         Ok(group)
     }
 }
@@ -157,7 +157,7 @@ pub(crate) fn raw_until_comma(input: &mut Tokens<'_>) -> Result<TokenStream> {
         }
         angles.step(tt);
         out.extend(std::iter::once(tt.clone()));
-        input.next_token();
+        advance(input);
     }
     Ok(out)
 }
@@ -334,8 +334,15 @@ pub fn from_input<'t, T>(
 }
 
 /// Skips `count` tokens, which the caller has already matched.
-fn advance_tokens(input: &mut Tokens<'_>, count: usize) {
-    input.next_slice(count);
+#[inline]
+pub(crate) fn advance_tokens<'t>(input: &mut Tokens<'t>, count: usize) -> &'t [TokenTree] {
+    input.next_slice(count)
+}
+
+/// Consumes the next token, one shared body instead of an inlined copy per call.
+#[inline]
+pub(crate) fn advance(input: &mut Tokens<'_>) {
+    input.next_token();
 }
 
 /// Folds every match of `rule` into an accumulator, skipping the rest.
@@ -365,7 +372,7 @@ where
                     *input = rest;
                 }
                 Step::NoMatch => {
-                    input.next_token();
+                    advance(input);
                 }
             }
         }

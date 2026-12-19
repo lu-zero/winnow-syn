@@ -9,6 +9,7 @@
 //! the parsed nodes wherever code generation needs the original spelling and
 //! spans.
 
+use crate::tokens::{advance, advance_tokens};
 use crate::attrs::{any_attributes_tokens, Attribute};
 use crate::derive::DeriveInput;
 use crate::generics::{Generics, WhereClause};
@@ -654,7 +655,7 @@ fn kw_span(input: &mut Tokens<'_>, kw: &str) -> Option<Span> {
 
 fn eat_kw(input: &mut Tokens<'_>, kw: &str) -> bool {
     if is_kw(input.first(), kw) {
-        input.next_token();
+        advance(input);
         true
     } else {
         false
@@ -663,7 +664,7 @@ fn eat_kw(input: &mut Tokens<'_>, kw: &str) -> bool {
 
 fn eat_punct(input: &mut Tokens<'_>, c: char) -> bool {
     if is_punct(input.first(), c) {
-        input.next_token();
+        advance(input);
         true
     } else {
         false
@@ -756,7 +757,7 @@ fn expect_brace(input: &mut Tokens<'_>) -> Result<Group> {
     match input.peek_token() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let g = g.clone();
-            input.next_token();
+            advance(input);
             Ok(g)
         }
         _ => Err(SpanError::at(input, "`{`")),
@@ -796,10 +797,10 @@ fn visibility(input: &mut Tokens<'_>) -> Result<TokenStream> {
     let mut out = TokenStream::new();
     if is_kw(input.first(), "pub") {
         out.extend(std::iter::once(input[0].clone()));
-        input.next_token();
+        advance(input);
         if matches!(input.first(), Some(TokenTree::Group(_))) {
             out.extend(std::iter::once(input[0].clone()));
-            input.next_token();
+            advance(input);
         }
     }
     Ok(out)
@@ -813,12 +814,12 @@ fn ident_or_underscore(input: &mut Tokens<'_>) -> Result<Ident> {
     match input.peek_token() {
         Some(TokenTree::Ident(i)) => {
             let out = i.clone();
-            input.next_token();
+            advance(input);
             Ok(out)
         }
         Some(TokenTree::Punct(p)) if p.as_char() == '_' => {
             let out = underscore_ident(p.span());
-            input.next_token();
+            advance(input);
             Ok(out)
         }
         _ => Err(SpanError::at(input, "identifier")),
@@ -870,7 +871,7 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
     let span = first_span(input);
     let leading_colon = is_punct(input.first(), ':') && is_punct(input.get(1), ':');
     if leading_colon {
-        input.next_slice(2);
+        advance_tokens(input, 2);
     }
 
     let mut segments: Vec<Ident> = Vec::new();
@@ -881,13 +882,13 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
     let kind = loop {
         match input.peek_token() {
             Some(TokenTree::Punct(p)) if p.as_char() == '*' => {
-                input.next_token();
+                advance(input);
                 break UseKind::Glob(finish(&mut segments));
             }
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
                 let inner: Vec<TokenTree> = g.stream().into_iter().collect();
                 let inner = crate::flatten_invisible_owned(inner);
-                input.next_token();
+                advance(input);
                 let mut trees = Vec::new();
                 for range in comma_ranges(&inner) {
                     let part = &inner[range];
@@ -915,7 +916,7 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
         let Some(name) = next else {
             return Err(SpanError::at(input, "use tree"));
         };
-        input.next_token();
+        advance(input);
         let path_sep = is_punct(input.first(), ':') && is_punct(input.get(1), ':');
         // `self::a` is a path; only `a::{self}` or `a::self as b` name the module itself.
         if name == "self" && !path_sep {
@@ -931,7 +932,7 @@ fn parse_use_tree(input: &mut Tokens<'_>) -> Result<UseTree> {
         }
         segments.push(name);
         if path_sep {
-            input.next_slice(2);
+            advance_tokens(input, 2);
             continue;
         }
         let alias = if eat_kw(input, "as") {
@@ -992,7 +993,7 @@ fn parse_item_tokens(input: &mut Tokens<'_>, in_impl: bool) -> Result<Item> {
         )?;
         not_default()?;
         let span = derive.span;
-        input.next_slice(end);
+        advance_tokens(input, end);
         return Ok(Item {
             span,
             attrs,
@@ -1023,7 +1024,7 @@ fn parse_item_tokens(input: &mut Tokens<'_>, in_impl: bool) -> Result<Item> {
         ItemKind::Const(parse_const(input)?)
     } else if static_ahead(input) {
         let safety = safety(input);
-        input.next_token();
+        advance(input);
         ItemKind::Static(parse_static(input, safety)?)
     } else if starts_macro(input) {
         ItemKind::Macro(parse_macro(input)?)
@@ -1034,7 +1035,7 @@ fn parse_item_tokens(input: &mut Tokens<'_>, in_impl: bool) -> Result<Item> {
         // it the item does not round-trip, and the next parse starts at it.
         let end = item_end(input);
         let verbatim = tokens_to_stream(&input.peek_finish()[..end]);
-        input.next_slice(end);
+        advance_tokens(input, end);
         ItemKind::Verbatim(verbatim)
     };
     if !matches!(
@@ -1140,7 +1141,7 @@ fn parse_use(input: &mut Tokens<'_>) -> Result<UseTree> {
     if !sub.is_empty() {
         return Err(SpanError::at(&sub, "end of use tree"));
     }
-    input.next_slice(end);
+    advance_tokens(input, end);
     eat_punct(input, ';');
     Ok(tree)
 }
@@ -1165,7 +1166,7 @@ fn parse_mod(input: &mut Tokens<'_>) -> Result<ModItem> {
 fn parse_extern(input: &mut Tokens<'_>) -> Result<ItemKind> {
     let span = first_span(input);
     let unsafety = kw_span(input, "unsafe");
-    input.next_token(); // `extern`
+    advance(input); // `extern`
     if eat_kw(input, "crate") {
         let ident = crate::tokens::ident(input)?.clone();
         let rename = if eat_kw(input, "as") {
@@ -1184,7 +1185,7 @@ fn parse_extern(input: &mut Tokens<'_>) -> Result<ItemKind> {
     let abi = match input.peek_token() {
         Some(TokenTree::Literal(l)) => {
             let lit = l.clone();
-            input.next_token();
+            advance(input);
             Some(lit)
         }
         _ => None,
@@ -1211,10 +1212,10 @@ fn parse_foreign_items(tokens: TokenStream) -> Result<Vec<ForeignItem>> {
             ForeignItemKind::Fn(parse_fn(&mut input)?)
         } else if static_ahead(&input) {
             let safety = safety(&mut input);
-            input.next_token();
+            advance(&mut input);
             ForeignItemKind::Static(parse_static(&mut input, safety)?)
         } else if is_kw(input.first(), "type") {
-            input.next_token();
+            advance(&mut input);
             ForeignItemKind::Type(parse_type_alias(&mut input, false)?)
         } else if starts_macro(&input) {
             ForeignItemKind::Macro(parse_macro(&mut input)?)
@@ -1222,7 +1223,7 @@ fn parse_foreign_items(tokens: TokenStream) -> Result<Vec<ForeignItem>> {
             // Keep the terminator, like the top-level verbatim items.
             let end = item_end(&input);
             let raw = tokens_to_stream(&input.peek_finish()[..end]);
-            input.next_slice(end);
+            advance_tokens(&mut input, end);
             ForeignItemKind::Verbatim(raw)
         };
         out.push(ForeignItem {
@@ -1259,7 +1260,7 @@ fn parse_fn(input: &mut Tokens<'_>) -> Result<FnItem> {
             let name = match input.peek_token() {
                 Some(TokenTree::Literal(l)) => {
                     let lit = l.clone();
-                    input.next_token();
+                    advance(input);
                     Some(lit)
                 }
                 _ => None,
@@ -1274,7 +1275,7 @@ fn parse_fn(input: &mut Tokens<'_>) -> Result<FnItem> {
                 _ => unreachable!(),
             };
             let abi_span = lit.span();
-            input.next_token();
+            advance(input);
             abi = Some(Abi {
                 span: abi_span,
                 name: Some(lit),
@@ -1292,17 +1293,17 @@ fn parse_fn(input: &mut Tokens<'_>) -> Result<FnItem> {
         parse_params(sub, &mut variadic)
     })(input)?;
     let output = if is_punct(input.first(), '-') && is_punct(input.get(1), '>') {
-        input.next_slice(2);
+        advance_tokens(input, 2);
         Some(ty_tokens(input)?)
     } else {
         None
     };
     generics.extend_where(where_from(&input.peek_finish()[..body_end(input)])?);
     let end = body_end(input);
-    input.next_slice(end);
+    advance_tokens(input, end);
     let body = match input.peek_token() {
         Some(TokenTree::Punct(p)) if p.as_char() == ';' => {
-            input.next_token();
+            advance(input);
             FnBody::Semicolon
         }
         Some(TokenTree::Group(_)) => FnBody::Block(expect_brace(input)?),
@@ -1408,7 +1409,7 @@ fn parse_params(input: &mut Tokens<'_>, variadic: &mut Option<Variadic>) -> Resu
             ty: arg_ty,
         }));
     }
-    input.next_slice(input.len());
+    advance_tokens(input, input.len());
     Ok(out)
 }
 
@@ -1434,7 +1435,7 @@ fn parse_trait(input: &mut Tokens<'_>) -> Result<ItemKind> {
             return Err(SpanError::at(&list, "`+`"));
         }
         generics.extend_where(where_from(&head[w..])?);
-        input.next_slice(end);
+        advance_tokens(input, end);
         if !eat_punct(input, ';') {
             return Err(SpanError::at(input, "`;`"));
         }
@@ -1452,7 +1453,7 @@ fn parse_trait(input: &mut Tokens<'_>) -> Result<ItemKind> {
     };
     let end = body_end(input);
     generics.extend_where(where_from(&input.peek_finish()[..end])?);
-    input.next_slice(end);
+    advance_tokens(input, end);
     let inner = expect_brace(input)?.stream();
     Ok(ItemKind::Trait(TraitItem {
         span,
@@ -1494,7 +1495,7 @@ fn parse_impl(input: &mut Tokens<'_>) -> Result<ImplItem> {
     };
     let mut generics = generics;
     generics.extend_where(where_clause);
-    input.next_slice(end);
+    advance_tokens(input, end);
     let inner = expect_brace(input)?.stream();
     Ok(ImplItem {
         span,
@@ -1540,7 +1541,7 @@ fn parse_type_alias(input: &mut Tokens<'_>, in_impl: bool) -> Result<TypeItem> {
         (None, _) => false,
     };
     generics.extend_where(where_from(head)?);
-    input.next_slice(end + 1);
+    advance_tokens(input, end + 1);
     Ok(TypeItem {
         span,
         ident,
@@ -1566,7 +1567,7 @@ fn typed_value(input: &mut Tokens<'_>) -> Result<(Type, Option<TokenStream>)> {
         return Err(SpanError::at(&type_sub, "`=` or `;`"));
     }
     let expr = (eq < end).then(|| tokens_to_stream(&head[eq + 1..]));
-    input.next_slice(end + 1);
+    advance_tokens(input, end + 1);
     Ok((ty, expr))
 }
 
@@ -1604,7 +1605,7 @@ fn parse_macro2(input: &mut Tokens<'_>) -> Result<Macro2Item> {
     let args = match input.peek_token() {
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             let g = g.clone();
-            input.next_token();
+            advance(input);
             Some(g)
         }
         _ => None,
@@ -1654,7 +1655,7 @@ fn parse_macro(input: &mut Tokens<'_>) -> Result<MacroItem> {
     let path = crate::path::path_tokens(input)?;
     let bang = if is_punct(input.first(), '!') {
         let s = input[0].span();
-        input.next_token();
+        advance(input);
         s
     } else {
         return Err(SpanError::at(input, "`!`"));
@@ -1671,7 +1672,7 @@ fn parse_macro(input: &mut Tokens<'_>) -> Result<MacroItem> {
     let group = match input.peek_token() {
         Some(TokenTree::Group(g)) => {
             let g = g.clone();
-            input.next_token();
+            advance(input);
             g
         }
         _ => return Err(SpanError::at(input, "macro arguments")),

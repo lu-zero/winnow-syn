@@ -11,6 +11,7 @@
 //! with its span, which is what a derive needs when several attributes are
 //! wrong at once.
 
+use crate::tokens::{advance, advance_tokens};
 use crate::attrs::{foreign_attribute, Attribute};
 use crate::generics::Generics;
 use crate::ty::{ty_tokens, Type};
@@ -429,7 +430,7 @@ fn visibility_tokens(input: &mut Tokens<'_>) -> Result<Visibility> {
             let mut sub = Tokens::new(&inner);
             let vis = visibility_tokens(&mut sub)?;
             if sub.is_empty() {
-                input.next_token();
+                advance(input);
                 return Ok(vis);
             }
         }
@@ -474,7 +475,7 @@ fn visibility_tokens(input: &mut Tokens<'_>) -> Result<Visibility> {
         path,
         in_token,
     };
-    input.next_slice(end);
+    advance_tokens(input, end);
     Ok(vis)
 }
 
@@ -552,7 +553,7 @@ fn attributes_recover(input: &mut Tokens<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<A
         if !matches!(all.get(end), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
         {
             ctx.fail(err_at(&all[end..], "attribute body"))?;
-            input.next_slice(end);
+            advance_tokens(input, end);
             continue;
         }
         end += 1;
@@ -588,7 +589,7 @@ fn attributes_recover(input: &mut Tokens<'_>, ctx: &mut Ctx<'_>) -> Result<Vec<A
                     .push(SpanError::new(span, "skipping malformed attribute"));
             }
         }
-        input.next_slice(end);
+        advance_tokens(input, end);
     }
     Ok(attrs)
 }
@@ -772,7 +773,7 @@ fn skip_to_comma(input: &mut Tokens<'_>) {
             break;
         }
         angles.step(tt);
-        input.next_token();
+        advance(input);
     }
 }
 
@@ -804,7 +805,7 @@ fn field_from_stream(
         if name_pos > 0 {
             ctx.fail(err_at(before, "unexpected tokens before field name"))?;
         }
-        input.next_slice(colon + 1);
+        advance_tokens(input, colon + 1);
         Some(name)
     } else {
         None
@@ -850,7 +851,7 @@ fn parse_fields(
     loop {
         // What the split on commas left empty between two of them.
         while matches!(input.first(), Some(tt) if crate::is_comma(tt)) {
-            input.next_token();
+            advance(&mut input);
         }
         if input.is_empty() {
             break;
@@ -861,7 +862,7 @@ fn parse_fields(
         }
         skip_to_comma(&mut input);
         if !input.is_empty() {
-            input.next_token();
+            advance(&mut input);
         }
     }
     Ok(if named {
@@ -891,18 +892,18 @@ fn variant_from_part(part: &[TokenTree], ctx: &mut Ctx<'_>) -> Result<Option<Var
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
             let paren_span = g.span();
             let inner = opened_group_tokens(g);
-            input.next_token();
+            advance(&mut input);
             parse_fields(&inner, false, Some(paren_span), ctx)?
         }
         Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
             let inner = opened_group_tokens(g);
-            input.next_token();
+            advance(&mut input);
             parse_fields(&inner, true, None, ctx)?
         }
         _ => Fields::Unit,
     };
     let discriminant = if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == '=') {
-        input.next_token();
+        advance(&mut input);
         if input.is_empty() {
             return Err(err_at(&input, "discriminant"));
         }
@@ -953,7 +954,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
     if kind_pos != 0 {
         ctx.fail(err_at(&rest[..kind_pos], "unexpected tokens before item"))?;
     }
-    input.next_slice(kind_pos);
+    advance_tokens(&mut input, kind_pos);
     let keyword_span = rest[kind_pos].span();
     let kind = match &rest[kind_pos] {
         TokenTree::Ident(i) if i == "struct" => "struct",
@@ -961,7 +962,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         TokenTree::Ident(i) if i == "union" => "union",
         _ => unreachable!(),
     };
-    input.next_token();
+    advance(&mut input);
     let name = crate::tokens::ident(&mut input)?.clone();
 
     // Generics and the where clause end where the body starts.
@@ -972,7 +973,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
     if !head.is_empty() {
         ctx.fail(err_at(&head, "end of generics"))?;
     }
-    input.next_slice(body_pos);
+    advance_tokens(&mut input, body_pos);
 
     let data = if kind == "struct"
         && matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ';')
@@ -985,7 +986,7 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         };
         // Its fields or variants are parsed here, so they are spliced once.
         let inner = opened_group_tokens(&group);
-        input.next_token();
+        advance(&mut input);
         match group.delimiter() {
             Delimiter::Brace if kind == "enum" => Data::Enum(parse_variants(&inner, ctx)?),
             Delimiter::Brace if kind == "union" => {
@@ -1009,10 +1010,10 @@ fn derive_input_impl(input: TokenStream, ctx: &mut Ctx<'_>) -> Result<DeriveInpu
         let mut clause = Tokens::new(&rest[..end]);
         let trailing = crate::generics::generics_tokens(&mut clause)?;
         generics.extend_where(trailing.where_clause);
-        input.next_slice(end);
+        advance_tokens(&mut input, end);
     }
     if matches!(input.first(), Some(TokenTree::Punct(p)) if p.as_char() == ';') {
-        input.next_token();
+        advance(&mut input);
     }
     if !input.is_empty() {
         ctx.fail(err_at(&input, "end of item"))?;
