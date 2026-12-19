@@ -18,6 +18,7 @@
 //! | `meta-derive` | [`meta`] | a darling-style config layer: `FromAttributes`, `Flag`, `ConfigError` and `impl_from_meta!` (not in `full`) |
 //! | `attr-values` | [`attrs::expr`] | where an expression in an attribute ends, without parsing it |
 //! | `expr`, `pat`, `item` | [`expr`], [`pat`], [`item`] | expressions, patterns and items |
+//! | `visit` | [`visit`], [`visit_mut`], [`fold`] | read-only, mutable and consuming traversal of the AST |
 //! | `parse-quote` | [`parse_quote`](mod@parse_quote) | [`parse_quote!`] and [`ParseQuote`](parse_quote::ParseQuote) |
 //! | `full` (default) | | all except `meta-derive` |
 //!
@@ -886,13 +887,13 @@ pub mod derive;
 pub mod emit;
 #[cfg(feature = "diagnostics")]
 pub mod error;
-#[cfg(feature = "attrs")]
+#[cfg(feature = "visit")]
 pub mod fold;
 #[cfg(feature = "grammar")]
 pub mod grammar;
-#[cfg(feature = "attrs")]
+#[cfg(feature = "visit")]
 pub mod visit;
-#[cfg(feature = "attrs")]
+#[cfg(feature = "visit")]
 pub mod visit_mut;
 // The grammars of the syn facade (expr, pat, item): their nodes are named after syn's.
 #[cfg(feature = "expr")]

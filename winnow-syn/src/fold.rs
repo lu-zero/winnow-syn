@@ -1,4 +1,4 @@
-//! Feature `attrs`: consuming transformation of the AST, like syn's `Fold`.
+//! Feature `visit`: consuming transformation of the AST, like syn's `Fold`.
 //!
 //! Every node the fold reaches has a `fold_*` method that takes it by value
 //! and returns the rebuilt node.  Override a method and do not call the default

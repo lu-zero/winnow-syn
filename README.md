@@ -40,6 +40,7 @@ Each layer is a Cargo feature, so a derive only compiles what it uses:
 | `meta-derive` | a darling-style config layer on `meta`: `FromAttributes`, `Flag`, `ConfigError` and `impl_from_meta!` |
 | `parse-quote` | `parse_quote!` and `ParseQuote`, building AST nodes from tokens |
 | `expr`, `pat`, `item` | expressions, patterns and items |
+| `visit` | `Visit`, `VisitMut` and `Fold`, traversal of the AST |
 | `full` (default) | everything above except `meta-derive` |
 
 A derive usually needs `derive` and `diagnostics`:

@@ -1705,6 +1705,7 @@ pub fn parse_item_stream(tokens: TokenStream) -> Result<Item> {
 /// intact: when it is set, the body was incomplete and its span is only a
 /// fallback, so the caller can report "unexpected end of input" instead of
 /// naming a token.
+#[cfg(feature = "visit")]
 pub fn validate_fn_bodies(item: &Item) -> Result<()> {
     #[derive(Default)]
     struct Validate {
@@ -1756,6 +1757,7 @@ mod tests {
         };
         assert!(matches!(f.body, FnBody::Block(_)));
         // Kept lazily, but checked when a caller asks.
+        #[cfg(feature = "visit")]
         assert!(validate_fn_bodies(&file.items[0]).is_err());
     }
 
@@ -2568,6 +2570,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "visit")]
     #[test]
     fn function_bodies_are_validated() {
         for good in [
@@ -2588,6 +2591,7 @@ mod tests {
         assert_eq!(error.expected, "token");
     }
 
+    #[cfg(feature = "visit")]
     #[test]
     fn function_bodies_are_validated_in_impls_traits_and_modules() {
         for src in [
@@ -2600,6 +2604,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "visit")]
     #[test]
     fn the_first_body_error_wins() {
         // `if 1` wants a token, `let` wants a pattern: the first function decides.
@@ -2612,6 +2617,7 @@ mod tests {
         assert_eq!(validate_fn_bodies(&second).unwrap_err().expected, "pattern");
     }
 
+    #[cfg(feature = "visit")]
     #[test]
     fn an_unsupported_body_is_opaque_not_an_error() {
         let item = parse_item_stream("fn f() { box vec![1] }".parse().unwrap()).unwrap();
@@ -2627,6 +2633,7 @@ mod tests {
         assert!(validate_fn_bodies(&item).unwrap_err().at_end());
     }
 
+    #[cfg(feature = "visit")]
     #[test]
     fn a_lone_box_is_not_an_unsupported_body() {
         // With an operand, `box` is valid Rust outside the grammar and stays opaque.

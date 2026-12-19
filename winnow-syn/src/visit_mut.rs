@@ -1,4 +1,4 @@
-//! Feature `attrs`: mutable traversal of the AST, like syn's `VisitMut`.
+//! Feature `visit`: mutable traversal of the AST, like syn's `VisitMut`.
 //!
 //! Every node the walk reaches has a `visit_*_mut` method with a default body
 //! that walks its children.  Override a method and do not call the default to

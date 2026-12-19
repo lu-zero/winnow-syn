@@ -124,6 +124,7 @@ impl Attribute {
     /// This is for the visit and fold traits.  It leaves the attribute as it
     /// was when it has no meta list, when the rebuilt entries are the same as
     /// the ones it has, or when the rebuilt tokens do not parse.
+    #[cfg(feature = "visit")]
     pub(crate) fn set_meta(&mut self, meta: Vec<MetaItem>) {
         let path = &self.parsed.path;
         let mut inner = TokenStream::new();
