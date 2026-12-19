@@ -27,7 +27,7 @@ use crate::{
     TokenStream, TokenTree,
 };
 use quote::ToTokens;
-use winnow::combinator::{alt, cut_err, dispatch, eof, peek, preceded, terminated};
+use winnow::combinator::{cut_err, dispatch, preceded};
 use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::token::any;
@@ -320,7 +320,11 @@ impl ToTokens for Attribute {
 
 /// What a value is followed by: `,` or the end of the arguments.
 fn value_end(input: &mut Tokens<'_>) -> Result<()> {
-    peek(alt((P(',').void(), eof.void()))).parse_next(input)
+    match input.first() {
+        Some(TokenTree::Punct(punct)) if punct.as_char() == ',' => Ok(()),
+        None => Ok(()),
+        Some(_) => Err(SpanError::at(input, "token")),
+    }
 }
 
 /// An error with the derive's own words, no `expected` put in front.
@@ -330,6 +334,18 @@ fn said(span: Span, message: &'static str) -> SpanError {
         ..SpanError::new(span, "error")
     }
     .cut()
+}
+
+/// The `=` and then `value`.
+fn read_value<'t, T>(
+    input: &mut Tokens<'t>,
+    value: &mut impl Parser<Tokens<'t>, T, SpanError>,
+) -> Result<T> {
+    match input.first() {
+        Some(TokenTree::Punct(punct)) if punct.as_char() == '=' => advance(input),
+        _ => return Err(SpanError::at(input, "token")),
+    }
+    value.parse_next(input)
 }
 
 /// `= value`, ending at `,` or the end.  Otherwise `message`, at the value's first token,
@@ -346,7 +362,11 @@ pub fn value_or<'t, T>(
             [TokenTree::Group(group), ..] => group.span(),
             _ => key,
         };
-        match preceded(P('='), terminated(value.by_ref(), value_end)).parse_next(input) {
+        let result = read_value(input, &mut value).and_then(|value| {
+            value_end(input)?;
+            Ok(value)
+        });
+        match result {
             Err(error) if !error.cut => Err(said(at, message)),
             result => result,
         }
@@ -363,7 +383,10 @@ pub fn item_or<'t, T>(
         let Some(span) = input.first().map(TokenTree::span) else {
             return Err(SpanError::new(Span::call_site(), "an item"));
         };
-        match terminated(item.by_ref(), value_end).parse_next(input) {
+        let result = item
+            .parse_next(input)
+            .and_then(|item| value_end(input).map(|()| item));
+        match result {
             Err(error) if !error.cut => Err(said(span, message)),
             result => result,
         }
@@ -763,13 +786,24 @@ pub fn consumed_span(start: &[TokenTree], rest: &[TokenTree]) -> Span {
 impl Attribute {
     /// The arguments of `#[path(...)]`, all read by `parser`, which can borrow them.
     /// An error for `#[path]` and `#[path = ...]`.
-    pub fn parse_args<'a, T>(&'a self, parser: impl Parser<Tokens<'a>, T, SpanError>) -> Result<T> {
+    pub fn parse_args<'a, T>(
+        &'a self,
+        mut parser: impl Parser<Tokens<'a>, T, SpanError>,
+    ) -> Result<T> {
         let Some(args) = &self.parsed.args else {
             return Err(SpanError::new(self.parsed.close, "`(`"));
         };
-        terminated(parser, eof.context("end of arguments"))
-            .parse_next(&mut Tokens::new(args))
-            .map_err(|error| error.or_at(self.parsed.close).cut())
+        let mut tokens = Tokens::new(args);
+        let out = parser
+            .parse_next(&mut tokens)
+            .map_err(|error| error.or_at(self.parsed.close).cut())?;
+        if tokens.is_empty() {
+            Ok(out)
+        } else {
+            Err(SpanError::at(&tokens, "end of arguments")
+                .or_at(self.parsed.close)
+                .cut())
+        }
     }
 }
 

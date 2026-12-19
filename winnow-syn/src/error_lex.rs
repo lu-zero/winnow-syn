@@ -19,7 +19,15 @@ use crate::{Group, Ident, Literal, Span, TokenStream, TokenTree};
 /// build script in this crate.
 pub fn locations_available() -> bool {
     let key = debug_span_key(Span::call_site());
-    key.as_bytes().windows(6).any(|window| window == b"bytes(")
+    let bytes = key.as_bytes();
+    let mut i = 0;
+    while i + 6 <= bytes.len() {
+        if &bytes[i..i + 6] == b"bytes(" {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The plain debug key used by the historical [`crate::error::span_key`].

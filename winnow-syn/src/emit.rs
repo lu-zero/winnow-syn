@@ -818,8 +818,8 @@ pub fn apply_field_style(style: Option<&str>, name: &str) -> String {
             }
             out
         }
-        Some("kebab-case") => underscores_to(&name, '-'),
-        Some("SCREAMING-KEBAB-CASE") => underscores_to(&name, '-').to_uppercase(),
+        Some("kebab-case") => underscores_to(name, '-'),
+        Some("SCREAMING-KEBAB-CASE") => underscores_to(name, '-').to_uppercase(),
         _ => name.to_string(),
     }
 }
