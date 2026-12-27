@@ -927,6 +927,13 @@ pub mod punctuated;
 pub mod tokens;
 #[cfg(feature = "grammar")]
 pub use tokens::{fold, rewrite, Tokens, P};
+/// Width-aware pretty-printer: Oppen scan/print engine and the `Pretty` trait.
+///
+/// The formatting behavior follows prettyplease 0.3.0 by David Tolnay
+/// (MIT OR Apache-2.0), adapted for winnow-syn's AST. This is a
+/// behavior-compatible reimplementation, not copied code.
+#[cfg(feature = "pretty")]
+pub mod pretty;
 #[cfg(feature = "types")]
 pub mod ty;
 

@@ -30,6 +30,10 @@ diagnostics = ["winnow/parser"]
 # Traversal: `Visit`, `VisitMut` and `Fold` over whatever grammar is enabled.
 visit = ["attrs"]
 parse-quote = []
+# Width-aware pretty-printer: Oppen scan/print engine and the Pretty trait.
+# AST-specific impls are gated by both the selected printer and the AST feature.
+# Deliberately not part of `full`: opt-in only.
+pretty = []
 full = ["derive", "meta", "pat", "item", "diagnostics", "visit", "attr-values", "parse-quote"]
 
 [dependencies]
