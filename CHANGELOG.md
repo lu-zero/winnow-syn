@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `pretty`: opt-in width-aware pretty-printer (Oppen 1979 scan/print engine)
+  with a `Pretty` trait and `to_pretty_string` for expressions, types,
+  patterns, paths, generics, items, attributes, macros, and literals.
+  Behavior-compatible reimplementation; formatting behavior follows
+  prettyplease 0.3.0 by David Tolnay (MIT OR Apache-2.0).
+  Not part of `full`.
+
 ## 0.3.0 (2026-12-19)
 
 ### Added
