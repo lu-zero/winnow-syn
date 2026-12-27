@@ -142,20 +142,20 @@ patch.
    `bench/cases/*/Cargo.toml`) and their lockfiles, for example
    `cargo update --manifest-path ports/Cargo.toml -p winnow-syn`.
 5. `just check` and `just compare <registry>` must pass.
-6. Commit and push `main`.
-7. `git tag -a vX.Y.Z -m "winnow-syn X.Y.Z"` and `git push origin vX.Y.Z`.
-8. `cargo publish -p winnow-syn`.
-9. Render the card: `just release-card X.Y.Z` (needs `resvg` or
-   `rsvg-convert`); `release.png` is not committed.
-10. Populate the GitHub release: extract the CHANGELOG section into a notes
-    file, then
-    `gh release create vX.Y.Z --title "winnow-syn X.Y.Z" --notes-file notes.md release.png`.
-    GitHub marks the last created release as latest, so run
-    `gh release edit vX.Y.Z --latest` when an older one was marked instead.
-11. Update the downstream consumers when the new version is not picked up
-    automatically.
+6. Commit as `chore: release X.Y.Z` on `main`.
+7. Run `scripts/release.sh` — it validates the tree, runs `just check`, pushes
+   the release commit (refusing if local main has diverged or has unpushed
+   non-release commits), tags `vX.Y.Z`, publishes to crates.io, renders the
+   release card, and creates the GitHub release. Use `--dry-run` to preview
+   the plan without changing anything. The script is idempotent: re-running
+   after a partial failure skips already-completed steps. It never destroys
+   unpushed local commits.
+8. Update the downstream consumers when the new version is not picked up
+   automatically.
 
 Publishing, tagging and pushing need the owner's approval, like any push.
+The script asks for confirmation before irreversible steps; pass `--yes` to
+skip the prompt.
 
 ## Commits
 
