@@ -589,7 +589,11 @@ impl SettersItems {
                     quote!(<#ty as Default>::default())
                 });
 
-            Some(quote!(#default).to_string())
+            Some(
+                winnow_syn::expr::parse_expr(default.clone())
+                    .map(|expr| winnow_syn::pretty::to_pretty_string(&expr))
+                    .unwrap_or_else(|_| default.to_string()),
+            )
         });
 
         let default = default.as_deref();
