@@ -1627,6 +1627,7 @@ pub fn visit_expr_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut Expr) {
             }
             v.visit_expr_mut(expr);
         }
+        Expr::Opaque(_) => {}
     }
 }
 

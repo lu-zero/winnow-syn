@@ -94,7 +94,8 @@ pub(crate) fn expr_beginning_of_line(
         | Expr::Unsafe { .. }
         | Expr::Yield { .. }
         | Expr::ConstBlock { .. }
-        | Expr::Attributed { .. } => expr(printer, value, fixup),
+        | Expr::Attributed { .. }
+        | Expr::Opaque(_) => expr(printer, value, fixup),
     }
     if needs_paren {
         printer.word(")");
@@ -272,6 +273,7 @@ fn expr_inner(printer: &mut Printer, value: &Expr, beginning_of_line: bool, fixu
             outer_attrs(printer, attrs);
             self::expr(printer, expr, fixup);
         }
+        Expr::Opaque(tokens) => token_stream(printer, tokens),
     }
 }
 
@@ -363,7 +365,8 @@ fn prefix_subexpr(
         | Expr::Unsafe { .. }
         | Expr::Yield { .. }
         | Expr::ConstBlock { .. }
-        | Expr::Attributed { .. } => {
+        | Expr::Attributed { .. }
+        | Expr::Opaque(_) => {
             printer.cbox(-INDENT);
             expr_beginning_of_line(printer, value, false, beginning_of_line, fixup);
             printer.end();
@@ -1384,7 +1387,8 @@ fn blocklike(value: &Expr) -> bool {
         | Expr::Break { .. }
         | Expr::Continue { .. }
         | Expr::Async { .. }
-        | Expr::Yield { .. } => false,
+        | Expr::Yield { .. }
+        | Expr::Opaque(_) => false,
     }
 }
 
@@ -1457,7 +1461,8 @@ pub(crate) fn requires_comma_to_be_match_arm(value: &Expr) -> bool {
         | Expr::Break { .. }
         | Expr::Continue { .. }
         | Expr::Async { .. }
-        | Expr::Yield { .. } => true,
+        | Expr::Yield { .. }
+        | Expr::Opaque(_) => true,
     }
 }
 
@@ -1499,7 +1504,8 @@ pub(crate) fn expr_leading_label(value: &Expr) -> bool {
         | Expr::TryBlock { .. }
         | Expr::Unsafe { .. }
         | Expr::Yield { .. }
-        | Expr::ConstBlock { .. } => false,
+        | Expr::ConstBlock { .. }
+        | Expr::Opaque(_) => false,
     }
 }
 
@@ -1520,6 +1526,7 @@ pub(crate) fn parseable_as_stmt(mut value: &Expr) -> bool {
             | Expr::Loop { .. }
             | Expr::Macro { .. }
             | Expr::Match { .. }
+            | Expr::Opaque(_)
             | Expr::Paren { .. }
             | Expr::Path(_)
             | Expr::RawAddr { .. }

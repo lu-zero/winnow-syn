@@ -401,6 +401,7 @@ pub fn expr_tokens(expr: &Expr) -> TokenStream {
             let block = block_tokens(block);
             quote_spanned! { span=> const #block }
         }
+        Expr::Opaque(tokens) => tokens.clone(),
     }
 }
 

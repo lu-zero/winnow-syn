@@ -523,6 +523,9 @@ pub enum Expr {
         attrs: Vec<crate::attrs::Attribute>,
         expr: Box<Expr>,
     },
+    /// A compiler builtin invocation, `k#name(…)` or `builtin # name(…)`,
+    /// kept verbatim; the arguments are not parsed as expressions.
+    Opaque(TokenStream),
 }
 
 pub(crate) fn lit_to_stream(lit: &Literal) -> TokenStream {
@@ -913,6 +916,12 @@ impl Expr {
             | Expr::Yield { span, .. }
             | Expr::ConstBlock { span, .. } => *span,
             Expr::Block(b) => b.span,
+            Expr::Opaque(tokens) => tokens
+                .clone()
+                .into_iter()
+                .next()
+                .map(|tt| tt.span())
+                .unwrap_or_else(Span::call_site),
             Expr::Labeled { label, .. } => label.name.span(),
         }
     }

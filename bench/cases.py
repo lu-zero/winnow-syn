@@ -23,7 +23,7 @@ BUILT_FROM = [
     "bench/runtime", "bench/cases.py", "bench/run.py", "bench/wrapper.rs", "bench/expected.json",
 ]
 
-SHARED = ["proc-macro2-1.0.107", "quote-1.0.47", "unicode-ident-1.0.27"]
+SHARED = ["proc-macro2-1.0.113", "quote-1.0.47", "unicode-ident-1.0.27"]
 # memchr is never built, but Cargo needs it to resolve winnow's features.
 WINNOW = ["winnow-1.0.5", "memchr-2.8.3"]
 

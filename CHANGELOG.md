@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Compiler builtin invocations parse in expression and type position:
+  `k#name(…)`, which current rustc passes as one identifier token, and the
+  older `builtin # name(…)`, which expression position previously rejected.
+  Both are kept verbatim as `Expr::Opaque` (new) and `Type::Opaque`, as syn
+  3.0.11 keeps them `Verbatim`; the arguments are not parsed. `Expr::Opaque`
+  is a public shape change (0.4.0, breaking).
+
+### Changed
+
+- The proc-macro2 minimum is 1.0.112, which lexes `k#name` as one identifier
+  like current rustc does, and still builds on rust 1.71.
+
 ## 0.3.1 (2026-12-27)
 
 ### Added
