@@ -572,19 +572,8 @@ fn parse_atom(input: &mut Tokens<'_>, mode: Mode) -> Result<Expr> {
                 Err(SpanError::at(&rest, "expression"))
             }
         }
-        Some(TokenTree::Ident(i))
-            if i == "builtin" && matches!(input.get(1), Some(tt) if is_punct(tt, '#')) =>
-        {
-            let mut rest = input.clone();
-            advance_tokens(&mut rest, 2);
-            if can_start_expr(&rest) {
-                Err(SpanError::unsupported(
-                    i.span(),
-                    "`builtin` expressions are not supported",
-                ))
-            } else {
-                Err(SpanError::at(&rest, "expression"))
-            }
+        Some(TokenTree::Ident(_)) if crate::tokens::peek_builtin(input) => {
+            Ok(Expr::Opaque(crate::tokens::builtin_tokens(input)?))
         }
         Some(TokenTree::Ident(i)) if i == "_" => {
             let span = i.span();
@@ -859,26 +848,49 @@ mod tests {
 
     #[test]
     fn unsupported_syntax_is_marked() {
-        for src in ["box vec![1]", "builtin # offset_of(S, f)"] {
-            let error = parse_expr(src.parse().unwrap()).unwrap_err();
-            assert_eq!(error.kind(), crate::ErrorKind::Unsupported, "{src}");
-            assert!(error.is_unsupported(), "{src}");
-        }
+        let error = parse_expr("box vec![1]".parse().unwrap()).unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::Unsupported);
+        assert!(error.is_unsupported());
         let error = parse_expr("1 +".parse().unwrap()).unwrap_err();
         assert_eq!(error.kind(), crate::ErrorKind::Invalid);
         assert!(!error.is_unsupported());
     }
 
     #[test]
-    fn a_lone_builtin_is_not_unsupported() {
-        // With what it needs, `builtin # …` is valid Rust outside the grammar.
-        let error = parse_expr("builtin # offset_of(S, f)".parse().unwrap()).unwrap_err();
-        assert!(error.is_unsupported());
+    fn builtin_invocations_keep_their_tokens() {
+        for src in [
+            "k#offset_of(S, f)",
+            "builtin # offset_of(S, f)",
+            "k#foo(1 +)",
+        ] {
+            let want = src.parse::<TokenStream>().unwrap().to_string();
+            let expr = p(src);
+            let Expr::Opaque(kept) = &expr else {
+                panic!("expected an opaque builtin: {src}")
+            };
+            assert_eq!(kept.to_string(), want, "{src}");
+            assert_eq!(crate::emit::expr_tokens(&expr).to_string(), want, "{src}");
+        }
+    }
 
-        // Without it, the `#` has no expression: that is invalid, not unsupported.
+    #[test]
+    fn a_builtin_without_its_parentheses_is_not_one() {
+        assert!(matches!(p("k#foo"), Expr::Path(_)));
+        // The name after `k#` must not be a keyword, so this is a plain call.
+        assert!(matches!(p("k#fn(x)"), Expr::Call { .. }));
+        // The old form still needs its name and its argument group.
         let error = parse_expr("builtin #".parse().unwrap()).unwrap_err();
         assert_eq!(error.kind(), crate::ErrorKind::Invalid);
         assert!(error.at_end());
+        assert!(parse_expr("builtin # x".parse().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_builtin_composes_with_operators() {
+        let Expr::Binary { left, .. } = p("k#offset_of(S, f) + 1") else {
+            panic!("expected a binary expression")
+        };
+        assert!(matches!(*left, Expr::Opaque(_)));
     }
 
     #[test]

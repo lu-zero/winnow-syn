@@ -489,6 +489,7 @@ impl TokenSpans for crate::expr::Expr {
                 }
                 expr.collect_token_spans(out);
             }
+            Expr::Opaque(tokens) => tokens.collect_token_spans(out),
             Expr::Lit(lit) => lit.collect_token_spans(out),
             Expr::Path(path) => path.collect_token_spans(out),
             Expr::Macro {

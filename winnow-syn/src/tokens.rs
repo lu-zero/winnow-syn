@@ -162,6 +162,96 @@ pub(crate) fn raw_until_comma(input: &mut Tokens<'_>) -> Result<TokenStream> {
     Ok(out)
 }
 
+/// Whether the input starts with a compiler builtin invocation:
+/// `builtin # name (…)` or `k#name(…)`, where current rustc and proc-macro2
+/// 1.0.112 pass `k#name` as one identifier token.
+#[cfg(any(feature = "expr", feature = "types"))]
+pub(crate) fn peek_builtin(input: &Tokens<'_>) -> bool {
+    let Some(TokenTree::Ident(ident)) = input.first() else {
+        return false;
+    };
+    match input.get(1) {
+        Some(TokenTree::Punct(p)) if p.as_char() == '#' => ident == "builtin",
+        // The string is only needed next to a parenthesis, so a plain path or
+        // operator never pays for it.
+        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
+            let text = ident.to_string();
+            text.strip_prefix("k#").is_some_and(is_builtin_name)
+        }
+        _ => false,
+    }
+}
+
+/// Consume a builtin invocation that [`peek_builtin`] accepted, keeping its
+/// tokens; what is inside the parentheses is not parsed.
+#[cfg(any(feature = "expr", feature = "types"))]
+pub(crate) fn builtin_tokens(input: &mut Tokens<'_>) -> Result<TokenStream> {
+    let mut out = TokenStream::new();
+    let old = matches!(input.first(), Some(TokenTree::Ident(i)) if i == "builtin");
+    take_token(
+        input,
+        &mut out,
+        |tt| matches!(tt, TokenTree::Ident(_)),
+        "a builtin invocation",
+    )?;
+    if old {
+        take_token(
+            input,
+            &mut out,
+            |tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == '#'),
+            "`#`",
+        )?;
+        take_token(
+            input,
+            &mut out,
+            |tt| matches!(tt, TokenTree::Ident(_)),
+            "a builtin name",
+        )?;
+    }
+    take_token(
+        input,
+        &mut out,
+        |tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis),
+        "builtin arguments",
+    )?;
+    Ok(out)
+}
+
+/// Take the next token when it is of the wanted kind, keeping it in `out`.
+#[cfg(any(feature = "expr", feature = "types"))]
+fn take_token(
+    input: &mut Tokens<'_>,
+    out: &mut TokenStream,
+    kind: fn(&TokenTree) -> bool,
+    expected: &'static str,
+) -> Result<()> {
+    match input.first() {
+        Some(tt) if kind(tt) => {
+            out.extend(std::iter::once(tt.clone()));
+            advance(input);
+            Ok(())
+        }
+        _ => Err(SpanError::at(input, expected)),
+    }
+}
+
+/// The Rust reference's keywords, sorted for [`is_builtin_name`].
+#[cfg(any(feature = "expr", feature = "types"))]
+const KEYWORDS: &[&str] = &[
+    "Self", "_", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue",
+    "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof",
+    "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
+
+/// Whether `name` can follow `k#`: an identifier, not one of the Rust
+/// reference's keywords. A binary search keeps the list out of the code.
+#[cfg(any(feature = "expr", feature = "types"))]
+fn is_builtin_name(name: &str) -> bool {
+    !name.is_empty() && KEYWORDS.binary_search(&name).is_err()
+}
+
 /// Parses all of `tokens`, which are followed by `end`.  Its errors are
 /// committed.
 pub(crate) fn parse_inside<T>(

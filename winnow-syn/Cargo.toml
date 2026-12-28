@@ -38,7 +38,7 @@ full = ["derive", "meta", "pat", "item", "diagnostics", "visit", "attr-values", 
 
 [dependencies]
 winnow = { version = "1.0.5", default-features = false, features = ["std", "parser"] }
-proc-macro2 = "1.0.91"
+proc-macro2 = "1.0.112"
 quote = "1.0.35"
 
 [[example]]
@@ -59,6 +59,6 @@ required-features = ["derive", "expr"]
 
 [dev-dependencies]
 # Tests check lines and columns, which proc-macro2 only knows outside the compiler with this.
-proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
+proc-macro2 = { version = "1.0.112", features = ["span-locations"] }
 syn = { version = "=3.0.6", features = ["full"] }
 

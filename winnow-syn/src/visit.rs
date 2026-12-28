@@ -1615,6 +1615,7 @@ pub fn visit_expr<V: Visit + ?Sized>(v: &mut V, i: &Expr) {
             }
             v.visit_expr(expr);
         }
+        Expr::Opaque(_) => {}
     }
 }
 

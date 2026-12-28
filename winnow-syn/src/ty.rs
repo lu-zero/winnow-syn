@@ -912,6 +912,9 @@ pub(crate) fn ty_no_plus_tokens(input: &mut Tokens<'_>) -> Result<Type> {
                 Type::ImplTrait(list)
             })
         }
+        Some(TokenTree::Ident(_)) if crate::tokens::peek_builtin(input) => {
+            Ok(Type::Opaque(crate::tokens::builtin_tokens(input)?))
+        }
         Some(TokenTree::Ident(_)) => path_or_macro_type_tokens(input),
         Some(TokenTree::Punct(p)) if p.as_char() == ':' => path_or_macro_type_tokens(input),
         None => Err(SpanError::at(input, "type")),
@@ -1353,5 +1356,27 @@ mod tests {
                 .any(|tt| matches!(tt, TokenTree::Group(g) if g.delimiter() == Delimiter::None))),
             other => panic!("expected a const block, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn builtin_types_keep_their_tokens() {
+        for src in ["k#offset_of(S, f)", "builtin # offset_of(S, f)"] {
+            let tokens: TokenStream = src.parse().unwrap();
+            let ty = parse_type(tokens.clone()).unwrap();
+            let Type::Opaque(kept) = &ty else {
+                panic!("expected an opaque builtin type: {src}")
+            };
+            assert_eq!(kept.to_string(), tokens.to_string(), "{src}");
+            assert_eq!(
+                crate::emit::type_tokens(&ty).to_string(),
+                tokens.to_string(),
+                "{src}"
+            );
+        }
+        // Without the parentheses it is an ordinary path.
+        assert!(matches!(
+            parse_type("k#foo".parse().unwrap()).unwrap(),
+            Type::Path(_)
+        ));
     }
 }

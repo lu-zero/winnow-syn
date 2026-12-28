@@ -2085,6 +2085,7 @@ pub fn fold_expr<V: Fold + ?Sized>(v: &mut V, i: Expr) -> Expr {
             attrs: attrs.into_iter().map(|a| v.fold_attribute(a)).collect(),
             expr: Box::new(v.fold_expr(*expr)),
         },
+        Expr::Opaque(tokens) => Expr::Opaque(tokens),
     }
 }
 

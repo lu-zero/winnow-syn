@@ -102,7 +102,8 @@ impl Precedence {
             | Expr::Async { .. }
             | Expr::TryBlock { .. }
             | Expr::Unsafe { .. }
-            | Expr::ConstBlock { .. } => Self::Unambiguous,
+            | Expr::ConstBlock { .. }
+            | Expr::Opaque(_) => Self::Unambiguous,
         }
     }
 }
@@ -361,7 +362,8 @@ fn scan_left(expr: &Expr, fixup: &FixupContext) -> bool {
         | Expr::TryBlock { .. }
         | Expr::Unsafe { .. }
         | Expr::Yield { .. }
-        | Expr::ConstBlock { .. } => true,
+        | Expr::ConstBlock { .. }
+        | Expr::Opaque(_) => true,
     }
 }
 
@@ -482,7 +484,8 @@ fn scan_right(
         | Expr::Unsafe { .. }
         | Expr::Yield { expr: None, .. }
         | Expr::ConstBlock { .. }
-        | Expr::Range { .. } => consume_by_precedence,
+        | Expr::Range { .. }
+        | Expr::Opaque(_) => consume_by_precedence,
     };
 
     // Nested right edges prefer extra parentheses over changing the parse at a nonzero offset.

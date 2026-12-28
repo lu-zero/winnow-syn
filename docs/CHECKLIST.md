@@ -17,13 +17,16 @@ partial, `[ ]` not done. Size and speed against syn are in
       counting an `Opaque` part as a rejection. Checked by hand; no test runs
       it.
 - [~] Rejected on purpose, as rustc 1.100 and nightly 1.102 reject them:
-      `builtin # offset_of(…)`, `box` expressions and `S { x @ Some(_) }`.
-      `box` and `const { … }` patterns are still read as a path or a struct
-      pattern.
+      `box` expressions and `S { x @ Some(_) }`. `box` and `const { … }`
+      patterns are still read as a path or a struct pattern.
 - [x] Kept as tokens and parsed on demand: fn bodies (`FnBody::block()`),
       items in blocks (`StmtKind::item()`), const and static initializers
       (`expr_ast()`), generic defaults, and the patterns of `let`, `for`, match
       arms and closures (`pattern()` and the like).
+- [x] Compiler builtin invocations, `k#name(…)` and the older
+      `builtin # name(…)`, are kept verbatim as `Expr::Opaque` and
+      `Type::Opaque`, as syn 3.0.11 keeps them `Verbatim`; the arguments are
+      not parsed. Pattern position is not covered, matching syn's change.
 - [x] Represented: `Expr::Group`, `Type::Group` and `Pat::Type`
       (`PatKind::Type`).  Not represented: `Pat::Guard` (a guard is
       `pat::PatWithGuard`). Lifetime and const arguments in
@@ -181,6 +184,10 @@ measure it with `just bench`.
   at the key, where the released derive errors at the next token ("expected
   `=`", or "expected parentheses" for `alias`): the port cannot see past the
   key. Message texts match where the grammars share them.
+- **Builtin invocations follow syn 3.0.11, not the pinned syn 3.0.6.**
+  `k#name(…)` and `builtin # name(…)` parse as `Expr::Opaque` and
+  `Type::Opaque`, where 3.0.6 rejects them and 3.0.11 keeps them `Verbatim`.
+  The comparisons above still run against 3.0.6.
 
 ## Compared with syn 3.0.6
 
@@ -188,7 +195,7 @@ Variant counts. Equal counts do not mean equal coverage.
 
 | enum | syn | winnow-syn | notes |
 |---|---:|---:|---|
-| `Expr` | 40 | 41 | no `Let`; ours adds `Labeled`, `Become` and `Attributed` |
+| `Expr` | 40 | 42 | no `Let`; ours adds `Labeled`, `Become`, `Attributed` and `Opaque` |
 | `Item` | 16 | 15 | structs, enums and unions share `Derive`; ours adds `Macro2` |
 | `Pat` | 18 | 16 | no `Const`, `Guard` |
 | `Type` | 15 | 21 | ours adds `SelfType`, `TraitFn`, `Lifetime`, `PreciseCapture` and others |
