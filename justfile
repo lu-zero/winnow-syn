@@ -24,6 +24,7 @@ check:
 compare registry:
     cargo run --release -p syn-compare -- \
         --derives-only --helper deser --latest "{{ registry }}"
+    tools/syn-compare/sync-registry.sh "{{ registry }}"
     cargo run --release -p syn-compare -- --helper deser \
         $(sed "s|^|{{ registry }}/|" tools/syn-compare/crates.txt)
 
