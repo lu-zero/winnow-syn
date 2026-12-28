@@ -11,16 +11,14 @@
 
 <text x="80" y="470" font-family="Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="30" font-weight="700" fill="#5fafaf">What's new</text>
 <g font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="26" fill="#5faf5f">
-  <text x="80" y="528">derive</text>
-  <text x="80" y="578">full</text>
-  <text x="80" y="628">compat</text>
-  <text x="80" y="678">pretty</text>
+  <text x="80" y="528">k#name(…)</text>
+  <text x="80" y="578">builtin # …</text>
+  <text x="80" y="628">Expr::Opaque</text>
 </g>
 <g font-family="Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="22" fill="#8a8a8a">
-  <text x="450" y="528">the derive input path</text>
-  <text x="450" y="578">types, exprs, items, patterns</text>
-  <text x="450" y="628">a syn 3 facade, to migrate</text>
-  <text x="450" y="678">width-aware code formatting</text>
+  <text x="450" y="528">compiler builtins now parse</text>
+  <text x="450" y="578">the older spelling works too</text>
+  <text x="450" y="628">new variant, tokens verbatim</text>
 </g>
 
 <text x="80" y="820" font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="26" fill="#8a8a8a">cargo add winnow-syn</text>
@@ -30,17 +28,16 @@
 <circle cx="912" cy="122" r="8" fill="#d75f5f"/><circle cx="940" cy="122" r="8" fill="#d7af5f"/><circle cx="968" cy="122" r="8" fill="#5faf5f"/>
 
 <g font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="18" fill="#d8dadc">
-  <text x="912" y="200" fill="#8a8a8a">// TokenStream::to_string()</text>
-  <text x="912" y="236">impl&lt;'a,T:Clone&gt;S&lt;'a,T&gt;{pub fn</text>
-  <text x="912" y="272">names()-&gt;&amp;'static[&amp;'static str]</text>
-  <text x="912" y="308">{&amp;[<tspan fill="#5faf5f">"first"</tspan>,<tspan fill="#5faf5f">"c"</tspan>]}}</text>
+  <text x="912" y="200" fill="#8a8a8a">// exprs and types, both spellings</text>
+  <text x="912" y="236" fill="#5faf5f">k#offset_of(S, f)</text>
+  <text x="912" y="272" fill="#5faf5f">builtin # offset_of(S, f)</text>
 
-  <text x="912" y="392" fill="#8a8a8a">// pretty::to_pretty_string()</text>
-  <text x="912" y="428">impl&lt;'a, T: Clone&gt; S&lt;'a, T&gt; {</text>
-  <text x="912" y="464">    pub fn names() -&gt; &amp;'static</text>
-  <text x="912" y="500">        [&amp;'static str] {</text>
-  <text x="912" y="536">        &amp;[<tspan fill="#5faf5f">"first"</tspan>, <tspan fill="#5faf5f">"c"</tspan>]</text>
-  <text x="912" y="572">    }</text>
-  <text x="912" y="608">}</text>
+  <text x="912" y="356" fill="#8a8a8a">// kept as opaque tokens, args unparsed</text>
+  <text x="912" y="392">Expr::Opaque(..)</text>
+  <text x="912" y="428">Type::Opaque(..)</text>
+
+  <text x="912" y="512" fill="#8a8a8a">// emitted back verbatim</text>
+  <text x="912" y="548" fill="#5faf5f">k#offset_of(S, f)</text>
+  <text x="912" y="584" fill="#5faf5f">builtin # offset_of(S, f)</text>
 </g>
 </svg>
