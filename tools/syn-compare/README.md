@@ -12,7 +12,9 @@ REGISTRY=~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f
 cargo run --release --offline -p syn-compare -- \
     --derives-only --helper deser --latest "$REGISTRY"
 
-# Types, patterns, expressions and items in a fixed set of crates.
+# Types, patterns, expressions and items in a fixed set of crates. The sync
+# step first extracts the pinned versions missing from the registry.
+tools/syn-compare/sync-registry.sh "$REGISTRY"
 sed "s|^|$REGISTRY/|" tools/syn-compare/crates.txt |
     xargs cargo run --release --offline -p syn-compare -- --helper deser
 ```
@@ -26,7 +28,9 @@ sed "s|^|$REGISTRY/|" tools/syn-compare/crates.txt |
 
 Any other argument is a file or directory. Only `src` is read when a directory
 has one. A crate listed in `crates.txt` but missing from the registry is an
-error.
+error: `tools/syn-compare/sync-registry.sh` extracts the pinned versions into
+the registry first, from the cargo cache when possible and from crates.io
+otherwise.
 
 What is compared:
 
