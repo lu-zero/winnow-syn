@@ -2,13 +2,12 @@ use super::StartFnGenerics;
 use super::member::PosFnMember;
 use crate::util::prelude::*;
 use proc_macro2::{Delimiter, Group};
-use winnow_syn::attrs::Attribute;
 
 impl super::BuilderGenCtx {
     pub(super) fn start_fn(
         &self,
         generics_mode: StartFnGenerics,
-        allows: &[Attribute],
+        allows: &[TokenStream],
     ) -> TokenStream {
         let builder_ident = &self.builder_type.ident;
         let docs = &self.start_fn.docs;

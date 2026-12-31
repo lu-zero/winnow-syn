@@ -64,17 +64,13 @@ impl BuilderGenCtx {
     }
 
     pub(crate) fn output(self, generics_mode: StartFnGenerics) -> Result<MacroOutput> {
-        let default_allows = winnow_syn::attrs::parse_attribute(quote!(#[allow(
-            // We have a `deprecated` lint on all `bon::__` items which we
-            // use in the generated code extensively
-            deprecated
-        )]))?;
-
+        // We have a `deprecated` lint on all `bon::__` items which we use in the
+        // generated code extensively.
         let allows = self
             .allow_attrs
             .iter()
-            .cloned()
-            .chain([default_allows])
+            .map(ToTokens::to_token_stream)
+            .chain([quote!(#[allow(deprecated)])])
             .collect::<Vec<_>>();
 
         let start_fn = self.start_fn(generics_mode, &allows);
