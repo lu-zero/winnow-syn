@@ -81,10 +81,10 @@ The benchmark leaves
 `WINNOW_ARGS_SPEC` unset, so the port's fragment emitter is compiled out, as
 it is for users who do not write documentation fragments.
 
-`bon-native` matches the released derive's runtime behavior, but its
-compile-fail UI diagnostics are not yet identical. Its numbers therefore
-describe a macro whose error output is not yet identical; they will be
-re-measured once those diagnostics are fixed.
+`bon-native` matches the released derive's runtime behavior and its
+compile-fail UI diagnostics byte-for-byte: all 37 of bon's own cases
+plus four fn-argument cases, diffed against the released bon-macros
+3.10.3. The numbers are re-measured with those diagnostics in place.
 
 ### Where the ports come from
 
