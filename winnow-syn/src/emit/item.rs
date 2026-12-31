@@ -319,7 +319,7 @@ fn signature_tokens_into(sig: &Signature, span: Span, out: &mut TokenStream) {
                 }
                 inputs.extend(arg.pat_tokens.clone());
                 push_punct(&mut inputs, ':');
-                type_tokens_into(&arg.ty, &mut inputs);
+                inputs.extend(arg.ty_tokens.clone());
             }
         }
     }
@@ -669,9 +669,10 @@ mod tests {
                 "fn g < 'a , T > () where 'a : , for < 'b > T : , T : { }",
             ),
             ("trait A: { type X: ; }", "trait A { type X ; }"),
+            // Fn-arg types emit their retained tokens verbatim, joint spacing included.
             (
                 "fn f(_: impl Iterator<Item:>) {}",
-                "fn f (_ : impl Iterator < Item : >) { }",
+                "fn f (_ : impl Iterator < Item :>) { }",
             ),
         ] {
             let item = crate::item::parse_item_stream(src.parse().unwrap()).unwrap();

@@ -368,6 +368,8 @@ pub struct TypedArg {
     /// The pattern tokens verbatim, with their original spans.
     pub pat_tokens: TokenStream,
     pub ty: Type,
+    /// The type tokens verbatim, with their original spans.
+    pub ty_tokens: TokenStream,
 }
 
 impl TypedArg {
@@ -1404,6 +1406,7 @@ fn parse_params(input: &mut Tokens<'_>, variadic: &mut Option<Variadic>) -> Resu
         if !eat_punct(&mut sub, ':') {
             return Err(SpanError::at(&sub, "`:`"));
         }
+        let ty_start = part.len() - sub.len();
         let arg_ty = ty_tokens(&mut sub)?;
         if !sub.is_empty() {
             return Err(SpanError::at(&sub, "`,` or `)`"));
@@ -1414,6 +1417,7 @@ fn parse_params(input: &mut Tokens<'_>, variadic: &mut Option<Variadic>) -> Resu
             pat: pattern,
             pat_tokens,
             ty: arg_ty,
+            ty_tokens: tokens_to_stream(&part[ty_start..]),
         }));
     }
     advance_tokens(input, input.len());
@@ -1767,6 +1771,66 @@ mod tests {
         // Kept lazily, but checked when a caller asks.
         #[cfg(feature = "visit")]
         assert!(validate_fn_bodies(&file.items[0]).is_err());
+    }
+
+    #[test]
+    fn typed_args_keep_their_type_tokens() {
+        let file = parse_file("fn f(a: Option<()>, b: u32) {}".parse().unwrap()).unwrap();
+        let ItemKind::Fn(f) = &file.items[0].kind else {
+            panic!()
+        };
+        let FnArg::Typed(arg) = &f.sig.inputs[0] else {
+            panic!()
+        };
+        let tokens: Vec<_> = arg.ty_tokens.clone().into_iter().collect();
+        assert_eq!(tokens.len(), 4, "the pattern and the colon are excluded");
+        assert_eq!(tokens[0].to_string(), "Option");
+        assert_eq!(tokens[3].to_string(), ">");
+        // Emission honors the retained tokens, so the round trip is stable.
+        let emitted = crate::emit::item_tokens(&file.items[0]).to_string();
+        let again = parse_file(emitted.parse().unwrap()).unwrap();
+        assert_eq!(
+            crate::emit::item_tokens(&again.items[0]).to_string(),
+            emitted
+        );
+    }
+
+    #[cfg(feature = "visit")]
+    #[test]
+    fn mutating_a_typed_arg_type_refreshes_its_tokens() {
+        use crate::visit_mut::VisitMut;
+        use std::cell::Cell;
+
+        struct SwapFirst(Cell<bool>);
+        impl VisitMut for SwapFirst {
+            fn visit_type_mut(&mut self, ty: &mut Type) {
+                if !self.0.replace(true) {
+                    *ty = crate::parse_quote!(u64);
+                }
+            }
+        }
+
+        let mut file = parse_file("fn f(a: Option<()>, b: u32) {}".parse().unwrap()).unwrap();
+        SwapFirst(Cell::new(false)).visit_file_mut(&mut file);
+        let ItemKind::Fn(f) = &file.items[0].kind else {
+            panic!()
+        };
+        let FnArg::Typed(first) = &f.sig.inputs[0] else {
+            panic!()
+        };
+        let FnArg::Typed(second) = &f.sig.inputs[1] else {
+            panic!()
+        };
+        assert_eq!(
+            first.ty_tokens.to_string(),
+            "u64",
+            "the changed type follows"
+        );
+        assert_eq!(
+            second.ty_tokens.to_string(),
+            "u32",
+            "the untouched type keeps its tokens"
+        );
     }
 
     #[test]

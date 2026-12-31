@@ -1587,7 +1587,12 @@ pub fn fold_pat_type<V: Fold + ?Sized>(v: &mut V, mut i: TypedArg) -> TypedArg {
     if after.to_string() != before {
         i.pat_tokens = after;
     }
+    let before = crate::emit::type_tokens(&i.ty).to_string();
     i.ty = v.fold_type(i.ty);
+    let after = crate::emit::type_tokens(&i.ty);
+    if after.to_string() != before {
+        i.ty_tokens = after;
+    }
     i
 }
 

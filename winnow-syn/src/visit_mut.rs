@@ -1254,7 +1254,13 @@ pub fn visit_pat_type_mut<V: VisitMut + ?Sized>(v: &mut V, i: &mut TypedArg) {
     if after.to_string() != before {
         i.pat_tokens = after;
     }
+    // The type is kept twice as well: parsed, and as written for emission.
+    let before = crate::emit::type_tokens(&i.ty).to_string();
     v.visit_type_mut(&mut i.ty);
+    let after = crate::emit::type_tokens(&i.ty);
+    if after.to_string() != before {
+        i.ty_tokens = after;
+    }
 }
 
 #[cfg(feature = "item")]
