@@ -50,6 +50,19 @@ impl FromMeta for WithConfig {
             _ => return Err(err()),
         };
 
+        // winnow-syn does not parse `const` or `static` closures; reject the
+        // keywords up front, spanning them like the rejections upstream does.
+        if let Some(proc_macro2::TokenTree::Ident(ident)) = value.tokens.clone().into_iter().next()
+        {
+            if ident == "const" {
+                bail!(&ident.span(), "`const` keyword is not allowed here");
+            }
+            if ident == "static" {
+                // syn routes `static` to closure parsing, which fails at the `|`.
+                bail!(&ident.span(), "expected `|`");
+            }
+        }
+
         let expr = winnow_syn::expr::parse_expr(value.tokens.clone())
             .map_err(crate::winnow_compat::winnow_error)?;
 

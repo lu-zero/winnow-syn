@@ -22,13 +22,24 @@ pub(crate) fn parse_non_empty_paren_meta_list<T: FromMeta>(meta: &NestedMeta) ->
     T::from_nested_meta(meta)
 }
 
+/// The span of an attribute's whole argument group, matching the joined
+/// delimiter span upstream renders (compiler-provided, unlike `Span::join`).
+pub(crate) fn attr_delim_join_span(attr: &winnow_syn::attrs::Attribute) -> Span {
+    match attr.args_group() {
+        Some(group) => group.span(),
+        None => attr.span(),
+    }
+}
+
 pub(crate) fn require_non_empty_paren_meta_list_or_name_value(meta: &NestedMeta) -> Result {
     match &meta.kind {
-        NestedMetaKind::List(_) => {
+        NestedMetaKind::List(group) => {
             meta.require_parens_delim()?;
 
-            if meta.items()?.is_empty() {
-                bail!(&meta.full_span, "expected parameters in parentheses");
+            // Token-level, like upstream: the list may hold non-meta tokens,
+            // such as the type pattern in `on(&str, ...)`.
+            if group.stream().is_empty() {
+                bail!(&group.span(), "expected parameters in parentheses");
             }
         }
         NestedMetaKind::Flag => bail!(

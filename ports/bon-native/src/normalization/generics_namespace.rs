@@ -1,7 +1,6 @@
 use crate::util::prelude::*;
 use proc_macro2::{Ident, TokenTree};
 use std::collections::BTreeSet;
-use winnow_syn::attrs::MetaKind;
 use winnow_syn::visit::Visit;
 
 #[derive(Debug, Default, Clone)]
@@ -18,18 +17,11 @@ impl Visit for GenericsNamespace {
         self.idents.insert(ident.to_string());
     }
 
-    fn visit_meta_list(&mut self, meta_list: &winnow_syn::attrs::MetaItem) {
-        winnow_syn::visit::visit_meta_list(self, meta_list);
-        if let MetaKind::List(group) = &meta_list.kind {
-            self.visit_token_stream(group.stream());
-        }
-    }
-
-    fn visit_meta_name_value(&mut self, meta: &winnow_syn::attrs::MetaItem) {
-        winnow_syn::visit::visit_meta_name_value(self, meta);
-        if let MetaKind::Value(value) = &meta.kind {
-            self.visit_token_stream(value.tokens.clone());
-        }
+    fn visit_attribute(&mut self, attr: &winnow_syn::attrs::Attribute) {
+        // winnow-syn keeps foreign attributes as raw tokens, so meta() is
+        // empty for them; walk the tokens as written, like upstream does
+        // for meta lists.
+        self.visit_token_stream(attr.to_token_stream());
     }
 
     fn visit_lifetime(&mut self, lifetime: &Ident) {

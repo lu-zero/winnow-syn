@@ -30,6 +30,8 @@ pub(crate) struct SetterClosure {
     pub(crate) inputs: Vec<SetterClosureInput>,
     pub(crate) body: Box<winnow_syn::expr::Expr>,
     pub(crate) output: Option<SetterClosureOutput>,
+    /// The body's tokens as written, for span provenance in generated code.
+    pub(crate) body_tokens: Option<TokenStream>,
 }
 
 #[derive(Debug)]
@@ -42,6 +44,8 @@ pub(crate) struct SetterClosureOutput {
 pub(crate) struct SetterClosureInput {
     pub(crate) pat: winnow_syn::pat::Pat,
     pub(crate) ty: Box<winnow_syn::ty::Type>,
+    /// The type's tokens as written, for span provenance in generated code.
+    pub(crate) ty_tokens: Option<TokenStream>,
 }
 
 impl FromMeta for SetterClosure {
@@ -60,14 +64,17 @@ impl FromMeta for SetterClosure {
                         )
                     })?,
                     pat: input.pat,
+                    ty_tokens: input.ty_tokens,
                 })
             })
             .collect::<Result<_>>()?;
 
+        let output_span = closure.output_span;
         let return_type = match closure.output {
             None => None,
             Some(return_ty) => {
-                let err = || err!(&return_ty.span(), "{INVALID_RETURN_TYPE_ERROR}");
+                let span = output_span.unwrap_or_else(|| return_ty.span());
+                let err = || err!(&span, "{INVALID_RETURN_TYPE_ERROR}");
 
                 let ty = return_ty
                     .as_generic_angle_bracketed_path(|last_segment| {
@@ -121,6 +128,7 @@ impl FromMeta for SetterClosure {
             inputs,
             body: closure.body,
             output: return_type,
+            body_tokens: closure.body_tokens,
         })
     }
 }

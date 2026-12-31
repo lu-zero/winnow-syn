@@ -50,8 +50,11 @@ impl PosFnMember {
     }
 
     pub(crate) fn fn_input_param(&self) -> TokenStream {
-        let ty = &self.ty.norm;
         let ident = &self.ident;
+        let ty = self
+            .ty_tokens
+            .clone()
+            .unwrap_or_else(|| self.ty.norm.to_token_stream());
 
         if self.config.into.is_present() {
             quote! { #ident: impl Into<#ty> }

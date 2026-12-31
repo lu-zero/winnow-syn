@@ -1,5 +1,7 @@
 mod match_types;
 
+pub(crate) use match_types::respan_unsupported;
+
 use crate::util::prelude::*;
 use winnow_syn::Ident;
 use winnow_syn::path::{GenericArg, Path};

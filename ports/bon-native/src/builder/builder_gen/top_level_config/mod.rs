@@ -80,7 +80,10 @@ impl TopLevelConfig {
             .filter(|attr| attr.path() == "builder")
             .map(|attr| match attr.args() {
                 Some(args) if args.is_empty() => {
-                    bail!(&attr.span(), "expected parameters in parentheses")
+                    bail!(
+                        &crate::parsing::attr_delim_join_span(attr),
+                        "expected parameters in parentheses"
+                    )
                 }
                 Some(args) => Ok(args.iter().cloned().collect()),
                 None => Ok(TokenStream::new()),
@@ -306,16 +309,27 @@ impl FromMeta for IntoFutureConfig {
                 .parse_next(&mut input)
                 .map_err(crate::winnow_compat::winnow_error)?;
 
-            winnow_syn::punct('?')
-                .parse_next(&mut input)
-                .map_err(crate::winnow_compat::winnow_error)?;
-            let send_ident = winnow_syn::ident
-                .parse_next(&mut input)
-                .map_err(crate::winnow_compat::winnow_error)?;
-            if send_ident != "Send" {
-                bail!(&send_ident.span(), "expected `Send` after ?");
+            if matches!(
+                input.first(),
+                Some(proc_macro2::TokenTree::Punct(punct)) if punct.as_char() == '?'
+            ) {
+                winnow_syn::punct('?')
+                    .parse_next(&mut input)
+                    .map_err(crate::winnow_compat::winnow_error)?;
+                let send_ident = winnow_syn::ident
+                    .parse_next(&mut input)
+                    .map_err(crate::winnow_compat::winnow_error)?;
+                if send_ident != "Send" {
+                    bail!(&send_ident.span(), "expected `Send` after ?");
+                }
+                false
+            } else {
+                let span = input
+                    .first()
+                    .map(proc_macro2::TokenTree::span)
+                    .unwrap_or_else(Span::call_site);
+                bail!(&span, "expected `?Send` as the second argument");
             }
-            false
         } else {
             true
         };

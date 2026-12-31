@@ -1,8 +1,15 @@
+use super::StartFnGenerics;
 use super::member::PosFnMember;
 use crate::util::prelude::*;
+use proc_macro2::{Delimiter, Group};
+use winnow_syn::attrs::Attribute;
 
 impl super::BuilderGenCtx {
-    pub(super) fn start_fn(&self) -> Result<winnow_syn::item::Item> {
+    pub(super) fn start_fn(
+        &self,
+        generics_mode: StartFnGenerics,
+        allows: &[Attribute],
+    ) -> TokenStream {
         let builder_ident = &self.builder_type.ident;
         let docs = &self.start_fn.docs;
         let vis = &self.start_fn.vis;
@@ -98,7 +105,44 @@ impl super::BuilderGenCtx {
             };
 
         let const_ = self.const_.map(|const_| quote_spanned!(const_=> const));
-        let mut start_fn: winnow_syn::item::Item = winnow_syn::parse_quote! {
+
+        let span = self.start_fn.span;
+        let fn_token = quote_spanned!(span=> fn);
+
+        let body = {
+            let content = quote! {
+                #ide_hints
+                #( #start_fn_vars )*
+                #( #custom_fields_vars )*
+
+                #builder_ident {
+                    __unsafe_private_phantom: ::core::marker::PhantomData,
+                    #( #custom_fields_idents, )*
+                    #receiver_field_init
+                    #( #start_fn_args_fields_idents, )*
+                    __unsafe_private_named: #named_members_field_init,
+                }
+            };
+            let mut group = Group::new(Delimiter::Brace, content);
+            group.set_span(span);
+            group
+        };
+
+        // rustc accepts empty brackets, but emit none for empty generics to
+        // keep the generated signatures clean.
+        let (generics_tokens, where_tokens) = match generics_mode {
+            StartFnGenerics::OnFn => {
+                let decl = if generics_decl.is_empty() {
+                    TokenStream::new()
+                } else {
+                    quote!(< #(#generics_decl),* >)
+                };
+                (decl, quote!(#where_clause))
+            }
+            StartFnGenerics::OnImplHeader => (TokenStream::new(), TokenStream::new()),
+        };
+
+        quote! {
             #(#docs)*
             #[inline(always)]
             #[allow(
@@ -115,41 +159,13 @@ impl super::BuilderGenCtx {
                 // for an explanation).
                 clippy::elidable_lifetime_names
             )]
-            #vis #const_ fn #start_fn_ident< #(#generics_decl),* >(
+            #(#allows)*
+            #vis #const_ #fn_token #start_fn_ident #generics_tokens(
                 #receiver
                 #(#start_fn_params,)*
             ) -> #builder_ident< #(#generic_args,)* >
-            #where_clause
-            {
-                #ide_hints
-                #( #start_fn_vars )*
-                #( #custom_fields_vars )*
-
-                #builder_ident {
-                    __unsafe_private_phantom: ::core::marker::PhantomData,
-                    #( #custom_fields_idents, )*
-                    #receiver_field_init
-                    #( #start_fn_args_fields_idents, )*
-                    __unsafe_private_named: #named_members_field_init,
-                }
-            }
-        };
-
-        let span = self.start_fn.span;
-
-        let start_fn_item = match &mut start_fn.kind {
-            winnow_syn::item::ItemKind::Fn(fn_item) => fn_item,
-            _ => bail!(
-                &start_fn.span,
-                "internal error: the generated start function is not a function"
-            ),
-        };
-
-        start_fn_item.sig.fn_token = span;
-        if let winnow_syn::item::FnBody::Block(block) = &mut start_fn_item.body {
-            block.set_span(span);
+            #where_tokens
+            #body
         }
-
-        Ok(start_fn)
     }
 }

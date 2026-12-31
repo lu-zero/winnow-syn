@@ -26,7 +26,7 @@ pub(crate) mod prelude {
     pub(crate) use super::ident::IdentExt;
     pub(crate) use super::iterator::{IntoIteratorExt, IteratorExt};
     pub(crate) use super::meta_list::MetaListExt;
-    pub(crate) use super::ty::TypeExt;
+    pub(crate) use super::ty::{TypeExt, respan_unsupported};
     pub(crate) use super::vec::VecExt;
     pub(crate) use super::visibility::VisibilityExt;
     pub(crate) use super::{bail, err};

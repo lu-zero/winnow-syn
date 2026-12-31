@@ -6,6 +6,14 @@ use winnow_syn::meta::FromMeta;
 
 const DOCS_CONTEXT: &str = "builder struct's impl block";
 
+fn parse_docs(
+    meta: &winnow_syn::meta::NestedMeta,
+) -> Result<SpannedKey<Vec<winnow_syn::meta::Attribute>>> {
+    let docs = crate::parsing::parse_docs(meta)?;
+    crate::parsing::reject_self_mentions_in_docs(DOCS_CONTEXT, &docs.value)?;
+    Ok(docs)
+}
+
 fn parse_setter_fn(meta: &winnow_syn::meta::NestedMeta) -> Result<SpannedKey<ItemSigConfig>> {
     let params = ItemSigConfigParsing::new(meta, Some(DOCS_CONTEXT)).parse()?;
     let key = meta
@@ -147,10 +155,7 @@ impl SettersDocConfig {
             .map(crate::parsing::parse_non_empty_paren_meta_list::<Parsed>)
             .transpose()?;
 
-        let content = doc_content
-            .as_ref()
-            .map(crate::parsing::parse_docs)
-            .transpose()?;
+        let content = doc_content.as_ref().map(parse_docs).transpose()?;
 
         let mut me = Self {
             content,

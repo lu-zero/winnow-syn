@@ -3,7 +3,6 @@ use winnow::Parser;
 use winnow_syn::impl_from_meta;
 use winnow_syn::meta::Flag;
 use winnow_syn::meta::FromMeta;
-use winnow_syn::visit::Visit;
 
 #[derive(Debug)]
 pub(crate) struct OnConfig {
@@ -54,15 +53,16 @@ fn parse_on_config(tokens: TokenStream) -> Result<OnConfig> {
 
     let type_pattern =
         winnow_syn::ty::ty(&mut input).map_err(crate::winnow_compat::winnow_error)?;
+    let pattern_tokens = &all[..all.len() - input.len()];
 
     let comma_span = input
         .first()
         .map(proc_macro2::TokenTree::span)
         .unwrap_or_else(Span::call_site);
 
-    winnow_syn::punct(',')
-        .parse_next(&mut input)
-        .map_err(crate::winnow_compat::winnow_error)?;
+    if winnow_syn::punct(',').parse_next(&mut input).is_err() {
+        bail!(&comma_span, "expected `,`");
+    }
 
     let rest: TokenStream = input.iter().cloned().collect();
 
@@ -112,20 +112,7 @@ fn parse_on_config(tokens: TokenStream) -> Result<OnConfig> {
         ));
     }
 
-    struct FindAttr {
-        attr: Option<Span>,
-    }
-
-    impl Visit for FindAttr {
-        fn visit_attribute(&mut self, attr: &winnow_syn::attrs::Attribute) {
-            self.attr.get_or_insert(attr.span());
-        }
-    }
-
-    let mut find_attr = FindAttr { attr: None };
-    find_attr.visit_type(&type_pattern);
-
-    if let Some(attr) = find_attr.attr {
+    if let Some(attr) = find_nested_attr(pattern_tokens) {
         return Err(err!(
             &attr,
             "nested attributes are not allowed in the type pattern of \
@@ -135,7 +122,14 @@ fn parse_on_config(tokens: TokenStream) -> Result<OnConfig> {
 
     // The validation is done in the process of matching the types. To make
     // sure that matching traverses the full pattern we match it with itself.
-    let type_pattern_matches_itself = type_pattern.matches(&type_pattern)?;
+    let type_pattern_matches_itself = type_pattern.matches(&type_pattern).map_err(|error| {
+        // syn spans an unsupported node at its first token; winnow-syn's AST
+        // drops leading keyword spans (`dyn`, `impl`, `fn`, ...), so re-span
+        // the error to the pattern's first keyword token.
+        first_keyword_span(pattern_tokens)
+            .and_then(|span| respan_unsupported(&error, span))
+            .unwrap_or(error)
+    })?;
 
     assert!(
         type_pattern_matches_itself,
@@ -163,4 +157,59 @@ impl FromMeta for OnConfig {
 
         parse_on_config(tokens)
     }
+}
+
+/// The span of the first `#[...]` in the pattern tokens, skipping macro-call
+/// groups. winnow-syn's `BareFnArg` keeps no attributes, so an AST visit
+/// cannot see them; the raw tokens can.
+fn find_nested_attr(tokens: &[proc_macro2::TokenTree]) -> Option<Span> {
+    for (i, tt) in tokens.iter().enumerate() {
+        match tt {
+            proc_macro2::TokenTree::Punct(p) if p.as_char() == '#' => {
+                if let Some(proc_macro2::TokenTree::Group(g)) = tokens.get(i + 1) {
+                    if g.delimiter() == proc_macro2::Delimiter::Bracket {
+                        return Some(p.span());
+                    }
+                }
+            }
+            proc_macro2::TokenTree::Group(g) => {
+                let macro_call = i > 0
+                    && matches!(&tokens[i - 1], proc_macro2::TokenTree::Punct(p) if p.as_char() == '!');
+                if !macro_call {
+                    let inner: Vec<proc_macro2::TokenTree> = g.stream().into_iter().collect();
+                    if let Some(span) = find_nested_attr(&inner) {
+                        return Some(span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The pattern's first type-keyword token in source order, descending into
+/// groups but not macro-call groups (their tokens are opaque to matching).
+/// This is the token syn's `Spanned` gives the unsupported node that
+/// starts with a keyword (`dyn`, `impl`, `fn`, ...).
+fn first_keyword_span(tokens: &[proc_macro2::TokenTree]) -> Option<Span> {
+    const KEYWORDS: &[&str] = &["dyn", "impl", "fn", "unsafe", "extern", "for"];
+    for (i, tt) in tokens.iter().enumerate() {
+        if let proc_macro2::TokenTree::Ident(ident) = tt {
+            if KEYWORDS.contains(&ident.to_string().as_str()) {
+                return Some(ident.span());
+            }
+        }
+        if let proc_macro2::TokenTree::Group(g) = tt {
+            let macro_call = i > 0
+                && matches!(&tokens[i - 1], proc_macro2::TokenTree::Punct(p) if p.as_char() == '!');
+            if !macro_call {
+                let inner: Vec<proc_macro2::TokenTree> = g.stream().into_iter().collect();
+                if let Some(span) = first_keyword_span(&inner) {
+                    return Some(span);
+                }
+            }
+        }
+    }
+    None
 }

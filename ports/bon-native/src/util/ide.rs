@@ -23,14 +23,15 @@ fn paths_from_meta(meta: &[NestedMeta]) -> Vec<AttrPath> {
     meta.iter()
         .map(|meta| meta.path.clone())
         .filter(|path| {
-            // A keyword such as `const` is not a valid `use` path. syn's meta
-            // parser used to reject it, leaving `Meta::None`; the recovering
-            // winnow parser keeps it, so drop it here.
+            // A keyword or `_` is not a valid `use` path. syn's meta parser
+            // used to reject them, leaving `Meta::None`; the recovering winnow
+            // parser keeps them, so drop them here.
             let Some(first) = path.segments.first() else {
                 return true;
             };
             let name = first.to_string();
-            !is_keyword(&name) || matches!(name.as_str(), "crate" | "self" | "super")
+            name != "_"
+                && (!is_keyword(&name) || matches!(name.as_str(), "crate" | "self" | "super"))
         })
         .collect()
 }

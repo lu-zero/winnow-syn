@@ -76,6 +76,10 @@ pub(crate) struct PosFnMember {
     /// Type of the member
     pub(crate) ty: SyntaxVariant<Box<Type>>,
 
+    /// The type's tokens as written, when they still match the normalized
+    /// type; emitted in place of `ty.norm` to preserve their spans.
+    pub(crate) ty_tokens: Option<TokenStream>,
+
     /// Parameters configured by the user explicitly via attributes
     pub(crate) config: MemberConfig,
 }
@@ -96,6 +100,8 @@ pub(crate) struct RawMember {
     pub(crate) attrs: Vec<winnow_syn::meta::Attribute>,
     pub(crate) ident: proc_macro2::Ident,
     pub(crate) ty: SyntaxVariant<Box<Type>>,
+    /// The type's tokens as written, when the input syntax retained them.
+    pub(crate) ty_tokens: Option<TokenStream>,
     pub(crate) span: Span,
 }
 
@@ -117,11 +123,16 @@ impl Member {
 
                     match attr.args() {
                         None => bail!(
-                            &attr.span(),
-                            "this empty `builder` attribute is unexpected; remove it or                             pass parameters in parentheses: `builder(...)`"
+                            &attr.path_ast().span,
+                            "this empty `builder` attribute is unexpected; \
+                            remove it or pass parameters in parentheses: \
+                            `builder(...)`"
                         ),
                         Some([]) => {
-                            bail!(&attr.span(), "expected parameters in parentheses");
+                            bail!(
+                                &crate::parsing::attr_delim_join_span(attr),
+                                "expected parameters in parentheses"
+                            );
                         }
                         Some(_) => {}
                     }
@@ -168,6 +179,7 @@ impl Member {
                 attrs,
                 ident,
                 ty,
+                ty_tokens: _,
                 span: _,
             } = member;
 
@@ -291,13 +303,20 @@ impl PosFnMember {
             attrs: _,
             ident,
             ty,
+            ty_tokens,
             span: _,
         } = member;
+
+        // Emitting the tokens as written preserves their spans, but only while
+        // they still say what the normalized type says.
+        let ty_tokens =
+            ty_tokens.filter(|tokens| tokens.to_string() == ty.norm.to_token_stream().to_string());
 
         let mut me = Self {
             origin,
             ident,
             ty,
+            ty_tokens,
             config,
         };
 

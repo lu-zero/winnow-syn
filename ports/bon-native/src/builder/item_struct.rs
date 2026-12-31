@@ -1,4 +1,5 @@
 use super::builder_gen::MacroOutput;
+use super::builder_gen::StartFnGenerics;
 use super::builder_gen::input_struct::StructInputCtx;
 use crate::util::prelude::*;
 
@@ -7,20 +8,15 @@ pub(crate) fn generate(orig_struct: winnow_syn::derive::DeriveInput) -> Result<T
     let ctx = StructInputCtx::new(orig_struct)?;
 
     let MacroOutput {
-        mut start_fn,
+        start_fn,
+        impl_generics,
         other_items,
-    } = ctx.into_builder_gen_ctx()?.output()?;
-
-    let impl_generics = match &mut start_fn.kind {
-        winnow_syn::item::ItemKind::Fn(fn_item) => std::mem::take(&mut fn_item.sig.generics),
-        _ => bail!(
-            &start_fn.span,
-            "internal error: the generated start function is not a function"
-        ),
-    };
+    } = ctx
+        .into_builder_gen_ctx()?
+        .output(StartFnGenerics::OnImplHeader)?;
 
     let (generics_decl, generic_args, where_clause) =
-        winnow_syn::emit::generics_for_impl(&impl_generics);
+        impl_generics.expect("the derive path moves the start fn generics to the impl header");
 
     Ok(quote! {
         #[automatically_derived]

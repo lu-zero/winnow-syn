@@ -1,5 +1,6 @@
 use super::builder_gen::TopLevelConfig;
 use super::builder_gen::input_fn::{FnInputCtx, FnInputCtxParams, ImplCtx};
+use super::builder_gen::{MacroOutput, StartFnGenerics};
 use crate::normalization::{GenericsNamespace, SyntaxVariant};
 use crate::parsing::BonCratePath;
 use crate::util::prelude::*;
@@ -113,9 +114,9 @@ pub(crate) fn generate(impl_params: &ImplInputParams, mut orig_item: Item) -> Re
         .map(|(orig_item, norm_item)| {
             let mut config = TopLevelConfig::parse_for_fn(&orig_item, None)?;
 
-            if let BonCratePath::Explicit(path) = config.bon {
+            if let BonCratePath::Explicit(_, span) = config.bon {
                 bail!(
-                    &path.span(),
+                    &span,
                     "`crate` parameter should be specified via `#[bon(crate = path::to::bon)]` \
                     when impl block syntax is used; no need to specify it in the method's \
                     `#[builder]` attribute"
@@ -139,24 +140,30 @@ pub(crate) fn generate(impl_params: &ImplInputParams, mut orig_item: Item) -> Re
             let adapted_fn = ctx.adapted_fn()?;
             let warnings = ctx.warnings();
 
-            let mut output = ctx.into_builder_gen_ctx()?.output()?;
-            output.other_items.extend(warnings);
+            let MacroOutput {
+                start_fn,
+                impl_generics: _,
+                mut other_items,
+            } = ctx.into_builder_gen_ctx()?.output(StartFnGenerics::OnFn)?;
+            other_items.extend(warnings);
 
-            Result::<_>::Ok((adapted_fn, output))
+            // The impl block assembles its items as syntax trees, so re-parse.
+            let start_fn_item: Item = winnow_syn::parse_quote!(#start_fn);
+
+            Result::<_>::Ok((adapted_fn, start_fn_item, other_items))
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let new_impl_items = outputs.iter().flat_map(|(adapted_fn, output)| {
-        let start_fn = &output.start_fn;
-        [adapted_fn.clone(), start_fn.clone()]
-    });
+    let new_impl_items = outputs
+        .iter()
+        .flat_map(|(adapted_fn, start_fn, _)| [adapted_fn.clone(), start_fn.clone()]);
 
     let norm_selfful_impl_block = impl_block_mut(&mut norm_selfful_item)?;
 
     norm_selfful_impl_block.items = other_items;
     norm_selfful_impl_block.items.extend(new_impl_items);
 
-    let other_items = outputs.iter().map(|(_, output)| &output.other_items);
+    let other_items = outputs.iter().map(|(_, _, other_items)| other_items);
 
     Ok(quote! {
         // Keep the original impl block at the top. It seems like rust-analyzer
@@ -184,13 +191,19 @@ fn no_builder_attrs_error(other_items: &[Item]) -> Error {
             .iter()
             .find(|attr| attr.path().ends_with("builder"))?;
 
-        let builder_like_str = builder_like.path().to_string();
+        let builder_like_str = builder_like
+            .path_ast()
+            .segments
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("::");
         let builder_like_prefix = builder_like_str
             .strip_suffix("builder")
             .unwrap_or(&builder_like_str);
 
         Some(err!(
-            &builder_like.span(),
+            &builder_like.path_ast().span,
             "#[bon] macro found no #[builder] attributes in the impl block, but \
             it looks like this attribute was meant for #[bon]; note that #[bon] \
             expects a bare #[builder] attribute without the `{builder_like_prefix}` \

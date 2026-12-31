@@ -22,8 +22,20 @@ use models::{AssocMethodCtxParams, AssocMethodReceiverCtx, BuilderGenCtx, Finish
 use setters::SettersCtx;
 
 pub(crate) struct MacroOutput {
-    pub(crate) start_fn: winnow_syn::item::Item,
+    pub(crate) start_fn: TokenStream,
+    /// The `(decl, args, where)` halves for an impl header, when the start
+    /// fn's generics move to the enclosing impl instead of staying on the fn.
+    pub(crate) impl_generics: Option<(TokenStream, TokenStream, TokenStream)>,
     pub(crate) other_items: TokenStream,
+}
+
+/// Where the start fn's generics go.
+#[derive(Clone, Copy)]
+pub(crate) enum StartFnGenerics {
+    /// The fn declares them itself (free functions and impl methods).
+    OnFn,
+    /// The enclosing impl header carries them (the derive path).
+    OnImplHeader,
 }
 
 impl BuilderGenCtx {
@@ -51,13 +63,7 @@ impl BuilderGenCtx {
         self.named_members().filter(|member| member.is_stateful())
     }
 
-    pub(crate) fn output(self) -> Result<MacroOutput> {
-        let mut start_fn = self.start_fn()?;
-        let state_mod = state_mod::StateModGenCtx::new(&self).state_mod();
-        let builder_decl = self.builder_decl()?;
-        let builder_impl = self.builder_impl()?;
-        let builder_derives = self.builder_derives()?;
-
+    pub(crate) fn output(self, generics_mode: StartFnGenerics) -> Result<MacroOutput> {
         let default_allows = winnow_syn::attrs::parse_attribute(quote!(#[allow(
             // We have a `deprecated` lint on all `bon::__` items which we
             // use in the generated code extensively
@@ -71,6 +77,26 @@ impl BuilderGenCtx {
             .chain([default_allows])
             .collect::<Vec<_>>();
 
+        let start_fn = self.start_fn(generics_mode, &allows);
+
+        let impl_generics = match generics_mode {
+            StartFnGenerics::OnFn => None,
+            StartFnGenerics::OnImplHeader => {
+                let generics = self.start_fn.generics.as_ref().unwrap_or(&self.generics);
+                let generics = winnow_syn::generics::Generics {
+                    params: generics.decl_without_defaults.clone(),
+                    where_clause: generics.where_clause.clone(),
+                    open: None,
+                };
+                Some(winnow_syn::emit::generics_for_impl(&generics))
+            }
+        };
+
+        let state_mod = state_mod::StateModGenCtx::new(&self).state_mod();
+        let builder_decl = self.builder_decl()?;
+        let builder_impl = self.builder_impl()?;
+        let builder_derives = self.builder_derives()?;
+
         // Every item here is a single top-level item. We add the `allow`
         // attributes to each of them directly. Previously this code parsed
         // the final token stream into a parsed file, which resulted in a
@@ -83,10 +109,9 @@ impl BuilderGenCtx {
 
         let other_items = quote!(#(#other_items)*);
 
-        start_fn.attrs.extend(allows);
-
         Ok(MacroOutput {
             start_fn,
+            impl_generics,
             other_items,
         })
     }

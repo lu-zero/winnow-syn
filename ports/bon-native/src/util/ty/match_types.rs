@@ -196,13 +196,20 @@ pub(crate) fn match_types(scrutinee: &Type, pattern: &Type) -> Result<bool> {
     Ok(verdict)
 }
 
+const UNSUPPORTED_TAIL: &str = " is not supported in type patterns yet. If you have \
+    a use case for this, please open an issue at https://github.com/elastio/bon/issues.";
+
 fn unsupported_syntax_error(span: Span, syntax: &str) -> Error {
-    err!(
-        &span,
-        "{syntax} is not supported in type patterns yet. If you have \
-        a use case for this, please open an issue at \
-        https://github.com/elastio/bon/issues.",
-    )
+    err!(&span, "{syntax}{}", UNSUPPORTED_TAIL)
+}
+
+/// Re-creates an unsupported-syntax error at `span`, keeping its message.
+/// Returns `None` when `error` is not an unsupported-syntax error.
+pub(crate) fn respan_unsupported(error: &Error, span: Span) -> Option<Error> {
+    let message = error.to_string();
+    message
+        .contains(UNSUPPORTED_TAIL)
+        .then(|| Error::custom(message).with_span_span(span))
 }
 
 #[cfg(test)]

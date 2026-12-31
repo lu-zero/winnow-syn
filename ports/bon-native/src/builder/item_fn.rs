@@ -1,5 +1,5 @@
 use super::builder_gen::input_fn::{FnInputCtx, FnInputCtxParams};
-use super::builder_gen::{MacroOutput, TopLevelConfig};
+use super::builder_gen::{MacroOutput, StartFnGenerics, TopLevelConfig};
 use crate::normalization::SyntaxVariant;
 use crate::util::prelude::*;
 use winnow_syn::item::Item;
@@ -31,8 +31,9 @@ pub(crate) fn generate(
 
     let MacroOutput {
         start_fn,
+        impl_generics: _,
         other_items,
-    } = ctx.into_builder_gen_ctx()?.output()?;
+    } = ctx.into_builder_gen_ctx()?.output(StartFnGenerics::OnFn)?;
 
     Ok(quote! {
         // Keep original function at the top. It seems like rust-analyzer

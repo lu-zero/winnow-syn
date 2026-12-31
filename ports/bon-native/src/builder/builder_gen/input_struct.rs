@@ -30,9 +30,12 @@ fn parse_top_level_config(item_struct: &DeriveInput) -> Result<TopLevelConfig> {
 
             match attr.args() {
                 Some(args) if !args.is_empty() => Ok(args.iter().cloned().collect()),
-                Some(_) => bail!(&attr.span(), "expected parameters in parentheses"),
+                Some(_) => bail!(
+                    &crate::parsing::attr_delim_join_span(attr),
+                    "expected parameters in parentheses"
+                ),
                 None => bail!(
-                    &attr.span(),
+                    &attr.path_ast().span,
                     "this empty `#[builder]` attribute is redundant; remove it"
                 ),
             }
@@ -102,7 +105,7 @@ impl StructInputCtx {
                 Data::Struct(Fields::Named(fields)) => Ok(fields),
                 _ => {
                     bail!(
-                        &struct_item.span,
+                        &struct_item.keyword_span,
                         "Only structs with named fields are supported"
                     )
                 }
@@ -131,6 +134,7 @@ impl StructInputCtx {
                     attrs: norm_field.attrs.clone(),
                     ident,
                     ty,
+                    ty_tokens: Some(orig_field.ty_tokens.clone()),
                     span: orig_field
                         .ident
                         .as_ref()

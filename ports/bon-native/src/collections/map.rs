@@ -2,23 +2,28 @@ use crate::util::prelude::*;
 use winnow::Parser;
 use winnow_syn::Input;
 use winnow_syn::Result as WinnowResult;
-use winnow_syn::expr::Expr;
 use winnow_syn::punctuated::Punctuated;
 
-pub(crate) fn parse_macro_input(tokens: TokenStream) -> Result<Punctuated<(Expr, Expr), ()>> {
+use super::SpannedExpr;
+
+pub(crate) fn parse_macro_input(
+    tokens: TokenStream,
+) -> Result<Punctuated<(SpannedExpr, SpannedExpr), ()>> {
     winnow_syn::parse_stream(tokens, parse_terminated_map_pairs)
         .map_err(crate::winnow_compat::winnow_error)
 }
 
 /// A manual `Punctuated::parse_terminated`: winnow-syn's `Punctuated` parser
 /// works on the borrowing `Tokens` stream, while `expr` works on `Input`.
-fn parse_terminated_map_pairs(input: &mut Input<'_>) -> WinnowResult<Punctuated<(Expr, Expr), ()>> {
+fn parse_terminated_map_pairs(
+    input: &mut Input<'_>,
+) -> WinnowResult<Punctuated<(SpannedExpr, SpannedExpr), ()>> {
     let mut list = Punctuated::new();
 
     while !input.is_empty() {
-        let key = winnow_syn::expr::expr(input)?;
+        let key = super::parse_spanned(input)?;
         winnow_syn::punct(':').parse_next(input)?;
-        let value = winnow_syn::expr::expr(input)?;
+        let value = super::parse_spanned(input)?;
 
         list.push_value((key, value));
 
@@ -33,11 +38,12 @@ fn parse_terminated_map_pairs(input: &mut Input<'_>) -> WinnowResult<Punctuated<
     Ok(list)
 }
 
-pub(crate) fn generate(entries: Punctuated<(Expr, Expr), ()>) -> TokenStream {
+pub(crate) fn generate(entries: Punctuated<(SpannedExpr, SpannedExpr), ()>) -> TokenStream {
     let error =
         super::validate_expressions_are_unique("key in the map", entries.iter().map(|(k, _)| k));
 
     let items = entries.into_iter().map(|(key, value)| {
+        let (key, value) = (key.expr, value.expr);
         quote!((
             ::core::convert::Into::into(#key),
             ::core::convert::Into::into(#value),

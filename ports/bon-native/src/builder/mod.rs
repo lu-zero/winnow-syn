@@ -18,6 +18,13 @@ fn try_generate_from_derive(item: TokenStream) -> Result<TokenStream> {
     let input = winnow_syn::derive::derive_input_with_helpers(item, &["builder"])
         .map_err(crate::winnow_compat::winnow_error)?;
 
+    if !matches!(input.data, winnow_syn::derive::Data::Struct(_)) {
+        bail!(
+            &Span::call_site(),
+            "only `struct` items are supported by the `#[derive(bon::Builder)]` attribute"
+        );
+    }
+
     item_struct::generate(input)
 }
 
@@ -60,13 +67,13 @@ fn try_generate_from_attr(params: TokenStream, item: TokenStream) -> Result<Toke
             if matches!(derive_input.data, winnow_syn::derive::Data::Struct(_)) =>
         {
             bail!(
-                &derive_input.ident.span(),
+                &derive_input.keyword_span,
                 "to generate a builder for a struct, use `#[derive(bon::Builder)]` instead; \
                  `#[bon::builder]` syntax is supported only for functions starting with bon v3"
             )
         }
         _ => bail!(
-            &input.item.span,
+            &Span::call_site(),
             "only `fn` items are supported by the `#[bon::builder]` attribute"
         ),
     };

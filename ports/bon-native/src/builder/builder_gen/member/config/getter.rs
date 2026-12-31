@@ -96,7 +96,9 @@ impl FromMeta for GetterConfig {
 fn parse_docs(
     meta: &winnow_syn::meta::NestedMeta,
 ) -> Result<SpannedKey<Vec<winnow_syn::meta::Attribute>>> {
-    crate::parsing::parse_docs(meta)
+    let docs = crate::parsing::parse_docs(meta)?;
+    crate::parsing::reject_self_mentions_in_docs("builder struct's impl block", &docs.value)?;
+    Ok(docs)
 }
 
 fn parse_deref(

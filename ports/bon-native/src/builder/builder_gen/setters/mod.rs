@@ -36,10 +36,11 @@ impl<'a> SettersCtx<'a> {
             inputs = vec![(
                 pat_ident("value"),
                 winnow_syn::parse_quote!(impl Into<#member_type>),
+                None,
             )];
             expr = quote!(Into::into(value));
         } else {
-            inputs = vec![(pat_ident("value"), (*member_type).clone())];
+            inputs = vec![(pat_ident("value"), (*member_type).clone(), None)];
             expr = quote!(value);
         }
 
@@ -68,7 +69,7 @@ impl<'a> SettersCtx<'a> {
         let some_fn = Setter {
             item: items.some_fn,
             imp: SetterImpl {
-                inputs: vec![(pat_ident("value"), underlying_ty.clone())],
+                inputs: vec![(pat_ident("value"), underlying_ty.clone(), None)],
                 body: SetterBody::Forward {
                     body: {
                         let option_fn_name = &items.option_fn.name;
@@ -86,6 +87,7 @@ impl<'a> SettersCtx<'a> {
                 inputs: vec![(
                     pat_ident("value"),
                     winnow_syn::parse_quote!(Option<#underlying_ty>),
+                    None,
                 )],
                 body: SetterBody::SetMember {
                     expr: if self.member.config.into.is_present() {
@@ -111,7 +113,7 @@ impl<'a> SettersCtx<'a> {
 
         let idents = inputs
             .iter()
-            .map(|(pat, _)| {
+            .map(|(pat, _, _)| {
                 let winnow_syn::pat::PatKind::Ident(binding) = &pat.kind else {
                     return Err(err!(
                         &pat.span(),
@@ -151,12 +153,13 @@ impl<'a> SettersCtx<'a> {
 
         let option_fn_impl = SetterImpl {
             inputs: {
-                let input_types = inputs.iter().map(|(_, ty)| ty);
+                let input_types = inputs.iter().map(|(_, ty, _)| ty);
                 let input_types = tuple_if_many(quote!(#( #input_types, )*));
 
                 vec![(
                     pat_ident("value"),
                     winnow_syn::parse_quote!(Option<#input_types>),
+                    None,
                 )]
             },
             body: SetterBody::SetMember {
@@ -194,12 +197,18 @@ impl<'a> SettersCtx<'a> {
     fn underlying_inputs_from_with(
         &self,
         with: &WithConfig,
-    ) -> Result<Vec<(winnow_syn::pat::Pat, Type)>> {
+    ) -> Result<Vec<(winnow_syn::pat::Pat, Type, Option<TokenStream>)>> {
         let inputs = match with {
             WithConfig::Closure(closure) => closure
                 .inputs
                 .iter()
-                .map(|input| (input.pat.clone(), (*input.ty).clone()))
+                .map(|input| {
+                    (
+                        input.pat.clone(),
+                        (*input.ty).clone(),
+                        input.ty_tokens.clone(),
+                    )
+                })
                 .collect(),
             WithConfig::Some(some) => {
                 let input_ty = self
@@ -225,7 +234,7 @@ impl<'a> SettersCtx<'a> {
                         }
                     })?;
 
-                vec![(pat_ident("value"), input_ty.clone())]
+                vec![(pat_ident("value"), input_ty.clone(), None)]
             }
             WithConfig::FromIter(from_iter) => {
                 let collection_ty = self.member.underlying_norm_ty();
@@ -290,6 +299,7 @@ impl<'a> SettersCtx<'a> {
                 vec![(
                     pat_ident("iter"),
                     winnow_syn::parse_quote!(impl IntoIterator<Item = #item_ty>),
+                    None,
                 )]
             }
         };
@@ -310,7 +320,11 @@ impl<'a> SettersCtx<'a> {
         with: &WithConfig,
         closure: &SetterClosure,
     ) -> TokenStream {
-        let body = &closure.body;
+        let body_ast = &closure.body;
+        let body: TokenStream = closure
+            .body_tokens
+            .clone()
+            .unwrap_or_else(|| body_ast.to_token_stream());
 
         let ty = self.member.underlying_norm_ty().to_token_stream();
 
@@ -339,8 +353,8 @@ impl<'a> SettersCtx<'a> {
         }
 
         // Avoid wrapping the body in a block if it's already a block.
-        let body = if matches!(body.as_ref(), winnow_syn::expr::Expr::Block(_)) {
-            body.to_token_stream()
+        let body = if matches!(body_ast.as_ref(), winnow_syn::expr::Expr::Block(_)) {
+            body
         } else {
             quote!({ #body })
         };
@@ -459,8 +473,11 @@ impl<'a> SettersCtx<'a> {
         });
 
         let SetterItem { name, vis, docs } = item;
-        let pats = imp.inputs.iter().map(|(pat, _)| pat);
-        let types = imp.inputs.iter().map(|(_, ty)| ty);
+        let pats = imp.inputs.iter().map(|(pat, _, _)| pat);
+        let types = imp
+            .inputs
+            .iter()
+            .map(|(_, ty, raw)| raw.clone().unwrap_or_else(|| ty.to_token_stream()));
         let const_ = self
             .base
             .const_
@@ -490,7 +507,7 @@ struct Setter {
 }
 
 struct SetterImpl {
-    inputs: Vec<(winnow_syn::pat::Pat, Type)>,
+    inputs: Vec<(winnow_syn::pat::Pat, Type, Option<TokenStream>)>,
     body: SetterBody,
 }
 
