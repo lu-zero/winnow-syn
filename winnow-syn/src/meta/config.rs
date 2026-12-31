@@ -187,8 +187,13 @@ impl ConfigError {
         self.into_vec()
             .into_iter()
             .map(|error| {
-                let span = error.span();
-                let message = error.to_string();
+                // Like darling: an explicit span makes the location path
+                // redundant, so only the message is rendered; without one,
+                // the locations help pinpoint the issue at the call site.
+                let (span, message) = match error.span {
+                    Some(span) => (span, error.kind.to_string()),
+                    None => (Span::call_site(), error.to_string()),
+                };
                 quote_spanned!(span=> ::core::compile_error! { #message })
             })
             .collect()
@@ -950,6 +955,16 @@ mod tests {
             tokens.contains("Missing field `second` at field"),
             "{tokens}"
         );
+    }
+
+    #[test]
+    fn write_errors_drops_locations_when_a_span_is_set() {
+        let error = ConfigError::missing_field("second")
+            .at("field")
+            .with_span_span(Span::call_site());
+        let tokens = error.write_errors().to_string();
+        assert!(tokens.contains("Missing field `second`"), "{tokens}");
+        assert!(!tokens.contains(" at field"), "{tokens}");
     }
 
     #[test]

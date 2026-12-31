@@ -103,8 +103,25 @@ pub trait FromMeta: Sized {
     /// Parses `key = value`.
     #[cfg(feature = "meta-derive")]
     fn from_value(value: &MetaValue) -> std::result::Result<Self, ConfigError> {
-        let _ = value;
-        Err(ConfigError::unexpected_type("value"))
+        // Darling's defaults name the literal's type and span the value.
+        let name = match value.lit() {
+            Some(crate::grammar::Lit::Bool { .. }) => "bool",
+            Some(crate::grammar::Lit::Str { .. }) => "string",
+            Some(crate::grammar::Lit::Char { .. }) => "char",
+            Some(crate::grammar::Lit::Int { .. }) => "int",
+            Some(crate::grammar::Lit::Other { token, .. }) => {
+                let text = token.to_string();
+                if text.starts_with("b\"") {
+                    "byte string"
+                } else if text.starts_with("b'") {
+                    "byte"
+                } else {
+                    "float"
+                }
+            }
+            None => "value",
+        };
+        Err(ConfigError::unexpected_type(name).with_span_span(value.span()))
     }
 }
 
