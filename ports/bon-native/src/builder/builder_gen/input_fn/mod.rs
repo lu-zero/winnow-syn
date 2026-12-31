@@ -343,7 +343,7 @@ impl<'a> FnInputCtx<'a> {
                     attrs: arg.norm.attrs.clone(),
                     ident: pat.ident.clone(),
                     ty,
-                    ty_tokens: None,
+                    ty_tokens: Some(arg.orig.ty_tokens.clone()),
                     span: pat.ident.span(),
                 })
             })
