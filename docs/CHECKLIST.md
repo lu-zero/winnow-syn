@@ -56,8 +56,10 @@ with it by `just bench`.
       One message differs: syn's "unexpected end of input, " prefix
       (`tools/miette-suite`).
 - [~] `bon-native`, bon-macros 3.10.3: the released derive's runtime behavior,
-      with `darling` and `prettyplease` replaced. Its compile-fail UI
-      diagnostics are not identical yet ([bench/README.md](../bench/README.md)).
+      with `darling` and `prettyplease` replaced, and its compile-fail UI
+      diagnostics byte-for-byte on 41 cases (37 of bon's own plus four
+      fn-argument cases) diffed against the released macro. Ticking needs
+      a repo-side runner (`tools/bon-suite`, planned).
 - [ ] deser-native's conformance test runs without `DESER_SRC`; it skips today.
 - [x] deser-native has no unused items or `#[allow(dead_code)]`: its unused
       resolution layer is gone.  Its modules still do not follow
@@ -246,13 +248,17 @@ owned-token closures, no needless stream copies). What is left:
 The saved bon family at `d14bf27` is the baseline: clean build -37.6% dev,
 -37.4% release, -58.9% optimized; expansion -10.6/-8.6/-1.3%; stripped dylib
 3114/2986/2410 KiB.  The emission batch after it (`b39edc1`, `96ccfc5`)
-measures another -0.99% of native instructions and has no saved full run yet.
+measures another -0.99% of native instructions; both are covered by the
+saved runs below.  For sub-1% deltas use `perf stat -e instructions:u`
+through `~/.local/bin/perf-node` (interleaved A/B, at least 4 runs):
+task-clock is load-sensitive and has produced false alarms before.
 
-Re-run `RUSTUP_TOOLCHAIN=1.100.0 just cpus=96-127 bench bon` on the 0.3.0
-candidate and compare with that baseline.  For sub-1% deltas use
-`perf stat -e instructions:u` through `~/.local/bin/perf-node` (interleaved
-A/B, at least 4 runs): task-clock is load-sensitive and has produced false
-alarms before.
+### Measured after 0.4.0
+
+The saved bon family at `435a9c2` (`ebd60b6`): clean build -35.2/-35.1/-55.1%,
+expansion -10.3/-9.8/+0.4%, stripped dylib 3307/3115/2731 KiB. Re-measured at
+`706c2ed` (`44e742e`) after the fn-argument and close-span retention commits:
+within-run numbers unchanged within noise, every stripped dylib identical.
 
 Items to measure with the bump: the emission residual, the `Attribute`
 single-source rewrite, `Group` variants, closing-delimiter spans, and the
