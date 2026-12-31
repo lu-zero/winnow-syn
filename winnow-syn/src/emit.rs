@@ -215,7 +215,7 @@ pub(crate) fn generic_args_tokens_into(
         }
         generic_arg_tokens_into(arg, out);
     }
-    push_punct(out, '>');
+    push_punct_at(out, '>', args.close_span.unwrap_or(span));
 }
 
 fn generic_arg_tokens_into(arg: &GenericArg, out: &mut TokenStream) {

@@ -55,6 +55,8 @@ pub struct GenericArgs {
     pub turbofish: bool,
     /// The `<`, when written.
     pub open_span: Option<Span>,
+    /// The `>`, when written.
+    pub close_span: Option<Span>,
 }
 
 /// One generic argument.
@@ -284,9 +286,11 @@ fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> 
     };
     advance(input);
     let mut args = Vec::new();
+    let mut close_span = None;
     loop {
         match input.first() {
             Some(tt) if is_punct(tt, '>') => {
+                close_span = Some(tt.span());
                 advance(input);
                 break;
             }
@@ -311,6 +315,7 @@ fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> 
         bracketed: true,
         turbofish,
         open_span: Some(open_span),
+        close_span,
     })
 }
 
@@ -633,6 +638,31 @@ mod tests {
         assert!(args.bracketed && args.turbofish && args.args.len() == 1);
         let args = &p("f::<>").segments[0].args;
         assert!(args.bracketed && args.turbofish && args.is_empty());
+    }
+
+    #[test]
+    fn angle_brackets_keep_their_written_spans() {
+        let path = p("Option<()>");
+        let args = &path.segments[0].args;
+        let open = args.open_span.expect("written `<`");
+        let close = args.close_span.expect("written `>`");
+        // Emission honors both: the emitted puncts carry the written spans.
+        let puncts: Vec<_> = crate::emit::path_tokens(&path)
+            .into_iter()
+            .filter_map(|tt| match tt {
+                proc_macro2::TokenTree::Punct(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            puncts.len(),
+            2,
+            "`Option<()>`: `<` and `>`, the parens are a group"
+        );
+        assert!(crate::error::same_span(puncts[0].span(), open));
+        assert!(crate::error::same_span(puncts[1].span(), close));
+        // Constructed args have no written brackets.
+        assert!(GenericArgs::default().close_span.is_none());
     }
 
     #[test]
