@@ -33,14 +33,10 @@ impl<'a> SettersCtx<'a> {
             inputs = self.underlying_inputs_from_with(with)?;
             expr = self.member_expr_from_with(with);
         } else if self.member.config.into.is_present() {
-            inputs = vec![(
-                pat_ident("value"),
-                winnow_syn::parse_quote!(impl Into<#member_type>),
-                None,
-            )];
+            inputs = vec![(pat_ident("value"), quote!(impl Into<#member_type>), None)];
             expr = quote!(Into::into(value));
         } else {
-            inputs = vec![(pat_ident("value"), (*member_type).clone(), None)];
+            inputs = vec![(pat_ident("value"), member_type.to_token_stream(), None)];
             expr = quote!(value);
         }
 
@@ -60,16 +56,16 @@ impl<'a> SettersCtx<'a> {
         }
 
         let underlying_ty = self.member.underlying_norm_ty();
-        let underlying_ty: Type = if self.member.config.into.is_present() {
-            winnow_syn::parse_quote!(impl Into<#underlying_ty>)
+        let some_fn_ty = if self.member.config.into.is_present() {
+            quote!(impl Into<#underlying_ty>)
         } else {
-            underlying_ty.clone()
+            underlying_ty.to_token_stream()
         };
 
         let some_fn = Setter {
             item: items.some_fn,
             imp: SetterImpl {
-                inputs: vec![(pat_ident("value"), underlying_ty.clone(), None)],
+                inputs: vec![(pat_ident("value"), some_fn_ty.clone(), None)],
                 body: SetterBody::Forward {
                     body: {
                         let option_fn_name = &items.option_fn.name;
@@ -84,11 +80,7 @@ impl<'a> SettersCtx<'a> {
         let option_fn = Setter {
             item: items.option_fn,
             imp: SetterImpl {
-                inputs: vec![(
-                    pat_ident("value"),
-                    winnow_syn::parse_quote!(Option<#underlying_ty>),
-                    None,
-                )],
+                inputs: vec![(pat_ident("value"), quote!(Option<#some_fn_ty>), None)],
                 body: SetterBody::SetMember {
                     expr: if self.member.config.into.is_present() {
                         quote! {
@@ -153,14 +145,14 @@ impl<'a> SettersCtx<'a> {
 
         let option_fn_impl = SetterImpl {
             inputs: {
-                let input_types = inputs.iter().map(|(_, ty, _)| ty);
+                let input_types = inputs.iter().map(|(_, tokens, ty)| {
+                    ty.as_ref()
+                        .map(|ty| ty.to_token_stream())
+                        .unwrap_or_else(|| tokens.clone())
+                });
                 let input_types = tuple_if_many(quote!(#( #input_types, )*));
 
-                vec![(
-                    pat_ident("value"),
-                    winnow_syn::parse_quote!(Option<#input_types>),
-                    None,
-                )]
+                vec![(pat_ident("value"), quote!(Option<#input_types>), None)]
             },
             body: SetterBody::SetMember {
                 expr: {
@@ -197,7 +189,7 @@ impl<'a> SettersCtx<'a> {
     fn underlying_inputs_from_with(
         &self,
         with: &WithConfig,
-    ) -> Result<Vec<(winnow_syn::pat::Pat, Type, Option<TokenStream>)>> {
+    ) -> Result<Vec<(winnow_syn::pat::Pat, TokenStream, Option<Type>)>> {
         let inputs = match with {
             WithConfig::Closure(closure) => closure
                 .inputs
@@ -205,8 +197,11 @@ impl<'a> SettersCtx<'a> {
                 .map(|input| {
                     (
                         input.pat.clone(),
-                        (*input.ty).clone(),
-                        input.ty_tokens.clone(),
+                        input
+                            .ty_tokens
+                            .clone()
+                            .unwrap_or_else(|| input.ty.to_token_stream()),
+                        Some((*input.ty).clone()),
                     )
                 })
                 .collect(),
@@ -234,7 +229,7 @@ impl<'a> SettersCtx<'a> {
                         }
                     })?;
 
-                vec![(pat_ident("value"), input_ty.clone(), None)]
+                vec![(pat_ident("value"), input_ty.to_token_stream(), None)]
             }
             WithConfig::FromIter(from_iter) => {
                 let collection_ty = self.member.underlying_norm_ty();
@@ -298,7 +293,7 @@ impl<'a> SettersCtx<'a> {
 
                 vec![(
                     pat_ident("iter"),
-                    winnow_syn::parse_quote!(impl IntoIterator<Item = #item_ty>),
+                    quote!(impl IntoIterator<Item = #item_ty>),
                     None,
                 )]
             }
@@ -474,10 +469,7 @@ impl<'a> SettersCtx<'a> {
 
         let SetterItem { name, vis, docs } = item;
         let pats = imp.inputs.iter().map(|(pat, _, _)| pat);
-        let types = imp
-            .inputs
-            .iter()
-            .map(|(_, ty, raw)| raw.clone().unwrap_or_else(|| ty.to_token_stream()));
+        let types = imp.inputs.iter().map(|(_, tokens, _)| tokens);
         let const_ = self
             .base
             .const_
@@ -507,7 +499,10 @@ struct Setter {
 }
 
 struct SetterImpl {
-    inputs: Vec<(winnow_syn::pat::Pat, Type, Option<TokenStream>)>,
+    /// The tokens are what `setter_method` emits. The AST is kept only for
+    /// closure inputs, whose retained tokens can differ from the AST emission
+    /// that `setters_for_optional_member_having_with` interpolates.
+    inputs: Vec<(winnow_syn::pat::Pat, TokenStream, Option<Type>)>,
     body: SetterBody,
 }
 
@@ -723,6 +718,17 @@ fn well_known_default(ty: &Type) -> Option<TokenStream> {
 }
 
 fn pat_ident(ident_name: &'static str) -> winnow_syn::pat::Pat {
-    let ident = Ident::new(ident_name, Span::call_site());
-    winnow_syn::parse_quote!(#ident)
+    let span = Span::call_site();
+    winnow_syn::pat::Pat {
+        kind: winnow_syn::pat::PatKind::Ident(winnow_syn::pat::Binding {
+            by_ref: false,
+            ref_span: None,
+            mutable: false,
+            mut_span: None,
+            ident: Ident::new(ident_name, span),
+            subpat: None,
+            span,
+        }),
+        span,
+    }
 }
