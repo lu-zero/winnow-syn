@@ -61,7 +61,9 @@ fn try_generate_from_attr(params: TokenStream, item: TokenStream) -> Result<Toke
 
             let config = TopLevelConfig::parse_for_fn(&input.item, Some(input.config.clone()))?;
 
-            item_fn::generate(config, input.item, &namespace)?
+            let triggers = generate_completion_triggers(input.config);
+
+            item_fn::generate(config, input.item, &namespace, triggers)?
         }
         winnow_syn::item::ItemKind::Derive(derive_input)
             if matches!(derive_input.data, winnow_syn::derive::Data::Struct(_)) =>
@@ -78,9 +80,7 @@ fn try_generate_from_attr(params: TokenStream, item: TokenStream) -> Result<Toke
         ),
     };
 
-    let output = [generate_completion_triggers(input.config), main_output].concat();
-
-    Ok(output)
+    Ok(main_output)
 }
 
 fn generate_completion_triggers(params: TokenStream) -> TokenStream {

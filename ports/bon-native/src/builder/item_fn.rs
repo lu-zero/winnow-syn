@@ -8,6 +8,7 @@ pub(crate) fn generate(
     config: TopLevelConfig,
     orig_fn: Item,
     namespace: &crate::normalization::GenericsNamespace,
+    triggers: TokenStream,
 ) -> Result<TokenStream> {
     let mut norm_fn = orig_fn.clone();
 
@@ -36,6 +37,7 @@ pub(crate) fn generate(
     } = ctx.into_builder_gen_ctx()?.output(StartFnGenerics::OnFn)?;
 
     Ok(quote! {
+        #triggers
         // Keep original function at the top. It seems like rust-analyzer
         // does better job of highlighting syntax when it is here. Assuming
         // this is because rust-analyzer prefers the first occurrence of the
