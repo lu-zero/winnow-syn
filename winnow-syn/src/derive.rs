@@ -90,6 +90,10 @@ pub struct Field {
     pub ident: Option<Ident>,
     /// The type, parsed.
     pub ty: Type,
+    /// The type's tokens as written, before parsing.  Emission re-emits from
+    /// [`Field::ty`] instead; this is for consumers that need the original
+    /// tokens and their spans.
+    pub ty_tokens: TokenStream,
 }
 
 /// One variant of an enum.
@@ -837,6 +841,7 @@ fn field_from_stream(
         vis: vis.tokens,
         ident: name,
         ty,
+        ty_tokens: tokens_to_stream(&before[..consumed]),
     }))
 }
 
@@ -1120,6 +1125,27 @@ mod tests {
         assert_eq!(fields.len(), 3);
         assert_eq!(fields[1].attrs.len(), 1);
         assert!(matches!(fields[1].ty, Type::Ref { .. }));
+    }
+
+    #[test]
+    fn field_type_tokens_cover_exactly_the_type() {
+        let input: TokenStream = "struct S { a: Option<()>, b: u32 }".parse().unwrap();
+        let parsed = derive_input(input).unwrap();
+        let Data::Struct(Fields::Named(fields)) = parsed.data else {
+            panic!()
+        };
+        let tokens: Vec<_> = fields[0].ty_tokens.clone().into_iter().collect();
+        assert_eq!(tokens.len(), 4, "the name and the comma are excluded");
+        assert_eq!(tokens[0].to_string(), "Option");
+        assert_eq!(tokens[3].to_string(), ">");
+        let Data::Struct(Fields::Unnamed(fields)) =
+            derive_input("struct P(u32, String);".parse().unwrap())
+                .unwrap()
+                .data
+        else {
+            panic!()
+        };
+        assert_eq!(fields[1].ty_tokens.to_string(), "String");
     }
 
     #[test]
