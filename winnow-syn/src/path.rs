@@ -286,13 +286,12 @@ fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> 
     };
     advance(input);
     let mut args = Vec::new();
-    let mut close_span = None;
-    loop {
+    let close_span = loop {
         match input.first() {
             Some(tt) if is_punct(tt, '>') => {
-                close_span = Some(tt.span());
+                let span = tt.span();
                 advance(input);
-                break;
+                break span;
             }
             Some(tt) if is_punct(tt, ',') => {
                 return Err(SpanError::at(input, "generic argument"));
@@ -309,13 +308,13 @@ fn generic_args(input: &mut Tokens<'_>, turbofish: bool) -> Result<GenericArgs> 
             None => return Err(SpanError::at(input, "`>`")),
             _ => return Err(SpanError::at(input, "`,` or `>`")),
         }
-    }
+    };
     Ok(GenericArgs {
         args,
         bracketed: true,
         turbofish,
         open_span: Some(open_span),
-        close_span,
+        close_span: Some(close_span),
     })
 }
 
