@@ -23,4 +23,4 @@ ident_case = "1"
 prettyplease = "0.3"
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "=3.0.6", features = ["full", "visit", "visit-mut"] }
+syn = { version = "=3.0.15", features = ["full", "visit", "visit-mut"] }

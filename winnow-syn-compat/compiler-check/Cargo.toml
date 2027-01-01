@@ -10,5 +10,5 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "1.0.91"
 quote = "1.0.35"
-syn = "=3.0.6"
+syn = "=3.0.15"
 winnow-syn-compat = { path = ".." }

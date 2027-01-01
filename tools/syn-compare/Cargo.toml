@@ -7,5 +7,5 @@ publish = false
 [dependencies]
 proc-macro2 = { version = "1.0.91", features = ["span-locations"] }
 quote = "1.0.35"
-syn = { version = "=3.0.6", features = ["full", "visit", "visit-mut", "extra-traits"] }
+syn = { version = "=3.0.15", features = ["full", "visit", "visit-mut", "extra-traits"] }
 winnow-syn = { path = "../../winnow-syn" }

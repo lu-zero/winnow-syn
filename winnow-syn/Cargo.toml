@@ -60,5 +60,5 @@ required-features = ["derive", "expr"]
 [dev-dependencies]
 # Tests check lines and columns, which proc-macro2 only knows outside the compiler with this.
 proc-macro2 = { version = "1.0.112", features = ["span-locations"] }
-syn = { version = "=3.0.6", features = ["full"] }
+syn = { version = "=3.0.15", features = ["full"] }
 

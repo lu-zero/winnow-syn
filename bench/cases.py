@@ -44,7 +44,7 @@ class Case:
     reference: bool = False
 
 
-SYN = dict(parser=("syn",), vendored=("syn-3.0.6",), reference=True)
+SYN = dict(parser=("syn",), vendored=("syn-3.0.15",), reference=True)
 LIBRARY = dict(
     parser=("winnow", "winnow_syn"), vendored=tuple(WINNOW), local="winnow-syn", directory="ports"
 )
@@ -54,7 +54,7 @@ BON_SYN = dict(
         "darling", "darling_core", "darling_macro", "ident_case", "prettyplease", "strsim", "syn",
     ),
     vendored=(
-        "syn-3.0.6", "darling-0.24.1", "darling_core-0.24.1", "darling_macro-0.24.1",
+        "syn-3.0.15", "darling-0.24.1", "darling_core-0.24.1", "darling_macro-0.24.1",
         "ident_case-1.0.1", "prettyplease-0.3.0", "strsim-0.11.1",
     ),
     reference=True,

@@ -50,7 +50,7 @@ fn main() {
         tokens.into_iter().count()
     );
     println!(
-        "syn 3.0.6   {:>9.2?} total, {:>7.0} ns/parse",
+        "syn 3.0.15  {:>9.2?} total, {:>7.0} ns/parse",
         syn_time,
         syn_time.as_nanos() as f64 / iterations as f64
     );

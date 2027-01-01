@@ -149,7 +149,7 @@ def performance():
 def features():
     BOUNDS.clear()
     body = [
-        text(40, 44, "Coverage against syn 3.0.6", 26, INK, "600"),
+        text(40, 44, "Coverage against syn 3.0.15", 26, INK, "600"),
         text(40, 66, "A quick status; docs/CHECKLIST.md has every open item.", 14, MUTED),
         text(40, 110, "Parsing", 17, INK, "600"),
     ]

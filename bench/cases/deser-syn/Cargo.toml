@@ -16,4 +16,4 @@ open-enums = ["syn/full"]
 [dependencies]
 proc-macro2 = "1"
 quote = "1"
-syn = "=3.0.6"
+syn = "=3.0.15"
