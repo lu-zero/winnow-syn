@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.0 (2027-01-01)
+
+### Changed
+
+- `derive::Field` has a `ty_tokens` field again, removed in 0.3.0: the
+  type's token slice captured before parsing, puncts and groups included,
+  for consumers that need the original spans, such as codegen that
+  interpolates user syntax into generated items. Emission still re-emits
+  from `Field::ty` (0.5.0, breaking): a downstream struct literal for
+  `Field` needs the new field.
+- `item::TypedArg` has a `ty_tokens` field, mirroring `pat_tokens`:
+  captured at parse, refreshed by `visit_pat_type_mut` and `fold_pat_type`
+  when a mutation changes the type's text, and honored by emission
+  (0.5.0, breaking): a downstream struct literal for `TypedArg` needs the
+  new field.
+- `path::GenericArgs` has a `close_span` field, the closing angle
+  bracket's span, mirroring `open_span`: captured at parse and honored by
+  emission, so boundary puncts of path generics keep their written spans
+  through mutations and diagnostics land on the user's source
+  (0.5.0, breaking): a downstream struct literal for `GenericArgs` needs
+  the new field.
+
+### Fixed
+
+- `meta`'s default `from_value` names the literal's type in type errors
+  and spans the value, as darling's defaults do, instead of rejecting
+  every literal as a generic "value".
+
 ## 0.4.0 (2026-12-28)
 
 ### Added
