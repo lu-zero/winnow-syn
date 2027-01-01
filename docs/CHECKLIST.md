@@ -50,7 +50,7 @@ with it by `just bench`.
       and `just check` compiles and tests the fragment emitter.
 - [x] `deser-native`, deser-derive 0.10.2: 397/397 of deser's derive tests, and its
       own tests in `ports/deser-native/tests/`.
-- [x] `thiserror-native`, thiserror-impl 2.0.21: thiserror's tests, and the same
+- [x] `thiserror-native`, thiserror 2.0.21: thiserror's tests, and the same
       expansions and messages (`tools/thiserror-suite`).
 - [x] `miette-native`, miette-derive 7.6.0: miette's tests and the same expansions.
       One message differs: syn's "unexpected end of input, " prefix

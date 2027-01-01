@@ -69,7 +69,7 @@ with the released derive by `just bench`:
   do the port's own in [`ports/deser-native/tests/`](ports/deser-native/tests).
   The conformance walk needs a deser checkout at `DESER_SRC` and skips without
   it.
-- **`thiserror-native`** - thiserror-impl 2.0.21. Its tests pass, and
+- **`thiserror-native`** - thiserror 2.0.21. Its tests pass, and
   [`tools/thiserror-suite`](tools/thiserror-suite) checks that the expansions
   and messages match the released derive's.
 - **`miette-native`** - miette-derive 7.6.0. Its tests pass and the expansions

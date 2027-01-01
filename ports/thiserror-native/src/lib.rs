@@ -1,4 +1,4 @@
-//! A port of thiserror-impl 2.0.21 (MIT OR Apache-2.0) to winnow-syn.  The
+//! A port of thiserror 2.0.21 (MIT OR Apache-2.0) to winnow-syn.  The
 //! modules follow thiserror's, so the two can be read side by side.
 
 extern crate proc_macro;
