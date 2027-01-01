@@ -11,14 +11,14 @@
 
 <text x="80" y="470" font-family="Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="30" font-weight="700" fill="#5fafaf">What's new</text>
 <g font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="26" fill="#5faf5f">
-  <text x="80" y="528">k#name(…)</text>
-  <text x="80" y="578">builtin # …</text>
-  <text x="80" y="628">Expr::Opaque</text>
+  <text x="80" y="528">Field::ty_tokens</text>
+  <text x="80" y="578">TypedArg::ty_tokens</text>
+  <text x="80" y="628">GenericArgs::close_span</text>
 </g>
 <g font-family="Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="22" fill="#8a8a8a">
-  <text x="450" y="528">compiler builtins now parse</text>
-  <text x="450" y="578">the older spelling works too</text>
-  <text x="450" y="628">new variant, tokens verbatim</text>
+  <text x="480" y="528">field types kept as written</text>
+  <text x="480" y="578">fn-argument types kept verbatim</text>
+  <text x="480" y="628">the closing '&gt;' span kept</text>
 </g>
 
 <text x="80" y="820" font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="26" fill="#8a8a8a">cargo add winnow-syn</text>
@@ -28,16 +28,16 @@
 <circle cx="912" cy="122" r="8" fill="#d75f5f"/><circle cx="940" cy="122" r="8" fill="#d7af5f"/><circle cx="968" cy="122" r="8" fill="#5faf5f"/>
 
 <g font-family="Menlo, SF Mono, Monaco, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="18" fill="#d8dadc">
-  <text x="912" y="200" fill="#8a8a8a">// exprs and types, both spellings</text>
-  <text x="912" y="236" fill="#5faf5f">k#offset_of(S, f)</text>
-  <text x="912" y="272" fill="#5faf5f">builtin # offset_of(S, f)</text>
+  <text x="912" y="200" fill="#8a8a8a">// the user's syntax</text>
+  <text x="912" y="236" fill="#5faf5f">struct S&lt;'a&gt; { f: &amp;'a str }</text>
+  <text x="912" y="272" fill="#5faf5f">fn f(x: &amp;'a str) {}</text>
 
-  <text x="912" y="356" fill="#8a8a8a">// kept as opaque tokens, args unparsed</text>
-  <text x="912" y="392">Expr::Opaque(..)</text>
-  <text x="912" y="428">Type::Opaque(..)</text>
+  <text x="912" y="356" fill="#8a8a8a">// kept as written, spans included</text>
+  <text x="912" y="392">field.ty_tokens   // &amp;'a str</text>
+  <text x="912" y="428">arg.ty_tokens     // &amp;'a str</text>
 
-  <text x="912" y="512" fill="#8a8a8a">// emitted back verbatim</text>
-  <text x="912" y="548" fill="#5faf5f">k#offset_of(S, f)</text>
-  <text x="912" y="584" fill="#5faf5f">builtin # offset_of(S, f)</text>
+  <text x="912" y="512" fill="#8a8a8a">// diagnostics land on the user's source</text>
+  <text x="912" y="548">args.close_span   // the '&gt;'</text>
+  <text x="912" y="584" fill="#8a8a8a">// honored by emission</text>
 </g>
 </svg>
