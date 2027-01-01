@@ -3,6 +3,7 @@ name = "miette-native"
 version = "7.6.0"
 edition = "2021"
 publish = false
+license = "Apache-2.0"
 
 [lib]
 name = "derive_under_test"

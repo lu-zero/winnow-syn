@@ -4,6 +4,7 @@ name = "thiserror-native"
 version = "2.0.21"
 edition = "2021"
 publish = false
+license = "MIT OR Apache-2.0"
 
 [lib]
 name = "derive_under_test"
