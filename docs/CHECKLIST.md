@@ -6,7 +6,7 @@ partial, `[ ]` not done. Size and speed against syn are in
 
 ## Grammar
 
-- [~] Derive input: compared with syn 3.0.6 on 169,518 items that carry a
+- [~] Derive input: compared with syn 3.0.15 on 153,593 items that carry a
       derive, from the latest version of each crate in a local registry. None
       differ, allowing for the decisions below, and none is rejected.
       Attributes are compared by their exact tokens, not by how they split
@@ -186,12 +186,12 @@ measure it with `just bench`.
   at the key, where the released derive errors at the next token ("expected
   `=`", or "expected parentheses" for `alias`): the port cannot see past the
   key. Message texts match where the grammars share them.
-- **Builtin invocations follow syn 3.0.11, not the pinned syn 3.0.6.**
-  `k#name(…)` and `builtin # name(…)` parse as `Expr::Opaque` and
-  `Type::Opaque`, where 3.0.6 rejects them and 3.0.11 keeps them `Verbatim`.
-  The comparisons above still run against 3.0.6.
+- **Builtin invocations follow syn 3.0.11 and later, including the pinned
+  syn 3.0.15.** `k#name(…)` and `builtin # name(…)` parse as `Expr::Opaque`
+  and `Type::Opaque` here, and as `Verbatim` in syn since 3.0.11 (3.0.6
+  rejected them); both sides keep the arguments unparsed.
 
-## Compared with syn 3.0.6
+## Compared with syn 3.0.15
 
 Variant counts. Equal counts do not mean equal coverage.
 

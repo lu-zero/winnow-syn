@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="635" height="303" viewBox="39 22 635 303" role="img">
 <rect x="39" y="22" width="635" height="303" fill="#ffffff"/>
-<text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="26" font-weight="600" fill="#1f2328" text-anchor="start">Coverage against syn 3.0.6</text>
+<text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="26" font-weight="600" fill="#1f2328" text-anchor="start">Coverage against syn 3.0.15</text>
 <text x="40" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="14" font-weight="normal" fill="#59636e" text-anchor="start">A quick status; docs/CHECKLIST.md has every open item.</text>
 <text x="40" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="17" font-weight="600" fill="#1f2328" text-anchor="start">Parsing</text>
 <circle cx="46" cy="141" r="5" fill="#d29922"/>

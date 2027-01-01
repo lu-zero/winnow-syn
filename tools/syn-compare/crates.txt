@@ -33,7 +33,7 @@ reqwest-middleware-0.5.2
 rustix-1.1.6
 serde-1.0.229
 serde_json-1.0.154
-syn-3.0.6
+syn-3.0.15
 thiserror-2.0.21
 thiserror-impl-2.0.21
 tokio-1.54.1
