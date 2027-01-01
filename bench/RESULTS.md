@@ -15,285 +15,285 @@ Times have no mark with fewer than 5 rounds.
 
 ## winnow-args derive
 
-Measured at `706c2ed7dd9e`, 7 round(s), system load 7 to 60.
+Measured at `0ee0a32d5ad5`, 7 round(s), system load 2 to 29.
 Macros in every case: `ArgGroup`, `Args`, `Occurrence`, `Subcommand`, `ValueEnum`.
 
 ### `dev`
 
 | | args-syn | args-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 6.72 | 6.25 (-6.5%, -10.4 to -0.4) ✅ |
-| clean build, elapsed (s) | 5.31 | 4.52 (-15.0%, -18.9 to -7.4) |
-| parser crates, CPU (s) | 2.06 | 1.65 (-19.6%, -20.8 to -10.3) |
-| derive crate, CPU (s) | 3.81 | 3.74 (-1.1%, -7.2 to +3.0) |
-| **rebuild, CPU (s)** | 3.83 | 3.75 (-2.2%, -12.1 to +2.7) ➖ |
-| rebuild, elapsed (s) | 3.29 | 3.10 (-5.7%, -17.1 to -0.6) |
-| **expansion, CPU (s)** | 0.76 | 0.69 (-10.4%, -13.3 to -8.7) ✅ |
+| **clean build, CPU (s)** | 6.18 | 5.78 (-6.6%, -7.4 to -4.8) ✅ |
+| clean build, elapsed (s) | 4.85 | 4.11 (-14.7%, -17.0 to -13.7) |
+| parser crates, CPU (s) | 1.93 | 1.53 (-21.0%, -21.4 to -16.9) |
+| derive crate, CPU (s) | 3.45 | 3.42 (-0.8%, -2.6 to +0.2) |
+| **rebuild, CPU (s)** | 3.47 | 3.44 (-1.0%, -1.4 to -0.3) ✅ |
+| rebuild, elapsed (s) | 2.94 | 2.82 (-4.3%, -6.1 to -3.6) |
+| **expansion, CPU (s)** | 0.72 | 0.66 (-7.4%, -8.3 to -6.1) ✅ |
 | **stripped dylib (KiB)** | 3783 | 2852 (-24.6%) ✅ |
-| code in the dylib (KiB) | 2573 | 1974 (-23.3%) |
+| code in the dylib (KiB) | 2578 | 1974 (-23.4%) |
 
 ### `release`
 
 | | args-syn | args-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 6.53 | 6.04 (-6.6%, -16.9 to -5.9) ✅ |
-| clean build, elapsed (s) | 5.18 | 4.41 (-14.5%, -25.0 to -13.6) |
-| parser crates, CPU (s) | 1.99 | 1.59 (-20.0%, -21.9 to -10.6) |
-| derive crate, CPU (s) | 3.74 | 3.66 (-1.0%, -23.1 to +0.9) |
-| **rebuild, CPU (s)** | 3.79 | 3.75 (-0.3%, -6.6 to +17.4) ➖ |
-| rebuild, elapsed (s) | 3.26 | 3.11 (-3.4%, -12.9 to +14.3) |
-| **expansion, CPU (s)** | 0.74 | 0.68 (-8.5%, -14.0 to -7.2) ✅ |
+| **clean build, CPU (s)** | 6.02 | 5.60 (-7.0%, -7.5 to +2.7) ➖ |
+| clean build, elapsed (s) | 4.71 | 4.02 (-14.5%, -15.2 to -5.6) |
+| parser crates, CPU (s) | 1.90 | 1.50 (-21.0%, -21.7 to -10.6) |
+| derive crate, CPU (s) | 3.38 | 3.33 (-1.1%, -2.4 to +7.3) |
+| **rebuild, CPU (s)** | 3.41 | 3.38 (-1.2%, -2.0 to +0.1) ➖ |
+| rebuild, elapsed (s) | 2.90 | 2.77 (-4.9%, -7.1 to -2.9) |
+| **expansion, CPU (s)** | 0.69 | 0.65 (-5.7%, -6.6 to -5.5) ✅ |
 | **stripped dylib (KiB)** | 3655 | 2788 (-23.7%) ✅ |
-| code in the dylib (KiB) | 2509 | 1929 (-23.1%) |
+| code in the dylib (KiB) | 2513 | 1929 (-23.2%) |
 
 ### `optimized`
 
 | | args-syn | args-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 40.00 | 26.30 (-35.9%, -39.1 to -34.0) ✅ |
-| clean build, elapsed (s) | 15.20 | 11.03 (-27.6%, -33.7 to -26.8) |
-| parser crates, CPU (s) | 18.22 | 6.79 (-63.4%, -63.8 to -57.9) |
-| derive crate, CPU (s) | 19.55 | 16.90 (-14.7%, -27.7 to -10.0) |
-| **rebuild, CPU (s)** | 19.54 | 16.33 (-16.2%, -22.2 to -13.7) ✅ |
-| rebuild, elapsed (s) | 10.91 | 8.50 (-22.1%, -28.5 to -18.9) |
-| **expansion, CPU (s)** | 0.52 | 0.52 (+0.3%, -13.5 to +1.3) ➖ |
+| **clean build, CPU (s)** | 38.71 | 24.12 (-37.8%, -38.1 to -36.5) ✅ |
+| clean build, elapsed (s) | 14.21 | 10.04 (-29.5%, -29.8 to -29.0) |
+| parser crates, CPU (s) | 17.92 | 6.31 (-64.7%, -64.9 to -64.0) |
+| derive crate, CPU (s) | 18.58 | 15.50 (-16.4%, -16.8 to -14.5) |
+| **rebuild, CPU (s)** | 18.63 | 15.54 (-16.6%, -17.4 to -16.3) ✅ |
+| rebuild, elapsed (s) | 10.28 | 7.91 (-23.2%, -24.1 to -22.3) |
+| **expansion, CPU (s)** | 0.50 | 0.50 (-0.5%, -2.7 to +0.1) ➖ |
 | **stripped dylib (KiB)** | 3207 | 1828 (-43.0%) ✅ |
-| code in the dylib (KiB) | 2359 | 1321 (-44.0%) |
+| code in the dylib (KiB) | 2364 | 1321 (-44.1%) |
 
 ## deser derive, with open enums
 
-Measured at `706c2ed7dd9e`, 7 round(s), system load 7 to 60.
+Measured at `0ee0a32d5ad5`, 7 round(s), system load 2 to 29.
 Macros in every case: `Deserialize`, `Serialize`, `open_enum`, `variant`.
 
 ### `dev`
 
 | | deser-syn | deser-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 5.39 | 5.20 (-2.2%, -9.6 to -1.3) ✅ |
-| clean build, elapsed (s) | 4.08 | 3.57 (-11.8%, -19.2 to -10.0) |
-| parser crates, CPU (s) | 2.05 | 1.80 (-11.9%, -17.2 to -8.6) |
-| derive crate, CPU (s) | 2.46 | 2.52 (+2.8%, -4.0 to +5.6) |
-| **rebuild, CPU (s)** | 2.49 | 2.53 (+2.2%, -2.5 to +3.9) ➖ |
-| rebuild, elapsed (s) | 2.05 | 2.03 (-0.1%, -6.0 to +1.5) |
-| **expansion, CPU (s)** | 1.52 | 1.45 (-4.1%, -5.5 to +0.6) ➖ |
+| **clean build, CPU (s)** | 4.98 | 4.82 (-2.9%, -3.8 to -0.1) ✅ |
+| clean build, elapsed (s) | 3.71 | 3.25 (-12.5%, -13.6 to -9.8) |
+| parser crates, CPU (s) | 1.93 | 1.70 (-11.6%, -13.0 to -6.9) |
+| derive crate, CPU (s) | 2.24 | 2.28 (+2.6%, +1.2 to +4.3) |
+| **rebuild, CPU (s)** | 2.27 | 2.32 (+3.2%, +0.6 to +8.1) ❌ |
+| rebuild, elapsed (s) | 1.84 | 1.87 (+1.9%, -2.2 to +6.6) |
+| **expansion, CPU (s)** | 1.46 | 1.41 (-3.5%, -4.2 to -1.9) ✅ |
 | **stripped dylib (KiB)** | 2799 | 2324 (-17.0%) ✅ |
-| code in the dylib (KiB) | 1960 | 1615 (-17.6%) |
+| code in the dylib (KiB) | 1964 | 1615 (-17.8%) |
 
 ### `release`
 
 | | deser-syn | deser-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 5.34 | 5.01 (-2.9%, -12.0 to +7.0) ➖ |
-| clean build, elapsed (s) | 4.06 | 3.46 (-11.9%, -22.7 to -3.9) |
-| parser crates, CPU (s) | 2.06 | 1.78 (-11.7%, -17.4 to +6.4) |
-| derive crate, CPU (s) | 2.41 | 2.46 (+1.9%, -12.4 to +11.5) |
-| **rebuild, CPU (s)** | 2.61 | 2.51 (+3.0%, -12.0 to +5.0) ➖ |
-| rebuild, elapsed (s) | 2.13 | 2.03 (+0.2%, -15.6 to +2.8) |
-| **expansion, CPU (s)** | 1.50 | 1.48 (-2.6%, -5.6 to -0.3) ✅ |
+| **clean build, CPU (s)** | 4.83 | 4.65 (-3.4%, -3.9 to -1.3) ✅ |
+| clean build, elapsed (s) | 3.63 | 3.16 (-12.5%, -13.2 to -8.8) |
+| parser crates, CPU (s) | 1.91 | 1.66 (-13.0%, -13.3 to -6.6) |
+| derive crate, CPU (s) | 2.17 | 2.23 (+2.6%, +1.7 to +4.0) |
+| **rebuild, CPU (s)** | 2.21 | 2.26 (+1.9%, +0.7 to +9.2) ❌ |
+| rebuild, elapsed (s) | 1.81 | 1.80 (-0.8%, -1.7 to +7.0) |
+| **expansion, CPU (s)** | 1.43 | 1.39 (-2.8%, -4.0 to -1.4) ✅ |
 | **stripped dylib (KiB)** | 2735 | 2260 (-17.4%) ✅ |
-| code in the dylib (KiB) | 1912 | 1569 (-17.9%) |
+| code in the dylib (KiB) | 1916 | 1569 (-18.1%) |
 
 ### `optimized`
 
 | | deser-syn | deser-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 36.20 | 24.34 (-33.2%, -37.0 to -30.5) ✅ |
-| clean build, elapsed (s) | 8.77 | 7.13 (-18.7%, -22.2 to -17.5) |
-| parser crates, CPU (s) | 18.41 | 9.16 (-50.9%, -52.4 to -44.9) |
-| derive crate, CPU (s) | 15.00 | 12.70 (-15.1%, -35.8 to -13.9) |
-| **rebuild, CPU (s)** | 14.82 | 12.91 (-13.8%, -17.9 to -10.8) ✅ |
-| rebuild, elapsed (s) | 4.31 | 4.34 (-0.5%, -3.0 to +2.6) |
-| **expansion, CPU (s)** | 1.20 | 1.18 (-1.7%, -4.9 to +5.1) ➖ |
-| **stripped dylib (KiB)** | 3055 | 1876 (-38.6%) ✅ |
-| code in the dylib (KiB) | 2277 | 1377 (-39.5%) |
+| **clean build, CPU (s)** | 36.07 | 23.26 (-35.5%, -35.9 to -35.3) ✅ |
+| clean build, elapsed (s) | 8.10 | 6.59 (-18.5%, -19.3 to -17.9) |
+| parser crates, CPU (s) | 17.92 | 8.77 (-51.0%, -51.3 to -50.8) |
+| derive crate, CPU (s) | 15.92 | 12.22 (-23.2%, -23.7 to -23.0) |
+| **rebuild, CPU (s)** | 15.95 | 12.26 (-23.3%, -23.6 to -22.7) ✅ |
+| rebuild, elapsed (s) | 4.10 | 3.98 (-3.3%, -4.0 to -1.9) |
+| **expansion, CPU (s)** | 1.16 | 1.14 (-1.8%, -2.2 to -0.8) ✅ |
+| **stripped dylib (KiB)** | 3119 | 1876 (-39.9%) ✅ |
+| code in the dylib (KiB) | 2372 | 1377 (-41.9%) |
 
 ## thiserror 2.0.21 derive
 
-Measured at `706c2ed7dd9e`, 7 round(s), system load 7 to 60.
+Measured at `0ee0a32d5ad5`, 7 round(s), system load 2 to 29.
 Macros in every case: `Error`.
 
 ### `dev`
 
 | | thiserror-syn | thiserror-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 2.96 | 3.05 (+3.8%, +2.2 to +4.7) ❌ |
-| clean build, elapsed (s) | 2.13 | 1.82 (-14.4%, -19.9 to -13.7) |
-| parser crates, CPU (s) | 1.32 | 1.43 (+8.7%, +4.4 to +9.3) |
-| derive crate, CPU (s) | 0.77 | 0.76 (-1.3%, -4.5 to +0.3) |
-| **rebuild, CPU (s)** | 0.79 | 0.78 (-1.4%, -3.4 to +1.5) ➖ |
-| rebuild, elapsed (s) | 0.63 | 0.61 (-2.9%, -10.8 to +0.9) |
-| **expansion, CPU (s)** | 0.44 | 0.41 (-7.9%, -9.5 to -3.8) ✅ |
+| **clean build, CPU (s)** | 2.78 | 2.89 (+4.6%, +3.1 to +7.8) ❌ |
+| clean build, elapsed (s) | 1.98 | 1.70 (-13.5%, -15.3 to -11.4) |
+| parser crates, CPU (s) | 1.25 | 1.36 (+9.8%, +7.7 to +16.8) |
+| derive crate, CPU (s) | 0.73 | 0.70 (-2.4%, -3.9 to -0.3) |
+| **rebuild, CPU (s)** | 0.74 | 0.74 (-0.9%, -4.1 to +0.4) ➖ |
+| rebuild, elapsed (s) | 0.58 | 0.57 (-2.4%, -5.8 to -0.5) |
+| **expansion, CPU (s)** | 0.42 | 0.38 (-8.0%, -8.9 to -3.3) ✅ |
 | **stripped dylib (KiB)** | 1690 | 1388 (-17.9%) ✅ |
-| code in the dylib (KiB) | 1088 | 876 (-19.5%) |
+| code in the dylib (KiB) | 1091 | 876 (-19.7%) |
 
 ### `release`
 
 | | thiserror-syn | thiserror-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 2.81 | 2.91 (+4.8%, +1.2 to +9.1) ❌ |
-| clean build, elapsed (s) | 2.06 | 1.76 (-14.1%, -16.1 to -7.6) |
-| parser crates, CPU (s) | 1.30 | 1.41 (+8.9%, +5.9 to +20.1) |
-| derive crate, CPU (s) | 0.72 | 0.70 (-2.0%, -6.2 to +12.0) |
-| **rebuild, CPU (s)** | 0.75 | 0.74 (-1.7%, -9.1 to -0.2) ✅ |
-| rebuild, elapsed (s) | 0.60 | 0.57 (-4.7%, -12.3 to -2.8) |
-| **expansion, CPU (s)** | 0.43 | 0.40 (-7.1%, -10.1 to -5.2) ✅ |
+| **clean build, CPU (s)** | 2.62 | 2.75 (+5.0%, +4.6 to +6.2) ❌ |
+| clean build, elapsed (s) | 1.88 | 1.66 (-12.5%, -13.5 to -10.6) |
+| parser crates, CPU (s) | 1.21 | 1.34 (+10.8%, +9.8 to +12.1) |
+| derive crate, CPU (s) | 0.66 | 0.65 (-2.0%, -3.1 to -0.6) |
+| **rebuild, CPU (s)** | 0.69 | 0.68 (-0.7%, -2.8 to +0.6) ➖ |
+| rebuild, elapsed (s) | 0.54 | 0.52 (-3.2%, -5.9 to +2.3) |
+| **expansion, CPU (s)** | 0.40 | 0.37 (-7.8%, -8.4 to -5.9) ✅ |
 | **stripped dylib (KiB)** | 1626 | 1260 (-22.5%) ✅ |
-| code in the dylib (KiB) | 1045 | 841 (-19.5%) |
+| code in the dylib (KiB) | 1048 | 841 (-19.7%) |
 
 ### `optimized`
 
 | | thiserror-syn | thiserror-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 17.73 | 12.74 (-29.8%, -35.5 to -23.0) ✅ |
-| clean build, elapsed (s) | 3.84 | 3.28 (-16.5%, -23.0 to -6.7) |
-| parser crates, CPU (s) | 9.18 | 6.28 (-32.4%, -38.4 to -26.9) |
-| derive crate, CPU (s) | 6.18 | 3.93 (-36.8%, -43.2 to -30.6) |
-| **rebuild, CPU (s)** | 6.26 | 3.93 (-37.3%, -39.3 to -37.0) ✅ |
-| rebuild, elapsed (s) | 1.32 | 1.07 (-18.8%, -21.6 to -17.8) |
-| **expansion, CPU (s)** | 0.31 | 0.31 (+1.3%, -8.1 to +2.8) ➖ |
+| **clean build, CPU (s)** | 17.49 | 12.03 (-31.1%, -31.7 to -30.9) ✅ |
+| clean build, elapsed (s) | 3.67 | 3.00 (-18.1%, -19.6 to -17.0) |
+| parser crates, CPU (s) | 9.18 | 5.96 (-35.0%, -35.5 to -34.3) |
+| derive crate, CPU (s) | 6.08 | 3.80 (-37.6%, -38.0 to -37.1) |
+| **rebuild, CPU (s)** | 6.11 | 3.82 (-37.4%, -37.5 to -36.9) ✅ |
+| rebuild, elapsed (s) | 1.24 | 1.01 (-18.8%, -20.6 to -18.3) |
+| **expansion, CPU (s)** | 0.28 | 0.28 (+1.1%, -2.8 to +4.0) ➖ |
 | **stripped dylib (KiB)** | 1626 | 1004 (-38.2%) ✅ |
-| code in the dylib (KiB) | 1149 | 666 (-42.0%) |
+| code in the dylib (KiB) | 1159 | 666 (-42.5%) |
 
 ## miette 7.6.0 derive
 
-Measured at `706c2ed7dd9e`, 7 round(s), system load 7 to 60.
+Measured at `0ee0a32d5ad5`, 7 round(s), system load 2 to 29.
 Macros in every case: `Diagnostic`.
 
 ### `dev`
 
 | | miette-syn | miette-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 2.88 | 3.01 (+5.1%, +0.9 to +6.1) ❌ |
-| clean build, elapsed (s) | 2.08 | 1.81 (-13.0%, -18.2 to -12.4) |
-| parser crates, CPU (s) | 1.32 | 1.44 (+9.2%, +6.5 to +11.2) |
-| derive crate, CPU (s) | 0.69 | 0.70 (+1.0%, +0.5 to +4.9) |
-| **rebuild, CPU (s)** | 0.71 | 0.73 (+1.7%, +1.4 to +27.7) ❌ |
-| rebuild, elapsed (s) | 0.58 | 0.59 (+0.1%, -0.4 to +25.8) |
-| **expansion, CPU (s)** | 0.60 | 0.57 (-5.6%, -7.2 to +0.5) ➖ |
+| **clean build, CPU (s)** | 2.69 | 2.85 (+5.7%, +5.2 to +7.7) ❌ |
+| clean build, elapsed (s) | 1.92 | 1.67 (-12.8%, -14.0 to -11.9) |
+| parser crates, CPU (s) | 1.24 | 1.36 (+10.0%, +8.6 to +12.4) |
+| derive crate, CPU (s) | 0.63 | 0.65 (+2.1%, -1.1 to +5.4) |
+| **rebuild, CPU (s)** | 0.67 | 0.68 (+1.9%, -0.4 to +15.3) ➖ |
+| rebuild, elapsed (s) | 0.54 | 0.54 (-0.6%, -1.5 to +14.9) |
+| **expansion, CPU (s)** | 0.58 | 0.55 (-5.7%, -9.3 to -5.1) ✅ |
 | **stripped dylib (KiB)** | 1561 | 1311 (-16.0%) ✅ |
-| code in the dylib (KiB) | 1025 | 852 (-16.9%) |
+| code in the dylib (KiB) | 1028 | 852 (-17.1%) |
 
 ### `release`
 
 | | miette-syn | miette-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 2.71 | 2.85 (+5.4%, -0.2 to +12.6) ➖ |
-| clean build, elapsed (s) | 1.98 | 1.72 (-13.4%, -19.4 to +1.6) |
-| parser crates, CPU (s) | 1.29 | 1.40 (+9.6%, +1.5 to +19.5) |
-| derive crate, CPU (s) | 0.64 | 0.64 (+1.7%, -6.9 to +5.4) |
-| **rebuild, CPU (s)** | 0.67 | 0.69 (+1.3%, +0.1 to +3.7) ❌ |
-| rebuild, elapsed (s) | 0.54 | 0.55 (-0.7%, -2.4 to +1.9) |
-| **expansion, CPU (s)** | 0.59 | 0.57 (-4.8%, -7.5 to -1.1) ✅ |
+| **clean build, CPU (s)** | 2.55 | 2.70 (+6.2%, +5.2 to +10.6) ❌ |
+| clean build, elapsed (s) | 1.84 | 1.62 (-11.9%, -13.0 to -5.0) |
+| parser crates, CPU (s) | 1.21 | 1.33 (+10.4%, +8.7 to +16.7) |
+| derive crate, CPU (s) | 0.59 | 0.60 (+1.8%, +1.2 to +5.7) |
+| **rebuild, CPU (s)** | 0.62 | 0.63 (+2.2%, +1.1 to +5.2) ❌ |
+| rebuild, elapsed (s) | 0.50 | 0.50 (-0.2%, -1.1 to +4.1) |
+| **expansion, CPU (s)** | 0.57 | 0.54 (-5.2%, -6.2 to -0.8) ✅ |
 | **stripped dylib (KiB)** | 1497 | 1247 (-16.7%) ✅ |
-| code in the dylib (KiB) | 991 | 822 (-17.0%) |
+| code in the dylib (KiB) | 993 | 822 (-17.2%) |
 
 ### `optimized`
 
 | | miette-syn | miette-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 16.57 | 12.39 (-24.3%, -27.6 to -23.5) ✅ |
-| clean build, elapsed (s) | 3.69 | 3.27 (-11.0%, -19.3 to -6.9) |
-| parser crates, CPU (s) | 9.26 | 6.16 (-33.0%, -35.4 to -31.2) |
-| derive crate, CPU (s) | 4.91 | 3.85 (-21.2%, -22.8 to -19.7) |
-| **rebuild, CPU (s)** | 4.89 | 3.89 (-21.2%, -23.7 to -20.3) ✅ |
-| rebuild, elapsed (s) | 1.17 | 1.20 (+1.4%, -1.6 to +4.0) |
-| **expansion, CPU (s)** | 0.45 | 0.45 (+0.6%, -3.6 to +12.4) ➖ |
+| **clean build, CPU (s)** | 16.16 | 11.97 (-26.0%, -26.2 to -25.2) ✅ |
+| clean build, elapsed (s) | 3.50 | 3.11 (-10.8%, -11.7 to -10.2) |
+| parser crates, CPU (s) | 9.19 | 5.97 (-35.1%, -35.4 to -34.4) |
+| derive crate, CPU (s) | 4.73 | 3.71 (-21.6%, -22.1 to -20.1) |
+| **rebuild, CPU (s)** | 4.78 | 3.74 (-21.7%, -22.0 to -16.4) ✅ |
+| rebuild, elapsed (s) | 1.11 | 1.12 (+0.5%, -1.1 to +10.4) |
+| **expansion, CPU (s)** | 0.43 | 0.43 (-0.5%, -1.8 to +6.2) ➖ |
 | **stripped dylib (KiB)** | 1561 | 991 (-36.5%) ✅ |
-| code in the dylib (KiB) | 1083 | 691 (-36.2%) |
+| code in the dylib (KiB) | 1088 | 691 (-36.5%) |
 
 ## bon 3.10.3 derive
 
-Measured at `706c2ed7dd9e`, 7 round(s), system load 7 to 60.
+Measured at `0ee0a32d5ad5`, 7 round(s), system load 2 to 29.
 Macros in every case: `Builder`, `__privatize`, `bon`, `builder`, `map`, `set`.
 
 ### `dev`
 
 | | bon-syn | bon-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 9.43 | 6.18 (-34.9%, -35.8 to -31.9) ✅ |
-| clean build, elapsed (s) | 6.18 | 4.19 (-33.0%, -34.4 to -28.1) |
-| parser crates, CPU (s) | 5.57 | 2.92 (-47.7%, -49.1 to -45.1) |
-| derive crate, CPU (s) | 2.86 | 2.38 (-16.7%, -19.3 to -12.8) |
-| **rebuild, CPU (s)** | 2.94 | 2.40 (-17.9%, -19.7 to -1.5) ✅ |
-| rebuild, elapsed (s) | 2.17 | 1.78 (-17.3%, -19.9 to +2.3) |
-| **expansion, CPU (s)** | 1.18 | 1.08 (-7.7%, -10.4 to +5.6) ➖ |
-| **stripped dylib (KiB)** | 4646 | 3307 (-28.8%) ✅ |
-| code in the dylib (KiB) | 3033 | 2195 (-27.6%) |
+| **clean build, CPU (s)** | 8.88 | 5.78 (-34.9%, -35.3 to -33.5) ✅ |
+| clean build, elapsed (s) | 5.73 | 3.83 (-33.1%, -34.2 to -31.9) |
+| parser crates, CPU (s) | 5.26 | 2.73 (-48.2%, -48.5 to -46.3) |
+| derive crate, CPU (s) | 2.67 | 2.22 (-16.9%, -17.7 to -15.9) |
+| **rebuild, CPU (s)** | 2.70 | 2.24 (-17.0%, -17.9 to -15.3) ✅ |
+| rebuild, elapsed (s) | 1.96 | 1.60 (-18.2%, -18.9 to -13.9) |
+| **expansion, CPU (s)** | 1.13 | 1.00 (-11.7%, -12.4 to -10.6) ✅ |
+| **stripped dylib (KiB)** | 4710 | 3306 (-29.8%) ✅ |
+| code in the dylib (KiB) | 3046 | 2193 (-28.0%) |
 
 ### `release`
 
 | | bon-syn | bon-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 9.14 | 6.05 (-33.8%, -35.5 to -32.5) ✅ |
-| clean build, elapsed (s) | 6.09 | 4.11 (-32.4%, -34.0 to -31.8) |
-| parser crates, CPU (s) | 5.41 | 2.93 (-45.8%, -48.1 to -40.0) |
-| derive crate, CPU (s) | 2.82 | 2.27 (-18.5%, -26.3 to -17.7) |
-| **rebuild, CPU (s)** | 2.80 | 2.33 (-16.2%, -22.0 to -11.3) ✅ |
-| rebuild, elapsed (s) | 2.06 | 1.71 (-16.6%, -23.1 to -10.8) |
-| **expansion, CPU (s)** | 1.14 | 1.05 (-8.3%, -11.6 to -5.0) ✅ |
-| **stripped dylib (KiB)** | 4390 | 3115 (-29.1%) ✅ |
-| code in the dylib (KiB) | 2873 | 2092 (-27.2%) |
+| **clean build, CPU (s)** | 8.56 | 5.56 (-34.9%, -39.0 to -33.9) ✅ |
+| clean build, elapsed (s) | 5.63 | 3.74 (-33.4%, -37.9 to -32.7) |
+| parser crates, CPU (s) | 5.15 | 2.68 (-47.9%, -51.8 to -47.2) |
+| derive crate, CPU (s) | 2.54 | 2.11 (-16.9%, -18.6 to -15.6) |
+| **rebuild, CPU (s)** | 2.59 | 2.15 (-16.8%, -17.6 to -16.4) ✅ |
+| rebuild, elapsed (s) | 1.91 | 1.55 (-19.0%, -23.5 to -18.3) |
+| **expansion, CPU (s)** | 1.09 | 0.98 (-10.9%, -12.7 to -10.2) ✅ |
+| **stripped dylib (KiB)** | 4454 | 3114 (-30.1%) ✅ |
+| code in the dylib (KiB) | 2879 | 2094 (-27.3%) |
 
 ### `optimized`
 
 | | bon-syn | bon-native |
 |---|---:|---:|
-| **clean build, CPU (s)** | 80.91 | 36.37 (-55.1%, -55.5 to -54.8) ✅ |
-| clean build, elapsed (s) | 15.50 | 8.11 (-46.4%, -47.9 to -46.2) |
-| parser crates, CPU (s) | 44.94 | 14.68 (-67.2%, -67.6 to -66.9) |
-| derive crate, CPU (s) | 33.39 | 19.34 (-42.4%, -43.4 to -42.0) |
-| **rebuild, CPU (s)** | 33.40 | 19.28 (-42.1%, -42.4 to -38.2) ✅ |
-| rebuild, elapsed (s) | 7.96 | 3.95 (-50.4%, -50.9 to -46.7) |
-| **expansion, CPU (s)** | 0.78 | 0.79 (+1.1%, -1.5 to +4.6) ➖ |
-| **stripped dylib (KiB)** | 5030 | 2731 (-45.7%) ✅ |
-| code in the dylib (KiB) | 3825 | 1967 (-48.6%) |
+| **clean build, CPU (s)** | 78.50 | 35.24 (-55.1%, -55.2 to -51.1) ✅ |
+| clean build, elapsed (s) | 14.55 | 7.68 (-47.4%, -47.6 to -42.6) |
+| parser crates, CPU (s) | 43.71 | 14.27 (-67.4%, -67.4 to -64.6) |
+| derive crate, CPU (s) | 32.43 | 18.71 (-42.3%, -42.6 to -37.1) |
+| **rebuild, CPU (s)** | 32.47 | 18.69 (-42.4%, -42.6 to -42.3) ✅ |
+| rebuild, elapsed (s) | 7.65 | 3.71 (-51.4%, -51.8 to -49.6) |
+| **expansion, CPU (s)** | 0.74 | 0.74 (-0.8%, -3.4 to +0.3) ➖ |
+| **stripped dylib (KiB)** | 5030 | 2730 (-45.7%) ✅ |
+| code in the dylib (KiB) | 3835 | 1965 (-48.8%) |
 
 ## compatibility layer overhead (one small macro, three ways)
 
-Measured at `706c2ed7dd9e`, 7 round(s), system load 7 to 60.
+Measured at `0ee0a32d5ad5`, 7 round(s), system load 2 to 29.
 Macros in every case: `options`.
 
 ### `dev`
 
 | | probe-syn | probe-compat | probe-native |
 |---|---:|---:|---:|
-| **clean build, CPU (s)** | 1.67 | 2.11 (+27.2%, +24.1 to +33.0) ❌ | 1.97 (+18.5%, +15.7 to +25.4) ❌ |
-| clean build, elapsed (s) | 1.22 | 1.17 (-3.8%, -5.2 to +2.0) | 1.04 (-12.5%, -15.3 to -7.5) |
-| parser crates, CPU (s) | 0.57 | 1.01 (+79.4%, +73.2 to +88.3) | 0.81 (+43.1%, +39.1 to +53.4) |
-| derive crate, CPU (s) | 0.24 | 0.22 (-4.2%, -8.8 to -0.8) | 0.28 (+17.4%, +16.3 to +22.1) |
-| **rebuild, CPU (s)** | 0.27 | 0.25 (-4.2%, -6.3 to +3.6) ➖ | 0.31 (+16.1%, +12.4 to +29.2) ❌ |
-| rebuild, elapsed (s) | 0.25 | 0.25 (+2.5%, +0.0 to +11.5) | 0.27 (+11.9%, +7.3 to +24.0) |
-| **expansion, CPU (s)** | 0.03 | 0.03 (+1.2%, -6.0 to +3.5) ➖ | 0.02 (-17.0%, -19.5 to -15.9) ✅ |
+| **clean build, CPU (s)** | 1.56 | 2.00 (+28.7%, +26.6 to +30.1) ❌ | 1.86 (+18.2%, +16.6 to +19.6) ❌ |
+| clean build, elapsed (s) | 1.13 | 1.09 (-3.0%, -4.4 to -2.6) | 0.98 (-12.6%, -14.8 to -12.2) |
+| parser crates, CPU (s) | 0.53 | 0.96 (+82.8%, +80.0 to +85.5) | 0.77 (+45.8%, +42.0 to +47.5) |
+| derive crate, CPU (s) | 0.22 | 0.21 (-5.8%, -6.4 to -4.9) | 0.26 (+16.6%, +14.6 to +18.4) |
+| **rebuild, CPU (s)** | 0.24 | 0.24 (-4.7%, -6.0 to +3.6) ➖ | 0.29 (+17.5%, +15.0 to +19.3) ❌ |
+| rebuild, elapsed (s) | 0.23 | 0.23 (+2.5%, +0.2 to +20.9) | 0.25 (+12.6%, +8.3 to +15.3) |
+| **expansion, CPU (s)** | 0.03 | 0.03 (+2.9%, -2.0 to +4.8) ➖ | 0.02 (-16.6%, -22.5 to -13.2) ✅ |
 | **stripped dylib (KiB)** | 714 | 714 (+0.0%) ➖ | 652 (-8.6%) ✅ |
-| code in the dylib (KiB) | 448 | 461 (+3.0%) | 421 (-6.0%) |
+| code in the dylib (KiB) | 450 | 461 (+2.5%) | 421 (-6.4%) |
 
 ### `release`
 
 | | probe-syn | probe-compat | probe-native |
 |---|---:|---:|---:|
-| **clean build, CPU (s)** | 1.53 | 1.98 (+28.5%, +7.1 to +30.8) ❌ | 1.83 (+19.4%, -30.0 to +21.0) ➖ |
-| clean build, elapsed (s) | 1.13 | 1.12 (-1.6%, -27.1 to -0.6) | 0.98 (-13.2%, -52.6 to -12.0) |
-| parser crates, CPU (s) | 0.54 | 0.99 (+82.7%, +49.2 to +87.7) | 0.79 (+43.9%, -13.7 to +49.9) |
-| derive crate, CPU (s) | 0.20 | 0.18 (-5.7%, -32.7 to -3.8) | 0.24 (+19.8%, -15.3 to +25.5) |
-| **rebuild, CPU (s)** | 0.23 | 0.22 (-4.0%, -7.6 to -3.3) ✅ | 0.26 (+17.8%, +13.0 to +24.9) ❌ |
-| rebuild, elapsed (s) | 0.21 | 0.22 (+4.0%, -0.6 to +4.4) | 0.23 (+12.4%, +7.6 to +20.0) |
-| **expansion, CPU (s)** | 0.03 | 0.03 (+3.1%, -16.3 to +6.4) ➖ | 0.02 (-12.2%, -17.5 to -10.0) ✅ |
-| **stripped dylib (KiB)** | 650 | 714 (+9.9%) ❌ | 652 (+0.4%) ❌ |
-| code in the dylib (KiB) | 429 | 444 (+3.4%) | 401 (-6.6%) |
+| **clean build, CPU (s)** | 1.43 | 1.89 (+31.3%, +30.2 to +35.9) ❌ | 1.74 (+21.0%, +19.8 to +24.1) ❌ |
+| clean build, elapsed (s) | 1.05 | 1.06 (-0.2%, -2.6 to +2.3) | 0.93 (-11.5%, -13.6 to -8.0) |
+| parser crates, CPU (s) | 0.51 | 0.95 (+86.5%, +83.4 to +94.4) | 0.75 (+47.1%, +46.2 to +55.0) |
+| derive crate, CPU (s) | 0.18 | 0.17 (-5.2%, -6.4 to -3.8) | 0.22 (+21.0%, +19.5 to +23.5) |
+| **rebuild, CPU (s)** | 0.21 | 0.20 (-5.9%, -17.3 to -3.3) ✅ | 0.24 (+16.6%, +5.2 to +17.6) ❌ |
+| rebuild, elapsed (s) | 0.19 | 0.20 (+2.4%, -12.1 to +4.7) | 0.21 (+10.5%, -1.8 to +11.2) |
+| **expansion, CPU (s)** | 0.03 | 0.03 (+2.7%, +0.9 to +5.4) ❌ | 0.02 (-13.7%, -15.4 to -12.0) ✅ |
+| **stripped dylib (KiB)** | 714 | 714 (+0.0%) ➖ | 652 (-8.6%) ✅ |
+| code in the dylib (KiB) | 435 | 444 (+2.0%) | 401 (-7.8%) |
 
 ### `optimized`
 
 | | probe-syn | probe-compat | probe-native |
 |---|---:|---:|---:|
-| **clean build, CPU (s)** | 4.89 | 5.71 (+15.9%, +11.4 to +20.7) ❌ | 5.18 (+4.6%, +3.5 to +9.9) ❌ |
-| clean build, elapsed (s) | 1.84 | 1.95 (+5.0%, +1.7 to +9.9) | 1.69 (-8.6%, -11.4 to -5.8) |
-| parser crates, CPU (s) | 1.94 | 2.76 (+39.0%, +36.3 to +46.2) | 1.86 (-5.0%, -5.9 to +0.5) |
-| derive crate, CPU (s) | 0.64 | 0.61 (-7.5%, -10.0 to -3.2) | 0.93 (+46.2%, +40.3 to +52.2) |
-| **rebuild, CPU (s)** | 0.66 | 0.62 (-6.5%, -10.1 to -0.0) ➖ | 0.94 (+41.9%, +37.2 to +46.7) ❌ |
-| rebuild, elapsed (s) | 0.36 | 0.36 (-2.4%, -3.2 to +4.7) | 0.51 (+40.3%, +37.5 to +43.1) |
-| **expansion, CPU (s)** | 0.02 | 0.02 (-1.1%, -3.8 to +2.1) ➖ | 0.02 (-4.9%, -10.8 to -1.9) ✅ |
+| **clean build, CPU (s)** | 4.74 | 5.41 (+14.3%, +13.6 to +15.9) ❌ | 4.90 (+3.7%, -0.2 to +3.9) ➖ |
+| clean build, elapsed (s) | 1.73 | 1.81 (+4.0%, +3.6 to +4.9) | 1.57 (-9.3%, -13.4 to -8.6) |
+| parser crates, CPU (s) | 1.89 | 2.58 (+36.8%, +34.9 to +39.9) | 1.75 (-7.5%, -10.9 to -7.1) |
+| derive crate, CPU (s) | 0.61 | 0.56 (-7.5%, -8.9 to -6.6) | 0.88 (+43.3%, +38.0 to +44.7) |
+| **rebuild, CPU (s)** | 0.64 | 0.60 (-6.8%, -8.3 to -5.7) ✅ | 0.91 (+41.7%, +40.4 to +44.0) ❌ |
+| rebuild, elapsed (s) | 0.35 | 0.34 (-2.4%, -3.5 to -0.7) | 0.49 (+40.7%, +37.7 to +42.5) |
+| **expansion, CPU (s)** | 0.02 | 0.02 (-2.6%, -6.0 to +0.7) ➖ | 0.02 (-6.9%, -13.1 to -3.2) ✅ |
 | **stripped dylib (KiB)** | 522 | 522 (+0.0%) ➖ | 524 (+0.5%) ❌ |
-| code in the dylib (KiB) | 351 | 346 (-1.4%) | 328 (-6.4%) |
+| code in the dylib (KiB) | 348 | 346 (-0.5%) | 328 (-5.6%) |
 
 ## Compiler flags
 
